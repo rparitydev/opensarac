@@ -1,0 +1,55 @@
+name: Bug report
+description: Something behaves differently from the original game, crashes or does not build.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** attach original game files (SARAC.EXE, *.ALL, models, sounds …). Screenshots are fine.
+  - type: input
+    id: version
+    attributes:
+      label: OpenSARAC version
+      description: Output of `opensarac --version` (or `sarac_server --version`)
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: e.g. macOS 26 arm64, Ubuntu 24.04 x86_64, Windows 11
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Game release
+      description: The release of the original game the programs detected (shown at start), or "unknown"
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [single player, multiplayer client, server, build, documentation]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour (what the original game does)
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log output
+      render: text

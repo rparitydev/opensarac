@@ -1,0 +1,20 @@
+name: Feature or deviation
+description: Propose a feature, or report a place where OpenSARAC deliberately deviates and should not.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should change?
+    validations:
+      required: true
+  - type: textarea
+    id: original
+    attributes:
+      label: How does the original game behave?
+      description: If known. Deviations are listed with their IDs in docs/deviations.md.
+  - type: input
+    id: deviation
+    attributes:
+      label: Deviation ID (if any)
+      placeholder: A123

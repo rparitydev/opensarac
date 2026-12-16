@@ -1,0 +1,57 @@
+# OpenSARAC – notes for coding agents
+
+OpenSARAC reimplements "The SARAC Project" (1999/2000): a cross-platform client (macOS, Linux, Windows) with the full
+single player game and a multiplayer server. It ships **no original game files**; the programs read the data of the
+user's own installation (`--data`, `OPENSARAC_DATA`, `GameDir` in `opensarac.cfg`).
+
+## Read first
+- `README.md` – building, game data, running client and server
+- `docs/gameplay/00_README.md` – the game systems, conventions, units; chapters per system
+- `docs/formats/` – original file formats; `docs/protocol.md` – network protocol
+- `docs/server.md`, `docs/database.md` – server configuration, checks per message, storage
+- `docs/deviations.md` – every assumption/approximation/own addition with its ID `A<n>`
+
+## Rules
+- **Never add original game files** (executables, `*.ALL` containers, models, textures, sounds, music, texts).
+- **Follow the original.** Where OpenSARAC differs or guesses, add a line to `docs/deviations.md` (next free ID) and mark
+  the code with `**assumption**` / `**approximation**` and the ID.
+- **No built-in game values:** read them from the game data, otherwise from configuration files
+  (server: `config/server/*.cfg`).
+- **No built-in display texts:** game texts come from the game data in the user's edition (`Vfs::local`, never a fixed
+  `.GXT` name); OpenSARAC's own on-screen lines go to `config/lang/en.cfg` and `de.cfg` (same keys in both).
+- **The server trusts no client.** Every message that changes game state or is passed on (movement, hits, cargo,
+  credits, ownership, points, radio, …) is checked on the server with the same rules as the client (shared code).
+  Implausible data are discarded or corrected and counted (`refused…`). New messages need a server check and a self test
+  with a forged message; update "Checks per message" in `docs/server.md`.
+- **The server stores its complete state** in the database; new state needs loading at start, saving (periodically or
+  on change) and a restart self test.
+- Small, complete steps; update the docs together with the code; comments and docs in English.
+
+## Build and test
+```bash
+cmake -S . -B build-rel -DCMAKE_BUILD_TYPE=RelWithDebInfo     # once
+cmake --build build-rel -j && (cd build-rel && ctest -j8 --output-on-failure)
+build-rel/sarac_selftest --list <game dir>                    # names of all test sections
+build-rel/sarac_selftest --only 'outpost*,refLevel' <game dir> # only these sections
+build-rel/sarac_selftest --no-data                             # only the sections without game data
+cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSARAC_SANITIZE=ON   # ASan + UBSan
+python3 -I tools/check_public.py src tests config CMakeLists.txt docs           # no original files
+```
+- Every test block is `if (section({"name"})) { … }`; conditions as `x = CK(a) && CK(b)` (a failing part is logged with
+  its line). A new section needs a result variable and an entry in `results[]`; sections without game data are listed
+  in `tests/selftest_nodata.inc`; heavy sections can be assigned to a shard in `kShardOf` (selftest.cpp).
+- Only commit after a green build and test.
+
+## Layout
+| Path | Content |
+|---|---|
+| `src/core/` | engine core without SDL (formats, virtual file system, catalogue, terrain, cities, installation lookup) |
+| `src/game/` | game logic and front end without SDL (world, submarine, departments, refineries, outposts, UI) |
+| `src/render/` | software rasterizer |
+| `src/net/` | network transport (GameNetworkingSockets) and protocol messages |
+| `src/server/` | multiplayer server (database abstraction `db/`, checks, economy) |
+| `src/platform/` | SDL3 front end (`opensarac`) |
+| `tests/` | `selftest.cpp` (all game systems; 8 shards via ctest) |
+| `config/server/` | server rule files |
+| `config/lang/` | OpenSARAC's own on-screen texts per language (`docs/formats/own_texts.md`) |
+| `tools/` | Python helpers (standard library only, run with `python3 -I`) |

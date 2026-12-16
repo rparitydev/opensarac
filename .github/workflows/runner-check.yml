@@ -1,0 +1,26 @@
+# Started by hand (Actions → runner-check → Run workflow): shows whether the hosted macOS runners are handed out to
+# this repository at all, without building anything.
+name: runner-check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    steps:
+      - name: System
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          echo "image: $ImageOS $ImageVersion"

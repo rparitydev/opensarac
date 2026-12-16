@@ -1,0 +1,10 @@
+.DS_Store
+# build trees and generated output
+/build*/
+/out/
+__pycache__/
+/compile_commands.json
+/.cache/
+# never add original game files (README: "Game data")
+*.ALL
+*.all

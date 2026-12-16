@@ -1,0 +1,12 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "opensarac",
+  "version-semver": "1.0.0",
+  "description": "Reimplementation of The SARAC Project (1999/2000) using the data of an installed copy",
+  "license": "GPL-3.0-or-later",
+  "dependencies": [
+    "sdl3",
+    "sqlite3",
+    "gamenetworkingsockets"
+  ]
+}

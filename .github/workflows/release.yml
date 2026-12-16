@@ -1,0 +1,157 @@
+# A tag v<major>.<minor>.<patch> builds the release packages on all three platforms and publishes them with
+# checksums as a GitHub release; the text is the tag's section of CHANGELOG.md.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90  # a hanging job stops after 90 minutes instead of 6 hours
+    # optional jobs (the hosted macOS runners were often not handed out): their failure does not stop the release; the
+    # package is then missing from it and comes with "Re-run failed jobs"
+    continue-on-error: ${{ matrix.optional == true }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # one package each for macOS 15 and 26 (not macos-latest): the bundled Homebrew libraries need the macOS
+          # version they were built on
+          - name: macOS 15 arm64
+            os: macos-15
+            id: macos15
+            optional: true
+            platform: macos
+            arch: arm64
+          - name: macOS 26 arm64
+            os: macos-26
+            id: macos26
+            optional: true
+            platform: macos
+            arch: arm64
+          - name: Linux x86_64
+            os: ubuntu-24.04
+            id: linux
+            platform: linux
+            arch: x86_64
+          - name: Windows x86_64
+            os: windows-2022
+            id: windows
+            platform: windows
+            arch: x86_64
+    steps:
+      # the repository uses SHA-256 object ids; actions/checkout initialises a SHA-1 repository and cannot fetch them
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 -b checkout .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 --no-tags origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Version from the tag
+        id: ver
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          want=$(sed -n 's/^project(OpenSARAC VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "$v" != "$want" ]; then echo "tag $v does not match project(VERSION $want)"; exit 1; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl3 sqlite openssl@3 protobuf
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config \
+            libsqlite3-dev libssl-dev libprotobuf-dev protobuf-compiler \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libegl-dev libgl-dev libgles-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+
+      - name: Configure (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # clang-cl (MSVC ABI, same vcpkg libraries): the MSVC 14.44 compiler crashed (0xC0000005) on the client sources
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -T ClangCL `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Build and test
+        run: |
+          cmake --build build --config Release --parallel
+          ctest --test-dir build -C Release -L nodata --output-on-failure
+
+      - name: Package
+        shell: bash
+        run: |
+          cmake --install build --config Release --prefix stage
+          python -I tools/package_release.py --prefix stage --out dist --version ${{ steps.ver.outputs.version }} \
+            --platform ${{ matrix.platform }} --arch ${{ matrix.arch }}
+          mv dist/SHA256SUMS dist/SHA256SUMS-${{ matrix.id }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.id }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS-*
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90  # a hanging job stops after 90 minutes instead of 6 hours
+    steps:
+      # the repository uses SHA-256 object ids; actions/checkout initialises a SHA-1 repository and cannot fetch them
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 -b checkout .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 --no-tags origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and release notes
+        run: |
+          # the required packages must be there; an optional one may be missing
+          for id in linux windows; do test -f "dist/SHA256SUMS-$id" || { echo "package $id missing"; exit 1; }; done
+          cat dist/SHA256SUMS-* > dist/SHA256SUMS && rm dist/SHA256SUMS-*
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "CHANGELOG.md has no section for $v"; exit 1; }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # a re-run (optional package added later) uploads into the existing release, SHA256SUMS included
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "OpenSARAC ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi

@@ -1,0 +1,162 @@
+# Build and the tests that need no game data, on every push and pull request.
+# The full self test needs an original game installation and runs locally (tools/release_check.sh).
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90  # a hanging job stops after 90 minutes instead of 6 hours
+    # optional jobs (the hosted macOS runners were often not handed out): their failure does not fail the run
+    continue-on-error: ${{ matrix.optional == true }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS 15 and 26 (not macos-latest): the release package of each needs the macOS version it was built on
+          - name: macOS 15 arm64
+            os: macos-15
+            optional: true
+          - name: macOS 26 arm64
+            os: macos-26
+            optional: true
+          - name: Linux x86_64
+            os: ubuntu-24.04
+          - name: Windows x86_64
+            os: windows-2022
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-cache
+    steps:
+      # the repository uses SHA-256 object ids; actions/checkout initialises a SHA-1 repository and cannot fetch them
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 -b checkout .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 --no-tags origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+
+      - name: Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sdl3 sqlite openssl@3 protobuf
+
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config \
+            libsqlite3-dev libssl-dev libprotobuf-dev protobuf-compiler \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libegl-dev libgl-dev libgles-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+
+      - name: Cache fetched sources
+        if: runner.os != 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: build/_deps/*-src
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Cache vcpkg packages
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Configure (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+      - name: Configure (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          # clang-cl (MSVC ABI, same vcpkg libraries): the MSVC 14.44 compiler crashed (0xC0000005) on the client sources
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -T ClangCL `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+
+      - name: Build
+        run: cmake --build build --config RelWithDebInfo --parallel
+
+      - name: Test (no game data)
+        run: ctest --test-dir build -C RelWithDebInfo -L nodata --output-on-failure
+
+      - name: Version
+        shell: bash
+        run: |
+          exe=build/sarac_server; [ -f build/RelWithDebInfo/sarac_server.exe ] && exe=build/RelWithDebInfo/sarac_server.exe
+          "$exe" --version
+
+  sanitizers:
+    name: Linux sanitizers (ASan + UBSan)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90  # a hanging job stops after 90 minutes instead of 6 hours
+    steps:
+      # the repository uses SHA-256 object ids; actions/checkout initialises a SHA-1 repository and cannot fetch them
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 -b checkout .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 --no-tags origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build pkg-config \
+            libsqlite3-dev libssl-dev libprotobuf-dev protobuf-compiler \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libegl-dev libgl-dev libgles-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+      - uses: actions/cache@v4
+        with:
+          path: build-asan/_deps/*-src
+          key: deps-asan-${{ hashFiles('CMakeLists.txt') }}
+      # clang, as in the local sanitizer check: GCC with ASan/UBSan and debug info needs more than an hour for the
+      # self test (one very large function); the normal Linux job keeps GCC
+      - run: cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSARAC_SANITIZE=ON
+        env:
+          CC: clang
+          CXX: clang++
+      - run: cmake --build build-asan --parallel
+      - run: ctest --test-dir build-asan -L nodata --output-on-failure
+
+  public-check:
+    name: No original files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90  # a hanging job stops after 90 minutes instead of 6 hours
+    steps:
+      # the repository uses SHA-256 object ids; actions/checkout initialises a SHA-1 repository and cannot fetch them
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 -b checkout .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 --no-tags origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --format='%H %s'
+      - run: python3 -I tools/check_public.py src tests config tools docs CMakeLists.txt README.md
