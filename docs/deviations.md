@@ -311,7 +311,7 @@ a later one (the ID is kept so old references stay valid).
 | A296 | own addition | publication | open | Code without origin hints of the original server. |
 | A297 | own addition | platforms | open | Platforms macOS, Linux, Windows; dependencies from packages or pinned sources. |
 | A298 | own addition | publication | open | Public documentation in English; this list generated from the internal register. |
-| A299 | own addition + approximation | publication | open | Release packaging: Linux packages use the distribution's glibc, OpenSSL and SQLite; the Windows package has not been started on a real computer yet. |
+| A299 | own addition + approximation | publication | open | Release packaging: Linux packages use the distribution's glibc, OpenSSL and SQLite; the Windows package was tried on a real computer in single player (2026-12-20), not yet online. |
 | A300 | own addition + assumption + gap | editions | open | Language edition detected from the data files (or chosen with `--lang` / `Language =`); several editions → English. English untested; Japanese layouts and double-byte input missing; screenshot key in dialogs missing. |
 | A301 | own addition | own texts | open | Own on-screen lines (docking hint, tractor beam line, key line) from `config/lang/<en|de>.cfg`. |
 | A302 | own addition | release tooling | open | The public tree is exported by an allowlist and checked (no original files or names, no private references, no dangling links); release packages are checked for the programs, the server rules and the own texts. |
