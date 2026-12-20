@@ -1341,6 +1341,29 @@ int main(int argc, char** argv) {
     w.setShip(&fe.player.ship);
     w.setShipClass(fe.player.shipClass);
     bool all = true, stuckBefore = false, inModelBox = false;
+    // a gate chosen at another city is not used: every city is left through one of its own gates
+    bool ownGate = true;
+    for (int c = 0; c < 4; ++c) {
+      const int other = (c + 1) % 4;
+      ownGate = CK(w.chooseExitGate(other, {})) && ownGate;
+      w.undock(c);
+      float best = 1e9f;
+      for (const auto& [i, g] : w.cityGates(c)) {
+        const Vec3 d = w.gateExitPoint(i, g) - w.subPos();
+        best = std::min(best, std::hypot(d.x, d.z));
+      }
+      ownGate = CK(best < 3000.0f) && ownGate;
+    }
+    // leaving a city: not at its place (and not reported to a server) until the gate is chosen
+    fe.enterCity(1);
+    const bool inCity = !fe.seaPlaced();
+    for (int k = 0; k < 4 && fe.state() != FrontEnd::State::World; ++k) {
+      fe.tryLeaveCity();
+      if (fe.questionOpen()) fe.answerQuestion(true);
+    }
+    const bool waits = !fe.seaPlaced() && fe.leaveCityRequested && fe.state() == FrontEnd::State::World;
+    fe.leaveCityRequested = false;
+    const bool placed = fe.seaPlaced();
     for (int c = 0; c < 4; ++c) {
       w.undock(c);
       const Vec3 p0 = w.subPos();
@@ -1358,7 +1381,7 @@ int main(int argc, char** argv) {
       all = all && moved > 3000;
     }
     // FUN_004b5bf0: +0x228 = |box| / 400 (class 0: 3)
-    undockMoveOk = CK(!stuckBefore) && CK(inModelBox) && CK(all) && CK(w.sub().pushDivisor() == 3);
+    undockMoveOk = CK(ownGate) && CK(inCity) && CK(waits) && CK(placed) && CK(!stuckBefore) && CK(inModelBox) && CK(all) && CK(w.sub().pushDivisor() == 3);
   }
   // BLOWTANK at the start of climbing (FUN_004bdf80); **own addition** A193: fades out within 300 ms once the climb
   // state +0x2EC is over (the original plays the 12.9 s sound to its end)
@@ -13673,8 +13696,17 @@ int main(int argc, char** argv) {
           pump([&] { return srv->refusedCityTrades() == rc + 8; }, 2000);
           const bool tforged = srv->refusedCityTrades() == rc + 8 && srv->cityTrades() == done0 && pc.stock == stock0 &&
                                sess(sb).items.size() == 1;
+          // A305: in the home city before the first position report of the session
+          const int homeB = sess(sb).player.city;
+          B.clearOwnState();
+          pump([] { return false; }, 20);
+          sess(sb).player.city = 1;
+          sess(sb).hasState = false;
           B.send(encode(sell), Delivery::Reliable);
           pump([&] { return srv->cityTrades() == done0 + 1; }, 2000);
+          sess(sb).player.city = homeB;
+          sess(sb).hasState = true;
+          B.setOwnState(bs);
           bool tsold = srv->cityTrades() == done0 + 1 && sess(sb).items.empty() &&
                        sess(sb).player.account == 20000 + sell.price && sell.price > 0;
           for (int k = 0; k < 4; ++k)
@@ -14570,8 +14602,14 @@ int main(int argc, char** argv) {
                   pump([&] { return srv->refusedCredits() == rcr + 1; }, 2000);
                   const bool fakeRepair = srv->refusedCredits() == rcr + 1 && ada.ship.size() == 1;
                   const int accBefore = ada.player.account;
+                  // A305: in the home city before the first position report of the session
+                  A.clearOwnState();
+                  pump([] { return false; }, 20);
+                  ada.hasState = false;
                   A.send(encode(Purchase{1, 1, int16_t(slot), 0, 0, 0}), Delivery::Reliable);
                   pump([&] { return srv->purchases() == pu0 + 1; }, 2000);
+                  ada.hasState = true;
+                  A.setOwnState(inCity);
                   const bool repaired = repPrice > 0 && srv->purchases() == pu0 + 1 && ada.ship.empty() &&
                                         ada.player.account == accBefore - repPrice;
                   // nothing to repair now / a city far away: refused
@@ -16573,6 +16611,46 @@ int main(int argc, char** argv) {
         pump([&] { return !answers(0, ma).empty(); }, 2000);
         const auto a0 = answers(0, ma);
         const bool none = a0.size() == 1 && a0[0].last && a0[0].total == 0 && a0[0].pos.empty();
+        // the first report after the login must be the gate of the own city: from the world's start place beside
+        // Gabriel the way to Janus is refused (unknown jump, too fast), without it the gate is accepted
+        bool startPlace = false;
+        {
+          World w(*vfs);
+          auto at = [&](const Vec3& p) {
+            SubState s;
+            s.flags = SubState::Teleported;
+            s.pos[0] = wrapWorld(p.x); s.pos[1] = int32_t(p.y); s.pos[2] = wrapWorld(p.z);
+            return s;
+          };
+          const SubState start = at(w.subPos());
+          w.chooseExitGate(1, {});
+          w.undock(1);
+          const SubState janus = at(w.subPos());
+          auto is = [&](const SubState& s) { return ada.hasState && ada.state.pos[0] == s.pos[0] && ada.state.pos[2] == s.pos[2]; };
+          srv->setCheckJumps(true);
+          ada.hasState = false;
+          A.setOwnState(start);
+          const bool first = pump([&] { return is(start); }, 4000);
+          const int j0 = ada.refused;
+          A.setOwnState(janus);
+          const bool refused = pump([&] { return ada.refused > j0; }, 4000) && is(start);
+          // A305: before the first report the server answers for the home city (Ada: 1), not for another one
+          A.clearOwnState();
+          pump([] { return false; }, 20);
+          ada.hasState = false;
+          const int q0 = srv->refusedTerrain();
+          const size_t mq = inbox[0].size();
+          now += 2000;
+          A.send(encode(CitySaracsRequest{3}), Delivery::Reliable);
+          const bool otherCity = pump([&] { return srv->refusedTerrain() == q0 + 1; }, 2000) && answers(0, mq).empty();
+          A.send(encode(CitySaracsRequest{1}), Delivery::Reliable);
+          const bool homeCity = pump([&] { return !answers(0, mq).empty(); }, 2000) && answers(0, mq)[0].city == 1;
+          now += 2000;
+          const bool direct = pump([&] { A.setOwnState(janus); return is(janus); }, 10000);
+          srv->setCheckJumps(false);
+          const bool back = pump([&] { A.setOwnState(st); return is(st); }, 10000);
+          startPlace = CK(first) && CK(refused) && CK(otherCity) && CK(homeCity) && CK(direct) && CK(back);
+        }
         SubState bs = st;
         bs.pos[0] = st.pos[0] + 500;
         B.setOwnState(bs);
@@ -16606,7 +16684,7 @@ int main(int argc, char** argv) {
         now += 2000;
         A.send(encode(CitySaracsRequest{200}), Delivery::Reliable);
         const bool forged = pump([&] { return srv->refusedTerrain() == r0 + 3; }, 2000) && answers(1, 0).empty();
-        net = CK(online) && CK(none) && CK(one) && CK(forged) && docked;
+        net = CK(online) && CK(none) && CK(one) && CK(forged) && docked && startPlace;
         A.leave();
         B.leave();
         pump([] { return false; }, 50);

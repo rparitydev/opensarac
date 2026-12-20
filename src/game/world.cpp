@@ -807,7 +807,8 @@ void World::undock(int c) {
   // along the normal; the gate closes (FUN_005349f0: from the last frame backwards)
   int inst = dock_.inst, gate = dock_.gate;
   dock_ = DockRun{};
-  if (inst < 0 || instances_[size_t(inst)].city != c)
+  if (inst >= 0 && instances_[size_t(inst)].city != c) inst = gate = -1;  // a gate of another city
+  if (inst < 0)
     for (size_t i = 0; i < instances_.size() && inst < 0; ++i) {
       const Instance& in = instances_[i];
       if (in.city == c && in.hasDock && in.id >= 1 && in.id <= 10 && !in.gates.empty()) { inst = int(i); gate = 0; }

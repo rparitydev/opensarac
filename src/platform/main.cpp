@@ -1431,6 +1431,7 @@ int main(int argc, char** argv) {
   RemoteSubs remotes;
   bool netInit = false, netHasLast = false, netTransportsAsked = false;
   Vec3 netLastPos;
+  bool netPlaced = false;  // put at a city gate since the last report: reported as a jump
   int64_t netLastMs = 0;
   auto netState = sarac::net::Client::State::Idle;
   if (!netAddr.empty() && !viewer) {  // the connection starts from the main menu (FrontEnd::State::NetEnter)
@@ -1589,7 +1590,7 @@ int main(int argc, char** argv) {
       if (!wl.newPlayer) world->setOwnCounters(wl.kills, wl.downed, wl.crashes);
       netCountersWorld = world.get();
     }
-    const bool atSea = world && front.state() == FrontEnd::State::World;
+    const bool atSea = world && front.seaPlaced();
     if (netState == Client::State::Online) {  // city prices: on entering a city (City_DepartmentHandler 0xD with reset)
       int sel = front.currentCitySel();            // and every 30 s while +0x3C1 is set (FUN_004426e0 -> FUN_004aeb50)
       // A245: docked at an outpost / a refinery while the table is not valid, the department waits for it
@@ -2537,8 +2538,10 @@ int main(int argc, char** argv) {
     RemoteReport own = world->ownReport();
     // a jump (teleporter, dock exit, respawn) is reported as such; the server accepts it without the speed check (A208)
     const Vec3 d = own.pos - netLastPos;
-    if (netHasLast && std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) > 5000.0f * float(now - netLastMs) / 1000.0f + 2000.0f)
+    if (netPlaced ||
+        (netHasLast && std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) > 5000.0f * float(now - netLastMs) / 1000.0f + 2000.0f))
       own.teleported = true;
+    netPlaced = false;
     netLastPos = own.pos;
     netLastMs = now;
     netHasLast = true;
@@ -3207,9 +3210,11 @@ int main(int argc, char** argv) {
           exitGateChosen = false;
           if (world->inCapsule() && !front.player.capsule) world->recoverFromCapsule();  // new SARAC bought
           world->undock(front.currentCity);
+          netPlaced = true;
           // the transport ships flew on during the city stay (FUN_0041f8a0 -> FUN_00552ac0 with the city clock)
           if (cityStaySince) world->advanceTransports(int(SDL_GetTicks() - cityStaySince));
           cityStaySince = 0;
+        } else if (front.leaveCityRequested) {  // waiting for the gate: nothing else, the finished docking least of all
         } else if (front.resumeAtSea) {  // dormant save: continue at sea ("Verlasse Ruhemodus", text 38)
           front.resumeAtSea = false;
           world->setSubWorldPose(front.player.seaX, front.player.seaY, front.player.seaZ, front.player.seaYaw);
@@ -3366,6 +3371,8 @@ int main(int argc, char** argv) {
         } else if (front.seaLoading()) {  // FUN_00472180 / FUN_005321a0: loading screen, the world stands
           last = nowT;
           front.draw(fb);
+        } else if (front.leaveCityRequested) {  // the gate is not known yet: the world stands, the last picture stays
+          last = nowT;
         } else {
           frameTimes[frameTimeIdx] = uint32_t(nowT - last);  // DAT_005dbd58[DAT_00643d20] = DAT_00640e70
           frameTimeIdx = (frameTimeIdx + 1) & 15;

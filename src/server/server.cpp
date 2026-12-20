@@ -3039,7 +3039,7 @@ EconomyTable Server::clientPrices(const Session& s) const {
 void Server::onCityTrade(Session& s, const std::vector<uint8_t>& data) {
   const auto m = net::decodeCityTrade(data);
   auto refuse = [&] { ++refusedCityTrades_; };
-  if (!m || !s.started || !s.hasState || cfg_.gameMode == kTeamCombat || cfg_.gameMode == kFreeForAll) return refuse();
+  if (!m || !s.started || cfg_.gameMode == kTeamCombat || cfg_.gameMode == kFreeForAll) return refuse();
   // at an outpost (byte 3 bits 4..7 = outpost + 1) its owner's prices, the SARAC at the outpost
   const int outpost = int(m->outpost) - 1;
   if (outpost >= 0) {
@@ -4501,7 +4501,14 @@ void Server::onCamera(Session& s, const std::vector<uint8_t>& data, int64_t wall
   }
 }
 
-bool Server::nearCity(const Session& s, int city) const { return s.hasState && nearCityAt(s.state.pos, city); }
+// Before the first position report of a session the client is still in the city it starts in (FrontEnd: the home city
+// 1..4, without one Gabriel or Demeter) and has nothing to report: it trades, buys and asks for a free gate there.
+// **own addition** A305
+bool Server::nearCity(const Session& s, int city) const {
+  if (s.hasState) return nearCityAt(s.state.pos, city);
+  const int home = s.player.city;
+  return home >= 1 && home <= 4 ? city == home : city == 2 || city == 4;
+}
 
 bool Server::nearCityAt(const int32_t pos[3], int city) const {
   constexpr int32_t kCityReach = 40000;  // own: the docking gates lie inside the area (A247)
@@ -4547,7 +4554,7 @@ void Server::onPurchase(Session& s, const std::vector<uint8_t>& data) {
     sendCargo(s);
   };
   Player p;
-  if (cfg_.combat() || !s.started || !s.hasState || !s.shipKnown ||
+  if (cfg_.combat() || !s.started || (!s.hasState && (m->city == 0 || m->kind > 4)) || !s.shipKnown ||
       !game_.playerOf(s.player.saracType, s.items, s.ship, p))
     return refuse();
   // A279: the departments price with the client's table and missions (the city's 0x1F it got on entering)
@@ -6125,7 +6132,7 @@ void Server::onCitySaracs(Session& s, const std::vector<uint8_t>& data, int64_t 
   auto m = decodeCitySaracsRequest(data);
   if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed city request");
   int ax = 0, az = 0, aw = 0, ad = 0;
-  if (cfg_.combat() || !s.hasState || !game_.cityArea(m->city, ax, az, aw, ad) || !nearCityAt(s.state.pos, m->city) ||
+  if (cfg_.combat() || !game_.cityArea(m->city, ax, az, aw, ad) || !nearCity(s, m->city) ||
       nowMs - s.citySaracsMs < terrainRules_.citySaracsMinMs) {
     ++refusedTerrain_;
     return;

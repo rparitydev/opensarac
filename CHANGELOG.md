@@ -3,7 +3,7 @@
 All notable changes to OpenSARAC. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [1.0.1] – unreleased
+## [1.0.1] – 2026-12-20
 
 **Clients and servers of 1.0.0 and 1.0.1 do not work together** (network protocol 52). Update both.
 
@@ -20,6 +20,9 @@ follow [Semantic Versioning](https://semver.org/).
 - Goods store: the category and goods lists ran out of their panels; they now show a window that the arrow buttons beside
   them scroll. As in the original, the lists open with a click on an empty bay or device place, goods that do not fit
   there are dark, and the purchase closes them again. Buttons that do nothing at the moment are grey. Choosing a good replaces the introduction text with its data, and F11 describes it.
+- Online, leaving Janus, Demeter or Passage for the first time after the login put the submarine beside Gabriel. The
+  client now reports its position only once the exit gate is known.
+- Online, the server refused trades, repairs and purchases in the home city between the login and the first departure.
 - `--connect` accepts host names, and 27100 is used when no port is given, as the help always said.
 - Windows package: the Visual C++ runtime is included; without it the programs did not start on some computers.
 - Linux package: no longer needs the distribution's `libprotobuf.so.32`; the README names the supported systems.

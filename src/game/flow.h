@@ -62,6 +62,10 @@ class FrontEnd {
   bool quit() const { return state_ == State::Quit; }
   // FUN_00472180 loading screen on the way to the sea (city / outpost / dormant); the world is neither run nor drawn
   bool seaLoading() const { return state_ == State::World && seaLoad_.active; }
+  // at sea and the SARAC stands at its place: not while leaving a city still waits for its gate, nor before a dormant
+  // save is put back - until then the world has its start place beside Gabriel or the place of the last docking, which
+  // must not be reported to a server (it would refuse the way to the real place as an unknown jump)
+  bool seaPlaced() const { return state_ == State::World && !leaveCityRequested && !resumeAtSea; }
   State state() const { return state_; }
   void jumpTo(State s) { enter(s); }   // for tests and screenshots
   // Multiplayer: with a server address "Spiel" opens DLG\LOGIN\NET_ENT.DLG (FUN_00474090) instead of starting at
