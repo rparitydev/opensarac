@@ -1,10 +1,13 @@
-# Build and the tests that need no game data, on every push and pull request.
+# Build and the tests that need no game data, on every pull request and every push to main
+# (a branch with an open pull request would otherwise run twice); other branches by hand: Actions -> ci -> Run workflow.
 # The full self test needs an original game installation and runs locally (tools/release_check.sh).
 name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
