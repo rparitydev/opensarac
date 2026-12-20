@@ -199,9 +199,17 @@ void v17(Connection& c) {
          " NOT NULL, Y " + I + " NOT NULL, Z " + I + " NOT NULL, CreatedAt " + I + " NOT NULL)");
 }
 
+// A303: password accounts, one per player name (binary values as hex text); agents of older databases have none
+void v18(Connection& c) {
+  const std::string I = c.typeName(ColumnType::Integer), B = c.typeName(ColumnType::BigInt),
+                    T = c.typeName(ColumnType::Text), T32 = c.typeName(ColumnType::Text, 32);
+  c.exec("CREATE TABLE Accounts (Name " + T32 + " NOT NULL PRIMARY KEY, Salt " + T + " NOT NULL, Iterations " + I +
+         " NOT NULL, StoredKey " + T + " NOT NULL, ServerKey " + T + " NOT NULL, CreatedAt " + B + " NOT NULL)");
+}
+
 const std::vector<std::function<void(Connection&)>>& steps() {
   static const std::vector<std::function<void(Connection&)>> s = {v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13,
-                                                                  v14, v15, v16, v17};
+                                                                  v14, v15, v16, v17, v18};
   return s;
 }
 

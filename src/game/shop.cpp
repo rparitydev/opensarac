@@ -11,7 +11,10 @@
 namespace sarac {
 namespace {
 constexpr int kCategories = 500, kGoods = 501, kCredits = 453, kTitle = 454, kName = 304, kPrice = 510, kPrice2 = 511;
-constexpr int kBuy = 224, kSell = 225, kRefill = 226, kRotate = 227, kInfo = 601;  // bays: mask ids from the slot table (Barracuda 131..154, 6x4 grid)
+constexpr int kBuy = 224, kSell = 225, kRefill = 226, kRotate = 227, kInfo = 601;
+constexpr int kCatUp = 239, kCatDown = 240, kGoodsUp = 241, kGoodsDown = 242;  // DAT_005d3d5c..68
+constexpr int kShopCategories = 8;
+// bays: mask ids from the slot table (Barracuda 131..154, 6x4 grid)
 // TEXT\TEXTS.GX$ lines used by FUN_004f1320 / FUN_004f3830
 constexpr int kTxtWarehouse = 47, kTxtNoSpace = 230, kTxtNoBaySpace = 231, kTxtNoCredits = 235, kTxtSellPrice = 286, kTxtBuyPrice = 287, kTxtRefill = 288;
 
@@ -22,6 +25,12 @@ std::string fmtPrice(const std::string& fmt, const char* fallback, long v) {
   char buf[160];
   std::snprintf(buf, sizeof buf, ok ? fmt.c_str() : fallback, v);
   return buf;
+}
+
+int visibleRows(const DialogView& v, int list) {  // +0x7C = field 0 of the text box
+  for (const Widget& w : v.dlg.widgets)
+    if (w.tag == 'i' && w.id == list && !w.fields.empty()) return std::max(1, w.fields[0]);
+  return 1;
 }
 }  // namespace
 
@@ -115,13 +124,15 @@ Player::RefineryState& Player::refinery(int index) {
 void Shop::attach(DialogView& v, const std::string& cityName, bool foreign) {
   city_ = cityName;
   foreign_ = foreign;
-  selItem_ = nullptr;
+  category_ = -1;
+  good_ = selItem_ = nullptr;
   selBay_ = -1;
   selArmor_ = -1;
   pickBay_ = pickSlot_ = -1;
   selAll_ = false;
   message.clear();
   for (int id : {601, 602, 603, 604, 605, 606, 765}) v.hidden.insert(id);  // runtime-only widgets
+  v.lineScroll[kCategories] = v.lineScroll[kGoods] = 0;
   refresh(v);
 }
 
@@ -139,18 +150,28 @@ void Shop::refresh(DialogView& v) {
   const std::string title = cat_.text(kTxtWarehouse);
   v.textOverride[kTitle] = city_ + " " + (title.empty() ? "Warenlager" : title);  // "%s %s" (city, text 47)
   v.textOverride[kCredits] = std::to_string(player_.credits);
+  // FUN_004f3830: the lists only in selection mode 3 (an empty field is picked)
+  for (int id : {kCategories, kGoods})
+    if (fieldPicked()) v.hidden.erase(id); else v.hidden.insert(id);
   v.lineHighlight[kCategories] = category_;
-  // In single player every catalogue item is offered in every city (BASE_DEVICE::IsBuyable = 1, FUN_004f1210).
-  shown_ = cat_.inCategory(kOrder[category_]);
-  // BEACON: buy price FUN_005597f0 = -1 outside the pirate cities (> 4) -> not offered
-  shown_.erase(std::remove_if(shown_.begin(), shown_.end(), [](const CatalogItem* it) { return cargo::isBeacon(*it); }),
-               shown_.end());
+  shown_ = goodsOf(category_);
+  // FUN_004f1100 / FUN_004f0de0: what does not fit the picked field is dark green (0, 0x40, 0)
+  constexpr uint16_t kDark = (0x40 >> 2) << 5;
+  v.lineColor[kCategories].clear();
+  v.lineColor[kGoods].clear();
+  if (fieldPicked()) {
+    for (int c = 0; c < kShopCategories; ++c)
+      if (firstFitting(c) < 0) v.lineColor[kCategories][c] = kDark;
+    for (size_t i = 0; i < shown_.size(); ++i)
+      if (!fitsField(*shown_[i])) v.lineColor[kGoods][int(i)] = kDark;
+  }
   std::vector<std::string> names;
   for (const CatalogItem* it : shown_) names.push_back(it->name);
   v.linesOverride[kGoods] = names;
   v.lineHighlight[kGoods] = -1;
   for (size_t i = 0; i < shown_.size(); ++i)
     if (shown_[i] == selItem_) v.lineHighlight[kGoods] = int(i);
+  showArrows(v);
   // cargo bay icons; selection frame on the clicked bay (all of a kind: still one frame, **simplified**)
   v.regionIcons.clear();
   v.spanIcons.clear();
@@ -166,7 +187,12 @@ void Shop::refresh(DialogView& v) {
   else if (selArmor_ >= 0) {
     if (const std::string ic = player_.ship.armorIcon(selArmor_); !ic.empty()) v.widgetIcons[303] = ic;
     else if (player_.ship.tank(selArmor_)) v.widgetIcons[303] = player_.ship.tankIcon(selArmor_);
-  } else if (selItem_ && !selItem_->icon.empty()) v.widgetIcons[303] = "OBJECT\\ICO\\" + selItem_->icon;
+  } else if (selItem_ && !selItem_->icon.empty()) {  // in its state (0x4f34b8: the state that fits the field)
+    std::string ic = newState_ == 1 && !selItem_->iconRotated.empty() ? selItem_->iconRotated : selItem_->icon;
+    if (newState_ == 2 && cargo::installsInBays(*selItem_))
+      ic = selItem_->iconInstalled.empty() ? ic + "_a" : selItem_->iconInstalled;
+    v.widgetIcons[303] = "OBJECT\\ICO\\" + ic;
+  }
   // FUN_004f4850 -> FUN_004f49f0 (DAT_00643458 = 1): galka on the selected item (mode 2: all of that kind), on a
   // selected installed plate / tank its slot; baksik on the selected empty field (+8/+0xC)
   v.markers.clear();
@@ -225,7 +251,7 @@ void Shop::refresh(DialogView& v) {
       }
     }
     // FUN_004f3830: "Ladekosten: %ld credits" (text 288) when vtable +0x160 (not full) and +0x44 != 0/-1
-    if (it && it->fillMax > 0) {
+    if (it && it->fillMax > 0 && !selAll_) {  // mode 1 only
       const int rp = bayRefillPrice(selBay_);
       if (rp > 0)
         refillLine = fmtPrice(cat_.text(kTxtRefill), "Ladekosten: %ld credits", rp);
@@ -235,11 +261,25 @@ void Shop::refresh(DialogView& v) {
     v.textOverride[kPrice] = fmtPrice(cat_.text(kTxtBuyPrice), "Kaufpreis: %ld credits", buyPrice(*selItem_, foreign_));
     cargo::FillLine fl;  // new item: the full template object
     const bool hasFill = cargo::fillLineNew(cat_, *selItem_, fl);
-    lines = cargo::describe(cat_, *selItem_, selItem_->numbers.size() > 1 ? 0 : -1, 0, 0, hasFill ? &fl : nullptr);
+    lines = cargo::describe(cat_, *selItem_, selItem_->numbers.size() > 1 ? 0 : -1, newState_, 0, hasFill ? &fl : nullptr);
   } else {
     v.textOverride[kName] = "";
     v.textOverride[kPrice] = "";
   }
+  // FUN_004f3830: 224 in mode 3 for a good that fits, 225 in modes 1 / 2, 226 with a refill price (mode 1), 227 for an
+  // object that can be turned (vtable +0x150) in modes 1 and 3
+  auto show = [&](int id, bool on) { if (on) v.hidden.erase(id); else v.hidden.insert(id); };
+  bool turn = fieldPicked() && selItem_ && selItem_->w != selItem_->h;
+  if (selBay_ >= 0 && !selAll_) {
+    const CatalogItem* it = cat_.find(player_.cargo[size_t(selBay_)]);
+    const int a = cargo::anchorOf(player_, selBay_);
+    const bool installed = a >= 0 && a < int(player_.cargoState.size()) && player_.cargoState[size_t(a)] == 2;
+    turn = it && it->w != it->h && (!installed || cargo::installsInBays(*it));
+  }
+  show(kBuy, fieldPicked() && selItem_ && fitsField(*selItem_));
+  show(kSell, selBay_ >= 0 || selArmor_ >= 0);
+  show(kRefill, !refillLine.empty());
+  show(kRotate, turn);
   v.textOverride[kPrice2] = refillLine;  // 511: refill cost (text 288) only; messages go to the OK box (A106)
   if (lines.size() > 5) lines.resize(5);
   for (int i = 0; i < 5; ++i) {
@@ -248,19 +288,141 @@ void Shop::refresh(DialogView& v) {
   }
 }
 
-bool Shop::click(Ui& ui, DialogView& v, int x, int y, int widget, bool shift) {
-  if (const int line = ui.textBoxLineAt(v, kCategories, x, y); line >= 0 && line < 8) {
-    category_ = line;
-    selItem_ = nullptr;
+std::vector<const CatalogItem*> Shop::goodsOf(int category) const {
+  if (category < 0 || category >= kShopCategories) return {};
+  // In single player every catalogue item is offered in every city (BASE_DEVICE::IsBuyable = 1, FUN_004f1210).
+  std::vector<const CatalogItem*> out = cat_.inCategory(kOrder[category]);
+  // BEACON: buy price FUN_005597f0 = -1 outside the pirate cities (> 4) -> not offered
+  std::erase_if(out, [](const CatalogItem* it) { return cargo::isBeacon(*it); });
+  return out;
+}
+
+// vtable +0xB8 (FUN_0042f430): a device state whose mask meets the flags of the field (FUN_00417d70). States 0 / 1 have
+// mask 1 (every cargo bay), state 2 the mask of its slot: plates 2, oxygen 8, power 4, ducts 0x100, launchers 0x10
+bool Shop::fitsField(const CatalogItem& it) const {
+  if (pickSlot_ >= 0) {
+    if (ShipSystems::armorFromItem(it).type >= 0) return player_.ship.isArmorSlot(pickSlot_);
+    const int kind = ShipSystems::tankFromItem(it).kind;
+    return kind >= 0 && player_.ship.isTankSlot(pickSlot_, kind);
+  }
+  return pickBay_ >= 0 && (player_.ship.bayFlags(pickBay_) & (1 | it.installMask)) != 0;
+}
+
+// vtable +0xBC (FUN_0042f4e0): the current state if it fits the field, else the first one that does
+int Shop::fieldState(const CatalogItem& it, int state) const {
+  if (pickSlot_ >= 0) return fitsField(it) ? 2 : state;
+  return state == 2 && !(player_.ship.bayFlags(pickBay_) & it.installMask) ? 0 : state;
+}
+
+int Shop::firstFitting(int category) const {  // FUN_004f0fc0: row of the first good that fits, -1 = none
+  const auto goods = goodsOf(category);
+  for (size_t i = 0; i < goods.size(); ++i)
+    if (fitsField(*goods[i])) return int(i);
+  return -1;
+}
+
+void Shop::takeGood(const CatalogItem* good) {  // event 0x26 of list 501: a new object of that good (0x4f34ad..0x4f353b)
+  good_ = selItem_ = good;
+  newState_ = good ? fieldState(*good, cargo::initialState(*good)) : 0;
+}
+
+// event 0x1B on an empty field (0x4f2b38 / 0x4f308b from modes 0..2, 0x4f2d65 in mode 3)
+void Shop::pickField(DialogView& v, int bay, int slot) {
+  if (bay == pickBay_ && slot == pickSlot_) return;
+  const bool listOpen = fieldPicked();
+  pickBay_ = bay;
+  pickSlot_ = slot;
+  selBay_ = selArmor_ = -1;
+  selAll_ = false;
+  message.clear();
+  auto last = [&](int list, int n) { return std::max(0, n - visibleRows(v, list)); };
+  if (listOpen && selItem_ && fitsField(*selItem_)) {  // the object stays, in a state for the new field
+    newState_ = fieldState(*selItem_, newState_);
+    refresh(v);
+    return;
+  }
+  int cat = -1, row = -1;
+  bool search = true;
+  if (!listOpen && category_ >= 0) {  // the last category again: its last good, else its first one that fits
+    const auto goods = goodsOf(category_);
+    if (good_ && fitsField(*good_)) row = int(std::find(goods.begin(), goods.end(), good_) - goods.begin());
+    else row = firstFitting(category_);
+    if (row >= 0 && row < int(goods.size())) {
+      cat = category_;
+      search = false;
+      v.lineScroll[kGoods] = std::min(row, last(kGoods, int(goods.size())));  // FUN_00566400
+    }
+  }
+  if (search) {  // FUN_004f11d0: the first category with a good that fits, scrolled until that good is visible
+    for (cat = 0; cat < kShopCategories && (row = firstFitting(cat)) < 0;) ++cat;
+    if (cat >= kShopCategories) cat = row = 0;
+    v.lineScroll[kGoods] = std::max(0, row + 1 - visibleRows(v, kGoods));
+  }
+  category_ = cat;
+  v.lineScroll[kCategories] = std::min(cat, last(kCategories, kShopCategories));
+  const auto goods = goodsOf(cat);
+  takeGood(row < int(goods.size()) ? goods[size_t(row)] : nullptr);
+  refresh(v);
+}
+
+// FUN_004f3830 (0x4f412d..0x4f41a7): an arrow is shown while its list's cursor (+0x88) can move that way
+void Shop::showArrows(DialogView& v) const {
+  auto show = [&](int up, int down, int list, int n) {
+    const int row = v.lineHighlight[list];
+    if (fieldPicked() && row > 0) v.hidden.erase(up); else v.hidden.insert(up);
+    if (fieldPicked() && row >= 0 && row + 1 < n) v.hidden.erase(down); else v.hidden.insert(down);
+  };
+  show(kCatUp, kCatDown, kCategories, kShopCategories);
+  show(kGoodsUp, kGoodsDown, kGoods, int(shown_.size()));
+}
+
+// event 0x26 of list 500: another category starts at the top with its first good (DAT_0064349c -1 -> 1), the same one
+// keeps its good (FUN_00566400 scrolls to it)
+void Shop::setCategory(DialogView& v, int category) {
+  const auto goods = goodsOf(category);
+  if (category != category_ || !selItem_) {
+    category_ = category;
+    v.lineScroll[kGoods] = 0;
+    takeGood(goods.empty() ? nullptr : goods[0]);
+  } else {
+    const int row = int(std::find(goods.begin(), goods.end(), selItem_) - goods.begin());
+    v.lineScroll[kGoods] = std::min(row, std::max(0, int(goods.size()) - visibleRows(v, kGoods)));
+    takeGood(selItem_);
+  }
+  message.clear();
+  refresh(v);
+}
+
+// event 0x1C of the arrows: the cursor moves by one line, the window follows when it leaves it (FUN_00564cb0)
+bool Shop::arrow(DialogView& v, int widget) {
+  if (widget < kCatUp || widget > kGoodsDown) return false;
+  if (!fieldPicked()) return true;  // only in mode 3
+  const bool up = widget == kCatUp || widget == kGoodsUp, cats = widget == kCatUp || widget == kCatDown;
+  const int list = cats ? kCategories : kGoods, n = cats ? kShopCategories : int(shown_.size());
+  const int vis = visibleRows(v, list), row = v.lineHighlight[list], next = row + (up ? -1 : 1);
+  if (row < 0 || next < 0 || next >= n) return true;
+  int& first = v.lineScroll[list];
+  if (next < first) first = next;
+  if (next >= first + vis) first = next - vis + 1;
+  if (cats) {
+    setCategory(v, next);
+  } else {
+    takeGood(shown_[size_t(next)]);
     message.clear();
     refresh(v);
+  }
+  return true;
+}
+
+bool Shop::click(Ui& ui, DialogView& v, int x, int y, int widget, bool shift) {
+  if (const int line = fieldPicked() ? ui.textBoxLineAt(v, kCategories, x, y) : -1; line >= 0 && line < kShopCategories) {
+    setCategory(v, line);
     return true;
   }
-  if (const int line = ui.textBoxLineAt(v, kGoods, x, y); line >= 0) {
+  if (arrow(v, widget)) return true;
+  if (const int line = fieldPicked() ? ui.textBoxLineAt(v, kGoods, x, y) : -1; line >= 0) {
     if (size_t(line) < shown_.size()) {
-      selItem_ = shown_[size_t(line)];
-      selBay_ = -1;
-      selArmor_ = -1;
+      takeGood(shown_[size_t(line)]);
       message.clear();
     }
     refresh(v);
@@ -271,19 +433,27 @@ bool Shop::click(Ui& ui, DialogView& v, int x, int y, int widget, bool shift) {
       s >= 0 && (player_.ship.isArmorSlot(s) || player_.ship.isTankSlot(s, 0) || player_.ship.isTankSlot(s, 1) ||
                 player_.ship.isTankSlot(s, 2))) {
     // installed plate / tank (layer 1): select for selling and refilling (mode 1)
-    selArmor_ = player_.ship.armor(s) || player_.ship.tank(s) ? s : -1;
-    if (selArmor_ >= 0) { selItem_ = nullptr; selBay_ = -1; }  // occupied: the field selection +0xC stays
-    else { pickSlot_ = s; pickBay_ = -1; }  // empty slot: selected field (FUN_004101d0)
+    if (!player_.ship.armor(s) && !player_.ship.tank(s)) {  // empty slot: mode 3
+      pickField(v, -1, s);
+      return true;
+    }
+    selArmor_ = s;
+    selItem_ = nullptr;
+    selBay_ = pickBay_ = pickSlot_ = -1;  // 0x4f2fee: mode 1 ends the field selection (+8 = 0)
+    selAll_ = false;
     message.clear();
     refresh(v);
     return true;
   }
   if (const int b = player_.ship.bayForMask(region); b >= 0 && b < int(player_.cargo.size())) {
-    selArmor_ = -1;
-    selBay_ = player_.cargo[size_t(b)] >= 0 ? b : -1;
-    selAll_ = selBay_ >= 0 && shift && cargo::multiSelectable(player_, cat_, selBay_);  // else mode 1
-    if (selBay_ >= 0) { selItem_ = nullptr; }  // occupied: the field selection +0xC stays (FUN_004f1320)
-    else { pickBay_ = b; pickSlot_ = -1; }  // empty bay: selected field (FUN_004101d0)
+    if (player_.cargo[size_t(b)] < 0) {  // empty bay: mode 3
+      pickField(v, b, -1);
+      return true;
+    }
+    selItem_ = nullptr;
+    selArmor_ = pickBay_ = pickSlot_ = -1;  // 0x4f2fee: modes 1 / 2 end the field selection (+8 = 0)
+    selBay_ = b;
+    selAll_ = shift && cargo::multiSelectable(player_, cat_, selBay_);  // else mode 1
     message.clear();
     refresh(v);
     return true;
@@ -294,7 +464,7 @@ bool Shop::click(Ui& ui, DialogView& v, int x, int y, int widget, bool shift) {
     } else {
       // FUN_004f1320: credits check (text 235), then FUN_0040fa70 at the selected field FUN_00410200 (Laderaum +8/+0xC,
       // set by clicking an empty field, FUN_004101d0) - there is no search elsewhere: no field or no room around it
-      // -> text 230. The selection stays on the field after the purchase (only leaving the shop clears it)
+      // -> text 230. The purchase ends mode 3 (0x4f1ccb: DAT_0064345c = 0, +8 = 0): no object, no field, no lists
       const int price = buyPrice(*selItem_, foreign_);
       const ShipSystems::Armor armor = ShipSystems::armorFromItem(*selItem_);
       const ShipSystems::Tank tk = ShipSystems::tankFromItem(*selItem_);
@@ -308,7 +478,7 @@ bool Shop::click(Ui& ui, DialogView& v, int x, int y, int widget, bool shift) {
           else if (tk.kind >= 0 && player_.ship.isTankSlot(pickSlot_, tk.kind) && !player_.ship.tank(pickSlot_))
             ok = player_.ship.installTank(pickSlot_, tk);
         } else if (pickBay_ >= 0) {
-          ok = cargo::place(player_, *selItem_, pickBay_);  // cargo states around the field (state 2 needs mask 0x10)
+          ok = cargo::place(player_, *selItem_, pickBay_, newState_);  // cargo states around the field (state 2 needs mask 0x10)
         }
         if (ok) {
           if (!player_.debug) player_.credits -= price;
@@ -328,6 +498,8 @@ bool Shop::click(Ui& ui, DialogView& v, int x, int y, int widget, bool shift) {
             const int a = cargo::anchorOf(player_, pickBay_);
             logMoney(0, *selItem_, a >= 0 ? bayFill(a) : 0, selItem_->fillMax, false, price);
           }
+          selItem_ = nullptr;
+          pickBay_ = pickSlot_ = -1;
           message.clear();
         } else {
           message = cat_.text(kTxtNoSpace);
@@ -396,7 +568,8 @@ bool Shop::click(Ui& ui, DialogView& v, int x, int y, int widget, bool shift) {
     refresh(v);
     return true;
   }
-  if (widget == kRotate) {  // DAT_005d3d54: only in selection mode 1 (one bay), FUN_0040ecd0; fails -> text 231
+  if (widget == kRotate) {  // DAT_005d3d54: mode 1 (one bay) FUN_0040ecd0, fails -> text 231; mode 3 the new object
+    if (fieldPicked() && selItem_ && selItem_->w != selItem_->h) newState_ = newState_ == 1 ? 0 : 1;  // FUN_0042f9e0(2)
     if (selBay_ >= 0 && !selAll_) {
       const CatalogItem* it = cat_.find(player_.cargo[size_t(selBay_)]);
       const int a = cargo::anchorOf(player_, selBay_);
@@ -521,6 +694,6 @@ int Shop::selectedItemId() const {
     if (const ShipSystems::Armor* ar = player_.ship.armor(selArmor_)) return ar->itemId;
     if (const ShipSystems::Tank* t = player_.ship.tank(selArmor_)) return t->itemId;
   }
-  return -1;
+  return selItem_ ? selItem_->id : -1;  // 0x4f353b: the good chosen in the list is the object too
 }
 }  // namespace sarac

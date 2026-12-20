@@ -6,10 +6,12 @@
 #include <map>
 #include <string>
 
+#include "net/address.h"
+
 namespace sarac::server {
 
 struct Config {
-  uint16_t port = 27100;            // own default
+  uint16_t port = net::kDefaultPort;  // own default
   std::string database = "sqlite:sarac_server.db";
   std::string gameDir;
 #ifdef SARAC_DEFAULT_ECONOMY_DIR
@@ -24,6 +26,13 @@ struct Config {
   int maxCombatPlayers = 40;        // original MaxCombatPlayers
   int playerOfflineLifeDays = 180;  // original PlayerOfflineLifeDays
   int loginTimeoutMs = 10000;       // **assumption** A207 (own): connection without Hello is closed
+  // own (A303): password login (docs/server.md "Accounts"); a limit of 0 switches it off
+  int authTimeoutMs = 120000;       // time to type the password after Hello
+  int passwordIterations = 600000;  // PBKDF2 rounds of new accounts (the client works them off, not the server)
+  int authFailuresPerAddress = 10;  // wrong passwords per address ...
+  int newAccountsPerAddress = 20;   // ... and new accounts per address within the window
+  int authWindowMs = 600000;
+  int maxPendingPerAddress = 20;    // connections of one address that are not logged in yet
   int arena = 1;                    // combat games: arena 1..10 (original: game name number, else 1)
   int bandwidthBytesPerSec = 1800;  // original: at most 1800 bytes/s per player and direction
   std::string reportDir = "SARAC";   // player reports *.rep + index sarac.rep

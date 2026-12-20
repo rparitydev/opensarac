@@ -176,17 +176,21 @@ static std::pair<int, int> placeAtField(const Player& p, const CatalogItem& it, 
   return {-1, -1};
 }
 
+// initial state (FUN_0042abc0 param 16 "device state index", passed through by the FUN_004116c0 constructors):
+// launchers 2 = installed (weapon bay), sonic resonator 1, burst emitter 1 (state missing for 1x1 -> 0), tower,
+// control boxes, refinery units and artifacts 0 -> into the cargo bays; they are installed by dragging (A79)
+// (anti-artefact weapon FUN_00559e30 param 12 = 1)
+int initialState(const CatalogItem& it) {
+  if (it.refill == Refill::Launcher) return installsInBays(it) ? 2 : 0;
+  return (it.keyword == "SONIC_RESONATOR" || it.keyword == "ANTI_ARTIFACT_WEAPON") && it.w != it.h ? 1 : 0;
+}
+
 bool place(Player& p, const CatalogItem& it, int preferred, int state, int* anchor) {
   sync(p);
   std::vector<int> states = {0};
   if (it.w != it.h) states.push_back(1);
   if (installsInBays(it)) states.push_back(2);
-  // initial state (FUN_0042abc0 param 16 "device state index", passed through by the FUN_004116c0 constructors):
-  // launchers 2 = installed (weapon bay), sonic resonator 1, burst emitter 1 (state missing for 1x1 -> 0), tower,
-  // control boxes, refinery units and artifacts 0 -> into the cargo bays; they are installed by dragging (A79)
-  // (anti-artefact weapon FUN_00559e30 param 12 = 1)
-  if (state < 0)
-    state = it.refill == Refill::Launcher ? 2 : it.keyword == "SONIC_RESONATOR" || it.keyword == "ANTI_ARTIFACT_WEAPON" ? 1 : 0;
+  if (state < 0) state = initialState(it);
   if (std::find(states.begin(), states.end(), state) == states.end()) state = 0;
   auto maskOf = [&](int st) { return st == 2 ? it.installMask : 0; };
   auto done = [&](int b, int st) {
@@ -306,7 +310,8 @@ std::vector<std::string> describe(const Catalog& cat, const CatalogItem& it, int
     t += "   ";
   }
   if (it.installMask != 0 || installsInBays(it)) t += cat.text(state == 2 ? 353 : 352) + " ";
-  const Shape sh = shapeOf(it, state < 0 ? 0 : state);
+  // plates / tanks in their ship slot take one cell (FUN_0042aa40), launchers keep w x h (FUN_0042abc0)
+  const Shape sh = state == 2 && !installsInBays(it) ? Shape{1, 1} : shapeOf(it, state < 0 ? 0 : state);
   std::snprintf(buf, sizeof buf, "%dx%d", sh.w, sh.h);
   t += cat.text(354) + buf + "\n";
   if (fill) {  // FUN_0042a340

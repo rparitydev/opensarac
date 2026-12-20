@@ -2,7 +2,7 @@
 // DLG\BUYSELL\SHOP24.DLG. Original handler React7.cpp FUN_004f1320 (docs/formats/catalog.md):
 //   widget 224 buy (selection mode 3 = item from the goods list), 225 sell (mode 1 = one bay, mode 2 =
 //   all bays of the same kind, selected with modifier flag 4), 226 refill, 227 rotate, 228 exit;
-//   500 categories, 501 goods, 453 credits, 454 title, 304 name, 510/511 price lines;
+//   500 categories, 501 goods (list windows with the arrows 239/240 and 241/242), 453 credits, 454 title, 304 name, 510/511 price lines;
 //   mask regions 131..154 = cargo bays, 25..48 = ship components, 183/209 = weapon bays?
 // Not yet modelled: multi-cell goods placement/rotation, refill (needs fill levels), weapon bays.
 #pragma once
@@ -86,7 +86,7 @@ struct Player {
 
 class Shop {
  public:
-  int selectedItemId() const;  // DAT_006036f8 +4 (+0x34): selected cargo item or installed plate / tank, -1
+  int selectedItemId() const;  // DAT_006036f8 +4 (+0x34): selected cargo item, installed plate / tank or good of the list, -1
   Shop(const Catalog& cat, Player& player) : cat_(cat), player_(player) {}
   // sale value of the item in `bay`: launchers add the value of their loaded cartridge (FUN_0042e660 / FUN_0042b270:
   // own value + magazine vtable +0x3C/+0x40 = price * shots / 12, FUN_0042a490)
@@ -122,6 +122,16 @@ class Shop {
 
  private:
   void refresh(DialogView& v);
+  void showArrows(DialogView& v) const;
+  bool arrow(DialogView& v, int widget);
+  void setCategory(DialogView& v, int category);
+  void pickField(DialogView& v, int bay, int slot);
+  void takeGood(const CatalogItem* good);
+  std::vector<const CatalogItem*> goodsOf(int category) const;
+  bool fieldPicked() const { return pickBay_ >= 0 || pickSlot_ >= 0; }  // selection mode 3 (DAT_0064345c)
+  bool fitsField(const CatalogItem& it) const;
+  int fieldState(const CatalogItem& it, int state) const;
+  int firstFitting(int category) const;
   int cargoDamageAt(int bay) const;
 
   std::vector<int> selectedBays() const;
@@ -133,13 +143,16 @@ class Shop {
   Player& player_;
   std::string city_;
   bool foreign_ = false;
-  int category_ = 0;
+  int category_ = -1;                     // DAT_006434b8 (0-based), -1 = none chosen yet
   std::vector<const CatalogItem*> shown_;
+  const CatalogItem* good_ = nullptr;     // DAT_0064349c: last good of the list, kept outside mode 3
   const CatalogItem* selItem_ = nullptr;  // from the goods list (buy, mode 3)
+  int newState_ = 0;                      // device state (+0x10) of selItem_
   int selBay_ = -1;                       // from the cargo bay (sell, mode 1)
   bool selAll_ = false;                   // mode 2: all bays holding the same item
   int selArmor_ = -1;                     // installed armor plate (slot 5..10, layer 1)
-  // empty field clicked in the cargo view (FUN_00410200: +8 set -> place +0xC): preferred place of the next purchase
+  // empty field clicked in the cargo view (FUN_00410200: +8 set -> place +0xC): place of the purchase;
+  // set = selection mode 3, the only one with the lists; ends with the purchase or a click on an object
   int pickBay_ = -1, pickSlot_ = -1;
 };
 

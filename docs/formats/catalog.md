@@ -73,6 +73,16 @@ Widgets: 500 categories (8), 501 goods, 453 credits, 454 title, 304 name, 510/51
 224 buy, 225 sell, 226 refill, 227 rotate, 228 exit, 244 finance dialog; `X` widgets = tooltips.
 Mask `bsmask24`: **131–154 cargo bays** (6×4), 25–48 ship components, 183/209 probably weapon bays, 239–242 list
 scroll arrows.
+Lists: 500 shows 5 of its 8 lines, 501 shows 4 (field 0 of the text box). The arrows 239/240 (categories) and 241/242
+(goods) move the selection by one line (event 0x1C); the window follows when the selection leaves it. An arrow is hidden
+when the selection cannot move that way (`FUN_004f3830`). A new category starts at the top with its first good selected.
+Both lists and their arrows are shown only in selection mode 3, which begins with a click on an empty field: the last
+category and good are chosen again if the good fits the field, otherwise the first one that does (`FUN_004f0fc0`,
+`FUN_004f11d0`). Goods that do not fit, and categories without one that fits, are dark green (0, 0x40, 0)
+(`FUN_004f1100`). "Fits" = the mask of a device state meets the flags of the field (`FUN_0042f430`): every good fits a
+cargo bay, the places for plates, oxygen, power and ducts take only their own kind. Mode 3 ends with the purchase or a
+click on an object. Buttons: 224 in mode 3 for a good that fits, 225 in modes 1 and 2, 226 with a refill price, 227 for
+an object that can be turned (modes 1 and 3).
 Handler `FUN_004f1320`, selection mode `DAT_0064345c`: 3 = goods from the list (buy 224), 1 = one cargo cell
 (sell 225 / refill 226 / rotate 227), 2 = all cargo cells of the same kind (click with modifier flag 4 = MK_SHIFT from
 the `wParam` of the mouse message, mouse callback `DAT_00635084` – confirmed) → sell sells all of them. Buying looks for

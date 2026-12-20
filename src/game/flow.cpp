@@ -23,6 +23,7 @@
 namespace sarac {
 namespace {
 constexpr int kKeyEscape = 27, kKeyReturn = 13, kKeyBackspace = 8;  // SDL keycodes for these keys
+constexpr size_t kMinPassword = 8, kMaxPasswordBytes = 200;  // as net::auth::validPassword (A303)
 
 // UTF-8 -> cp1252 for the Latin-1 range (fonts are cp1252-indexed).
 std::string utf8ToCp1252(const std::string& s) {
@@ -374,7 +375,7 @@ bool FrontEnd::openDialog(const char* name) {
   }
   view_ = std::make_unique<DialogView>();
   view_->dlg = std::move(*d);
-  view_->backgroundFallback = "DLG\\podlo";  // DLG\city is rendered from the 3D city scene (TODO)
+  view_->backgroundFallback = "DLG\\podlo";  // shown only when the city picture (DLG\city) is not rendered
   view_->vars["[st_playername]"] = playerName;
   view_->vars["[st_cityn]"] = (homeCity >= 1 && homeCity <= 4) ? cityNameBySel(homeCity) : "";
   return true;
@@ -421,6 +422,7 @@ void FrontEnd::enter(State s) {
       break;
     case State::CodeName:  // State_CodeName (0x476a30)
       licences_ = 0;         // FUN_00476250 -> FUN_00516560(0)
+      closePassword();
       openDialog("DLG\\LOGIN\\CODENAME.DLG");
       if (view_) {
         view_->focusInput = 1;
@@ -438,6 +440,8 @@ void FrontEnd::enter(State s) {
       break;
     case State::NetEnter:  // FUN_00474090: NET_ENT.DLG, labels 1..4 hidden ("Verbinde..." 10 and "Warte..." 7 stay)
       netFailed_ = false;
+      closePassword();
+      loginNote_.clear();
       if (openDialog("DLG\\LOGIN\\NET_ENT.DLG"))
         for (int id = 1; id <= 4; ++id) view_->hidden.insert(id);
       netRequest_ = true;
@@ -1156,7 +1160,17 @@ void FrontEnd::applyDescribe() {
     describeSel_ = sel;
     describe_ = false;
   }
+  const bool shop = state_ == State::Department && shopActive_;
+  if (shop && !describe_ && view_->hidden.count(510)) {  // the text was just switched off: device lines back
+    view_->hidden.erase(510);
+    view_->hidden.erase(511);
+    shop_.redraw(*view_);
+  }
   if (describe_) {
+    if (shop) {  // FUN_004f3830: the price lines only without the text (DAT_006434c0 == 0)
+      view_->hidden.insert(510);
+      view_->hidden.insert(511);
+    }
     view_->hidden.erase(765);
     view_->linesOverride[765] = describeLines_;
     for (int id = 601; id <= 606; ++id) view_->hidden.insert(id);
@@ -3595,9 +3609,49 @@ void FrontEnd::netProgress(NetStep st, const std::string& reason) {
   view_->hidden.erase(show);
   if (st == NetStep::ConnectFailed || st == NetStep::LoginFailed) {
     netFailed_ = true;
+    closePassword();
     view_->hidden.insert(7);  // no more "Warte..."
     if (!reason.empty()) error_ = reason;
   }
+}
+
+// A303: the password prompt of the login. The characters stay UTF-8 (they are not shown in the game's font).
+void FrontEnd::closePassword() {
+  for (std::string* s : {&pwText_, &pwFirst_}) {
+    std::fill(s->begin(), s->end(), '\0');
+    s->clear();
+  }
+  pw_ = {};
+}
+
+void FrontEnd::askPassword(bool newAccount) {
+  if (state_ != State::NetEnter || netFailed_) return;
+  closePassword();
+  pw_.active = true;
+  pw_.newAccount = newAccount;
+}
+
+void FrontEnd::passwordEntered() {
+  if (pw_.chars < kMinPassword && pw_.newAccount && !pw_.repeat) {
+    pw_.note = "login.short";
+    return;
+  }
+  if (pwText_.empty()) return;
+  if (pw_.newAccount && !pw_.repeat) {  // typed twice: a slip would lock the agent
+    pwFirst_ = pwText_;
+    pwText_.clear();
+    pw_.repeat = true;
+    pw_.note.clear();
+    pw_.chars = 0;
+    return;
+  }
+  if (pw_.newAccount && pwText_ != pwFirst_) {
+    askPassword(true);
+    pw_.note = "login.differs";
+    return;
+  }
+  pwDone_ = pwText_;
+  closePassword();
 }
 
 void FrontEnd::netOnline(GameMode serverMode) {
@@ -4965,6 +5019,16 @@ void FrontEnd::key(int k) {
     return;
   }
   if (state_ == State::Intro) { enter(State::CodeName); return; }
+  if (pw_.active) {  // A303
+    if (k == kKeyEscape) enter(State::CodeName);
+    else if (k == kKeyReturn) passwordEntered();
+    else if (k == kKeyBackspace && !pwText_.empty()) {
+      while (pwText_.size() > 1 && (static_cast<unsigned char>(pwText_.back()) & 0xC0) == 0x80) pwText_.pop_back();
+      pwText_.pop_back();
+      --pw_.chars;
+    }
+    return;
+  }
   if (state_ == State::NetEnter && netFailed_ && k == kKeyReturn) { enter(State::CodeName); return; }
   if (state_ == State::Scores && k == kKeyReturn) { enter(State::CodeName); return; }  // FUN_004c9d50 0x16 / 0xD
   if (state_ == State::RadioScreen) {
@@ -5107,6 +5171,15 @@ void FrontEnd::key(int k) {
 std::string utf8ToLatin(const std::string& s) { return utf8ToCp1252(s); }
 
 void FrontEnd::text(const std::string& utf8) {
+  if (pw_.active) {  // A303
+    if (pwText_.size() + utf8.size() > kMaxPasswordBytes) return;
+    for (char c : utf8)
+      if (static_cast<unsigned char>(c) >= 0x20 && c != 0x7F) {
+        pwText_ += c;
+        if ((static_cast<unsigned char>(c) & 0xC0) != 0x80) ++pw_.chars;
+      }
+    return;
+  }
   subRestore();  // the top dialog may have ended (the one beneath is the top again)
   if (sub_) {  // NEW_KEY edit 1: length byte 0 of the field (31), characters of its font; report: EDIT 53 (64)
     if (sub_->kind != 1 && sub_->kind != kSubReport) return;

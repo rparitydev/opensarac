@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "net/address.h"
 #include "net/clock.h"
 #include "net/protocol.h"
 #include "net/transport.h"
@@ -15,7 +16,8 @@ namespace sarac::net {
 
 class Client {
 public:
-  enum class State { Idle, Connecting, LoggingIn, Online, Rejected, Closed };
+  // NeedPassword: the server waits for a password (providePassword); newAccount() = the name has none yet
+  enum class State { Idle, Connecting, LoggingIn, Online, Rejected, Closed, NeedPassword };
 
   // time requests: kBurst at kBurstMs intervals after login, then every kIntervalMs
   static constexpr int kBurst = 5, kBurstMs = 100, kIntervalMs = 10000;
@@ -27,8 +29,23 @@ public:
   struct Other { SubState state; int64_t receivedMs = 0; };
 
   explicit Client(Transport& t) : t_(t) {}
+  ~Client() { auth::wipe(password_); }
+  Client(const Client&) = delete;
+  Client& operator=(const Client&) = delete;
+  // address: parseAddress(); a host name is looked up in the background (state() stays Connecting), its addresses are
+  // tried one after the other
   bool start(const std::string& address, const std::string& name, uint8_t gameMode, std::string* err = nullptr,
              uint8_t arena = 1);
+  // A303: the password for the login, set before start() or when state() is NeedPassword. A wrong one ends in Rejected
+  // with RejectReason::BadPassword. Deriving the keys takes a moment (PBKDF2).
+  void setPassword(const std::string& p) { password_ = p; }
+  bool providePassword(const std::string& p);
+  bool newAccount() const { return challenge_ && challenge_->newAccount; }
+  // a new account is only made with a password given in NeedPassword unless this is set (password file, tests)
+  bool createAccounts = false;
+  Lookup::Fn lookup = Lookup::systemLookup;  // host names (tests replace it)
+  bool hostUnknown() const { return hostUnknown_; }  // Closed because the host name has no address
+  static std::string defaultPassword;  // used by every client without an own one (tests); empty = ask
   void tick(int64_t nowMs);
   void leave();  // sends Bye and closes
 
@@ -69,7 +86,16 @@ private:
   Transport& t_;
   ConnId conn_ = 0;
   State state_ = State::Idle;
-  std::string name_;
+  void answerChallenge();
+  bool connectNext(std::string* err);
+  Address address_;
+  std::optional<Lookup> lookup_;
+  std::vector<std::string> hosts_;  // numeric addresses still to try, the next one last
+  bool hostUnknown_ = false;
+  std::string name_, password_;
+  std::optional<AuthChallenge> challenge_;
+  auth::Exchange exchange_;
+  auth::Key serverKey_{};
   uint8_t gameMode_ = 0;
   uint8_t arena_ = 1;
   Welcome welcome_;

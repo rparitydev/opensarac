@@ -49,6 +49,7 @@ std::vector<int> footprint(const Player& p, int anchor, Shape s);
 bool fits(const Player& p, int anchor, Shape s, int ignoreAnchor = -1);
 // FUN_0040fa70: true if placed (bay order search **approximation** of the neighbourhood search FUN_0040f5a0)
 // state -1 = the item's initial state (2 = installed for weapon-bay devices, else 0)
+int initialState(const CatalogItem& it);  // device state of a new object (FUN_0042abc0 param 16)
 bool place(Player& p, const CatalogItem& it, int preferred = -1, int state = -1, int* anchor = nullptr);
 // Cargo_StartEquipment FUN_004169f0(1): layer-1 objects out (FUN_00415b30(1)), main oxygen balloon / power storage at
 // slots 0x11 / 0x13 (combat also 0x10 / 0x12), light torpedo launcher in bay 0 (full game and combat), net array

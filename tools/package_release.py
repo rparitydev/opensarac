@@ -8,7 +8,8 @@
   Windows: OpenSARAC-<ver>-windows-<arch>.zip   the install prefix (bin with the DLLs, share)
 
 Before archiving, the staged tree is checked for the programs, the server rule files and the own texts of every
-language (LANGS; without them the client shows only placeholder keys). Every archive also holds README.md, LICENSE, NOTICE.md and CHANGELOG.md at the top. A line "<sha256>  <name>" is
+language (LANGS; without them the client shows only placeholder keys), and on Windows and Linux for libraries that are
+neither in the package nor part of the system. Every archive also holds README.md, LICENSE, NOTICE.md and CHANGELOG.md at the top. A line "<sha256>  <name>" is
 appended to <out>/SHA256SUMS. On macOS the dylibs outside the system are copied and their references rewritten
 (otool/install_name_tool), then everything is signed ad hoc (codesign -s -); real signing is not part of this script.
 
@@ -22,7 +23,9 @@ import hashlib
 import os
 import platform
 import plistlib
+import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -154,6 +157,93 @@ def check_stage(stage, plat):  # A302
                os.path.getsize(os.path.join(stage, n)) == 0]
     if missing:
         sys.exit('package incomplete, missing: ' + ', '.join(missing))
+    if plat == 'windows':
+        check_windows_dlls(os.path.join(stage, 'bin'))
+    elif plat == 'linux':
+        check_linux_libs(stage)
+
+
+# ---- what the programs load: anything that is neither in the package nor part of the system stops the packaging ----
+
+# Windows 10 and later; everything else has to lie beside the programs
+WINDOWS_DLLS = {'advapi32', 'bcrypt', 'cfgmgr32', 'comctl32', 'comdlg32', 'crypt32', 'cryptbase', 'dbghelp', 'dnsapi', 'dwmapi',
+                'gdi32', 'hid', 'imm32', 'iphlpapi', 'kernel32', 'mswsock', 'ncrypt', 'ntdll', 'ole32', 'oleaut32',
+                'powrprof', 'psapi', 'rpcrt4', 'secur32', 'setupapi', 'shell32', 'shlwapi', 'user32', 'userenv',
+                'uxtheme', 'version', 'winhttp', 'winmm', 'ws2_32'}
+# Linux: the libraries README.md asks for, and the C/C++ runtime
+LINUX_LIBS = {'libc.so.6', 'libm.so.6', 'libpthread.so.0', 'libdl.so.2', 'librt.so.1', 'libgcc_s.so.1', 'libstdc++.so.6',
+              'ld-linux-x86-64.so.2', 'ld-linux-aarch64.so.1', 'libssl.so.3', 'libcrypto.so.3', 'libsqlite3.so.0'}
+LINUX_GLIBC = (2, 38)  # named in README.md
+
+
+def pe_imports(path):
+    """(machine, imported DLL names) of a PE file, delay-loaded ones included"""
+    with open(path, 'rb') as fp:
+        d = fp.read()
+    pe = struct.unpack_from('<I', d, 0x3C)[0]
+    if d[:2] != b'MZ' or d[pe:pe + 4] != b'PE\0\0':
+        sys.exit(f'{path} is not a PE file')
+    machine, nsec = struct.unpack_from('<HH', d, pe + 4)
+    opt_size = struct.unpack_from('<H', d, pe + 20)[0]
+    opt = pe + 24
+    dirs = opt + (112 if struct.unpack_from('<H', d, opt)[0] == 0x20B else 96)
+    secs = [struct.unpack_from('<IIII', d, opt + opt_size + 40 * i + 8) for i in range(nsec)]
+
+    def off(rva):
+        for vsize, va, rsize, raw in secs:
+            if va <= rva < va + max(vsize, rsize):
+                return rva - va + raw
+        sys.exit(f'{path}: bad address {rva:#x}')
+
+    names = set()
+    for index, size, field in ((1, 20, 12), (13, 32, 4)):  # import table, delay import table
+        rva = struct.unpack_from('<I', d, dirs + 8 * index)[0]
+        p = off(rva) if rva else None
+        while p is not None:
+            name = struct.unpack_from('<I', d, p + field)[0]
+            if not name:
+                break
+            o = off(name)
+            names.add(d[o:d.index(b'\0', o)].decode('ascii').lower())
+            p += size
+    return machine, names
+
+
+def check_windows_dlls(bindir):
+    have = {n.lower(): os.path.join(bindir, n) for n in os.listdir(bindir) if n.lower().endswith(('.exe', '.dll'))}
+    machines, bad = {}, []
+    for name, path in sorted(have.items()):
+        machine, imports = pe_imports(path)
+        machines[name] = machine
+        for i in sorted(imports):
+            if i not in have and i.rsplit('.', 1)[0] not in WINDOWS_DLLS and not i.startswith(('api-ms-win-', 'ext-ms-')):
+                bad.append(f'{name} needs {i}')
+    bad += [f'{n} is for another processor ({m:#x})' for n, m in machines.items() if m != machines['opensarac.exe']]
+    if bad:
+        sys.exit('package incomplete: ' + '; '.join(bad))
+
+
+def check_linux_libs(stage):
+    readelf = shutil.which('readelf') or shutil.which('llvm-readelf') or sys.exit('readelf not found')
+    files = [os.path.join(stage, 'bin', n) for n in ('opensarac', 'sarac_server')]
+    have = set()
+    for root, _, names in os.walk(os.path.join(stage, 'lib')):
+        for n in names:
+            if '.so' in n:
+                have.add(n)
+                files.append(os.path.join(root, n))
+    bad = []
+    for f in files:
+        name = os.path.basename(f)
+        for lib in re.findall(r'\(NEEDED\).*\[(.+?)\]', run(readelf, '-dW', f)):
+            if lib not in have and lib not in LINUX_LIBS:
+                bad.append(f'{name} needs {lib}')
+        need = max((tuple(map(int, v.split('.'))) for v in re.findall(r'GLIBC_(\d+\.\d+)', run(readelf, '-VW', f))),
+                   default=(0, 0))
+        if need > LINUX_GLIBC:
+            bad.append(f'{name} needs glibc {need[0]}.{need[1]}')
+    if bad:
+        sys.exit('package incomplete: ' + '; '.join(bad))
 
 
 def sha256(path):
@@ -210,7 +300,7 @@ def main():
                 for n in names:
                     p = os.path.join(root, n)
                     zf.write(p, os.path.join(base, os.path.relpath(p, stage)))
-    with open(os.path.join(a.out, 'SHA256SUMS'), 'a', encoding='utf-8') as fp:
+    with open(os.path.join(a.out, 'SHA256SUMS'), 'a', encoding='utf-8', newline='\n') as fp:
         fp.write(f'{sha256(archive)}  {os.path.basename(archive)}\n')
     print(archive)
 

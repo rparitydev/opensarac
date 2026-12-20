@@ -5,6 +5,7 @@
 // (bounded by the reader); blobs = u32 length + bytes. A Reader never reads past the end: any violation sets fail() and
 // returns zero values, so malformed input from a client can be rejected as a whole ("the server has the last word").
 #pragma once
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -14,7 +15,7 @@
 namespace sarac::net {
 
 // Bumped on every incompatible change of any message; Hello carries it, the server refuses other versions.
-constexpr uint16_t kProtocolVersion = 51;  // 2: weapons in SubState, WeaponEnded; 3: server mines; 4: kingpin; 5: noise, city flags;
+constexpr uint16_t kProtocolVersion = 52;  // 2: weapons in SubState, WeaponEnded; 3: server mines; 4: kingpin; 5: noise, city flags;
                                           // 6: state bits capsule / quiet / docking device, docking to another player;
                                           // 7: inventory on the server (CargoRequest / CargoState / Pickup);
                                           // 8: city members (CityInfo); 9: winch tow (TowRequest / TowAnswer /
@@ -70,6 +71,7 @@ constexpr uint16_t kProtocolVersion = 51;  // 2: weapons in SubState, WeaponEnde
                                           // 49: EnvHit - environment damage the client dealt itself
                                           // 50: SubState autopilot bit, EnvHit sources 2..4
                                           // 51: PoliceFire, EnvHit source 5 - the server runs the police
+                                          // 52: password login (AuthChallenge / AuthReply, proof in Welcome); Hello is unchanged
 constexpr uint32_t kProtocolMagic = 0x5241534F;  // "OSAR"
 
 enum class MsgType : uint16_t {
@@ -182,10 +184,13 @@ enum class MsgType : uint16_t {
   EnvHit = 106,            // client -> server (own): damage the client's world dealt to its own SARAC
                            // (source 1: a refinery tower's torpedo) for the server's damage book
   PoliceFire = 107,        // server -> client (own): a police boat attacking the receiver fires from pos
+  AuthChallenge = 108,     // server -> client (own, A303): answer to Hello - known or new name, salt, server nonce
+  AuthReply = 109,         // client -> server (own, A303): the proof of the password, or the keys of a new account
 };
 
 // Reasons of the original login refusal (0x0D: 2 version, 3 database, 4 full) plus own ones.
-enum class RejectReason : uint8_t { Version = 2, Database = 3, Full = 4, BadMessage = 16, NameInUse = 17, BadName = 18 };
+enum class RejectReason : uint8_t { Version = 2, Database = 3, Full = 4, BadMessage = 16, NameInUse = 17, BadName = 18,
+                                    BadPassword = 19, TooManyAttempts = 20 };
 
 class Writer {
 public:
@@ -203,6 +208,11 @@ public:
   }
   Writer& str(std::string_view s);  // throws std::length_error above 65535 bytes
   Writer& blob(const std::vector<uint8_t>& b);
+  template <size_t N>
+  Writer& raw(const std::array<uint8_t, N>& a) {  // fixed size, no length
+    buf_.insert(buf_.end(), a.begin(), a.end());
+    return *this;
+  }
   const std::vector<uint8_t>& data() const { return buf_; }
 
 private:
@@ -232,6 +242,10 @@ public:
   }
   std::string str(size_t maxLen = 1024);  // longer than maxLen -> fail
   std::vector<uint8_t> blob(size_t maxLen = 1 << 20);
+  template <size_t N>
+  void raw(std::array<uint8_t, N>& a) {
+    for (uint8_t& b : a) b = u8();
+  }
   bool fail() const { return fail_; }
   bool atEnd() const { return pos_ == n_; }
   // all fields read, nothing left over, no failure

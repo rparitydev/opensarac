@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 
+#include "net/auth.h"
 #include "net/message.h"
 
 namespace sarac::net {
@@ -20,6 +21,19 @@ struct Hello {
   // FUN_00475350 joins "FreeForAll_%i" / "TeamCombat_%i" / "MainGame_%i") - the server serves exactly one
   uint8_t arena = 1;
 };
+// v52 (own, A303): the exchange between Hello and Welcome, see net/auth.h
+struct AuthChallenge {
+  bool newAccount = false;  // nobody has set a password for this name yet
+  auth::Salt salt{};
+  uint32_t iterations = 0;
+  auth::Key serverNonce{};
+};
+struct AuthReply {
+  bool newAccount = false;    // must match the challenge
+  auth::Key clientNonce{};    // the server's proof in Welcome answers it
+  auth::Key proof{};          // known name: the proof; new account: the stored key
+  auth::Key serverKey{};      // new account only, else zero
+};
 struct Welcome {
   uint16_t station = 0;  // 1-based like the original stations
   int64_t serverTime = 0;
@@ -27,6 +41,7 @@ struct Welcome {
   // v40: the record's counters for a known player (login answer -> FUN_004a2380: +0x29 kills -> +0x3D2,
   // +0x27 downed -> +0x3D0, +0x2B crashes -> +0x3D4)
   uint16_t kills = 0, downed = 0, crashes = 0;
+  auth::Key serverProof{};  // v52: the server knows the account too
 };
 struct Reject {
   RejectReason reason = RejectReason::BadMessage;
@@ -908,6 +923,8 @@ std::optional<GameInfo> decodeGameInfo(const std::vector<uint8_t>& d);
 std::vector<uint8_t> encode(const Hello& m);
 std::vector<uint8_t> encode(const Welcome& m);
 std::vector<uint8_t> encode(const Reject& m);
+std::vector<uint8_t> encode(const AuthChallenge& m);
+std::vector<uint8_t> encode(const AuthReply& m);
 std::vector<uint8_t> encode(const TimeRequest& m);
 std::vector<uint8_t> encode(const TimeReply& m);
 std::vector<uint8_t> encodeBye();
@@ -915,6 +932,8 @@ std::vector<uint8_t> encodeBye();
 std::optional<Hello> decodeHello(const std::vector<uint8_t>& d);
 std::optional<Welcome> decodeWelcome(const std::vector<uint8_t>& d);
 std::optional<Reject> decodeReject(const std::vector<uint8_t>& d);
+std::optional<AuthChallenge> decodeAuthChallenge(const std::vector<uint8_t>& d);
+std::optional<AuthReply> decodeAuthReply(const std::vector<uint8_t>& d);
 std::optional<TimeRequest> decodeTimeRequest(const std::vector<uint8_t>& d);
 std::optional<TimeReply> decodeTimeReply(const std::vector<uint8_t>& d);
 // Type of a message (nullopt if shorter than the type field).

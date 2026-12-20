@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)  # FetchContent EXCLUDE_FROM_ALL
-project(OpenSARAC VERSION 1.0.0 LANGUAGES C CXX)  # C: GameNetworkingSockets
+project(OpenSARAC VERSION 1.0.1 LANGUAGES C CXX)  # C: GameNetworkingSockets
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -136,6 +136,7 @@ add_library(sarac_server STATIC
   src/server/mine_store.cpp
   src/server/refinery_board.cpp
   src/server/refinery_store.cpp
+  src/server/accounts.cpp
   src/server/cameras.cpp
   src/server/salvage.cpp
   src/server/transports.cpp
@@ -177,6 +178,11 @@ if(NOT TARGET GameNetworkingSockets::static AND NOT TARGET GameNetworkingSockets
       set(OPENSSL_ROOT_DIR "${_ssl}")
     endif()
   endif()
+  # release packages for Linux: the version of libprotobuf differs between distributions, so it is linked in
+  option(OPENSARAC_STATIC_PROTOBUF "Link libprotobuf statically (needs libprotobuf.a)" OFF)
+  if(OPENSARAC_STATIC_PROTOBUF)
+    set(Protobuf_USE_STATIC_LIBS ON)
+  endif()
   set(BUILD_STATIC_LIB ON CACHE BOOL "" FORCE)
   set(BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
   set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -194,9 +200,17 @@ add_library(sarac_net STATIC
   src/net/message.cpp
   src/net/protocol.cpp
   src/net/clock.cpp
+  src/net/auth.cpp
+  src/net/address.cpp
   src/net/client.cpp
 )
 target_include_directories(sarac_net PUBLIC src)
+find_package(OpenSSL REQUIRED)  # password login (net/auth.cpp); GameNetworkingSockets uses it as well
+find_package(Threads REQUIRED)  # host name lookup (net/address.cpp)
+target_link_libraries(sarac_net PRIVATE OpenSSL::Crypto Threads::Threads)
+if(WIN32)
+  target_link_libraries(sarac_net PRIVATE ws2_32)
+endif()
 if(TARGET GameNetworkingSockets::static)
   target_link_libraries(sarac_net PUBLIC GameNetworkingSockets::static)
 else()
@@ -295,14 +309,15 @@ if(UNIX AND NOT APPLE)  # the installed programs find a fetched SDL3 in ../lib
   set_target_properties(opensarac sarac_server_bin PROPERTIES INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
 endif()
 if(WIN32)
-  # the DLLs of the dependencies (vcpkg) go along with the programs; system DLLs stay out
-  # **unconfirmed** until the first Windows CI run
+  # the DLLs of the dependencies (vcpkg) and the Visual C++ runtime go along with the programs; system DLLs stay out
   install(TARGETS opensarac sarac_server_bin
           RUNTIME_DEPENDENCIES
             PRE_EXCLUDE_REGEXES "api-ms-.*" "ext-ms-.*"
             POST_EXCLUDE_REGEXES ".*[Ss]ystem32/.*\\.dll"
             DIRECTORIES "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin"
           RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ${CMAKE_INSTALL_BINDIR})
+  include(InstallRequiredSystemLibraries)
 else()
   install(TARGETS opensarac sarac_server_bin RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
           BUNDLE DESTINATION .)

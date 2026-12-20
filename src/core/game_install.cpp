@@ -61,24 +61,132 @@ fs::path userConfigDir() {
 
 fs::path userConfigFile() { return userConfigDir() / "opensarac.cfg"; }
 
+namespace {
+
+struct ConfigLine {
+  std::string key, value, comment;  // comment: from the ';' on
+};
+// "key = value ; comment", the '=' is optional; a value in quotes may contain ';'
+std::optional<ConfigLine> parseLine(std::string line) {
+  if (!line.empty() && line.back() == '\r') line.pop_back();
+  const size_t k = line.find_first_not_of(" \t");
+  if (k == std::string::npos || line[k] == ';') return std::nullopt;
+  size_t e = line.find_first_of(" \t=;", k);
+  if (e == std::string::npos) e = line.size();
+  ConfigLine r;
+  r.key = line.substr(k, e - k);
+  size_t v = line.find_first_not_of(" \t", e);
+  if (v != std::string::npos && line[v] == '=') v = line.find_first_not_of(" \t", v + 1);
+  if (v == std::string::npos) return r;
+  if (line[v] == '"') {  // the closing quote: only a comment may follow it
+    for (size_t q = line.find('"', v + 1); q != std::string::npos; q = line.find('"', q + 1)) {
+      const size_t n = line.find_first_not_of(" \t", q + 1);
+      if (n != std::string::npos && line[n] != ';') continue;
+      r.value = line.substr(v + 1, q - v - 1);
+      if (n != std::string::npos) r.comment = line.substr(n);
+      return r;
+    }
+  }
+  const size_t c = line.find(';', v);
+  if (c != std::string::npos) r.comment = line.substr(c);
+  r.value = line.substr(v, c == std::string::npos ? c : c - v);
+  r.value.erase(r.value.find_last_not_of(" \t") + 1);
+  return r;
+}
+
+}  // namespace
+
 std::optional<std::string> valueFromConfig(const fs::path& cfgFile, const std::string& wantedKey) {
   std::ifstream f(cfgFile);
   std::string line;
-  while (std::getline(f, line)) {
-    if (const size_t c = line.find(';'); c != std::string::npos) line.erase(c);
-    std::istringstream is(line);
-    std::string key;
-    if (!(is >> key) || lower(key) != lower(wantedKey)) continue;
-    std::string rest;
-    std::getline(is, rest);
-    if (const size_t e = rest.find_first_not_of(" \t"); e != std::string::npos && rest[e] == '=') rest.erase(0, e + 1);
-    const size_t a = rest.find_first_not_of(" \t"), b = rest.find_last_not_of(" \t\r");
-    if (a == std::string::npos) continue;
-    std::string v = rest.substr(a, b - a + 1);
-    if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
-    return v;
-  }
+  while (std::getline(f, line))
+    if (auto l = parseLine(line); l && lower(l->key) == lower(wantedKey) && !l->value.empty()) return l->value;
   return std::nullopt;
+}
+
+bool setConfigValue(const fs::path& cfgFile, const std::string& key, const std::string& value, std::string* err) {
+  auto fail = [&](const std::string& why) {
+    if (err) *err = cfgFile.string() + ": " + why;
+    return false;
+  };
+  std::string text = key + " = " + value;
+  auto kept = [&] {
+    const auto l = parseLine(text);
+    return l && l->value == value;
+  };
+  if (!kept()) text = key + " = \"" + value + "\"";
+  if (value.empty() || value.find_first_of("\r\n") != std::string::npos || !kept()) return fail("cannot store " + key);
+
+  std::error_code ec;
+  fs::path target = cfgFile;
+  if (fs::is_symlink(cfgFile, ec)) target = fs::canonical(cfgFile, ec);
+  if (ec && fs::is_symlink(cfgFile)) return fail("broken link");
+  std::string all;
+  const bool exists = fs::exists(target, ec);
+  if (exists) {
+    std::ifstream f(target, std::ios::binary);
+    if (!f) return fail("cannot read");
+    all.assign(std::istreambuf_iterator<char>(f), {});
+    if (f.bad()) return fail("cannot read");
+  }
+  const std::string nl = all.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+  std::string out;
+  bool done = false;
+  for (size_t p = 0; p < all.size();) {
+    const size_t e = all.find('\n', p);
+    const size_t next = e == std::string::npos ? all.size() : e + 1;
+    const std::string line = all.substr(p, (e == std::string::npos ? all.size() : e) - p);
+    const auto l = done ? std::nullopt : parseLine(line);
+    if (l && lower(l->key) == lower(key)) {
+      out += text + (l->comment.empty() ? "" : "  " + l->comment) + nl;
+      done = true;
+    } else {
+      out.append(all, p, next - p);
+    }
+    p = next;
+  }
+  if (!done) {
+    if (!out.empty() && out.back() != '\n') out += nl;
+    out += text + nl;
+  }
+  if (out == all) return true;
+  if (!target.parent_path().empty()) fs::create_directories(target.parent_path(), ec);
+  fs::path tmp = target;  // written beside it and renamed: a full disk cannot destroy the file
+  tmp += ".new";
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f << out;
+    f.flush();
+    if (!f) {
+      f.close();
+      fs::remove(tmp, ec);
+      return fail("cannot write");
+    }
+  }
+  if (exists) fs::permissions(tmp, fs::status(target, ec).permissions(), ec);
+  fs::rename(tmp, target, ec);
+  if (ec) {
+    std::error_code ignored;
+    fs::remove(tmp, ignored);
+    return fail("cannot write");
+  }
+  return true;
+}
+
+Online chooseOnline(const std::string& cliServer, const std::string& cliName, bool offline, const fs::path& cfgFile,
+                    std::string* err) {
+  Online o;
+  if (offline) return o;
+  o.server = cliServer;
+  o.name = cliName;
+  if (!cliServer.empty()) setConfigValue(cfgFile, "Server", cliServer, err);
+  if (!cliName.empty()) setConfigValue(cfgFile, "Name", cliName, err);
+  if (o.server.empty()) {
+    o.server = valueFromConfig(cfgFile, "Server").value_or("");
+    o.serverFromConfig = !o.server.empty();
+  }
+  if (o.name.empty()) o.name = valueFromConfig(cfgFile, "Name").value_or("");
+  return o;
 }
 
 std::optional<fs::path> gameDirFromConfig(const fs::path& cfgFile) {

@@ -1,5 +1,6 @@
 // sarac_server: headless OpenSARAC server. docs/server.md
 //   sarac_server [--config <file>] [--data <game dir>] [--port <n>] [--db <url>] [--mode <game mode>]
+//   sarac_server [--config <file>] [--db <url>] --reset-password <agent>   (the next login sets a new password)
 // The game directory: --data, else GameDir of the config, else OPENSARAC_DATA / the user config (core/game_install.h).
 #include <atomic>
 #include <chrono>
@@ -16,6 +17,8 @@
 #include "net/message.h"
 #include "opensarac_version.h"
 #include "net/transport.h"
+#include "server/accounts.h"
+#include "server/db/schema.h"
 #include "server/server.h"
 
 namespace {
@@ -26,7 +29,7 @@ void onSignal(int) { gStop = true; }
 int main(int argc, char** argv) {
   using namespace sarac;
   server::Config cfg;
-  std::string err, dataArg;
+  std::string err, dataArg, resetName;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     const bool more = i + 1 < argc;
@@ -45,12 +48,31 @@ int main(int argc, char** argv) {
       cfg.port = static_cast<uint16_t>(std::atoi(argv[++i]));
     } else if (a == "--db" && more) {
       cfg.database = argv[++i];
+    } else if (a == "--reset-password" && more) {
+      resetName = argv[++i];
     } else if (a == "--mode" && more) {
       cfg.gameMode = std::atoi(argv[++i]);
     } else {
-      std::fprintf(stderr, "usage: %s [--version] [--config <file>] [--data <game dir>] [--port <n>] [--db <url>] [--mode <game mode>]\n",
-                   argv[0]);
+      std::fprintf(stderr, "usage: %s [--version] [--config <file>] [--data <game dir>] [--port <n>] [--db <url>] [--mode <game mode>]\n"
+                           "       %s [--config <file>] [--db <url>] --reset-password <agent>\n",
+                   argv[0], argv[0]);
       return 2;
+    }
+  }
+  if (!resetName.empty()) {  // A303: works while the server runs, too (it reads the account at every login)
+    try {
+      auto db = db::open(cfg.database);
+      if (db::storedSchemaVersion(*db) != db::schemaVersion()) {
+        std::fprintf(stderr, "%s: not a database of this server version (start the server once first)\n", cfg.database.c_str());
+        return 1;
+      }
+      const bool done = server::AccountStore(*db).remove(resetName);
+      std::printf(done ? "password of '%s' removed - the next login with this name sets a new one\n"
+                       : "no password stored for '%s'\n", resetName.c_str());
+      return done ? 0 : 1;
+    } catch (const std::exception& e) {
+      std::fprintf(stderr, "error: %s\n", e.what());
+      return 1;
     }
   }
   // the user's own installation of the original game (core/game_install.h); the config's GameDir counts like --data

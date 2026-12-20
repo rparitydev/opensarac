@@ -50,6 +50,7 @@
 #include "game/socrates.h"
 #include "game/ui.h"
 #include "game/world.h"
+#include "net/address.h"
 #include "net/client.h"
 #include "net/game_bridge.h"
 #include "platform/music.h"
@@ -181,7 +182,9 @@ const std::map<std::string, FrontEnd::State>& stateNames() {
       {"radio-channels", FrontEnd::State::Navigation}, {"radio-people", FrontEnd::State::Navigation},
       {"radio-search", FrontEnd::State::Navigation}, {"radio-invite", FrontEnd::State::Navigation},
       {"radio-report", FrontEnd::State::Navigation}, {"radio-left", FrontEnd::State::Navigation},
-      {"radio-wait", FrontEnd::State::Navigation}, {"trade", FrontEnd::State::Navigation}};
+      {"radio-wait", FrontEnd::State::Navigation}, {"trade", FrontEnd::State::Navigation},
+      {"login", FrontEnd::State::NetEnter}, {"login-new", FrontEnd::State::NetEnter},
+      {"login-wrong", FrontEnd::State::NetEnter}};
   return m;
 }
 
@@ -209,8 +212,13 @@ std::string usageText() {
          "  --lang en|de|ja       the language edition of the game data; otherwise \"Language = ..\" in the user\n"
          "                        configuration, else detected from the files (the console and the window title\n"
          "                        show the edition in use)\n"
-         "  --connect <host[:port]>  play online on an OpenSARAC server (default port 27100)\n"
+         "  --connect <host[:port]>  play online on an OpenSARAC server (default port " +
+         std::to_string(sarac::net::kDefaultPort) + ")\n"
          "  --name <agent>        the agent name for online play\n"
+         "                        both are stored in the user configuration (\"Server = ..\", \"Name = ..\") and used\n"
+         "                        from there when they are not given\n"
+         "  --offline             single player, even if the user configuration names a server\n"
+         "  --password-file <f>   read the agent's password from the first line of this file instead of asking\n"
          "  --arena <n>           the arena of a combat server (default 1)\n"
          "  --viewer              browse the images of the game data\n"
          "  --midi-wav <in.mid> <out.wav> [seconds]  render a MIDI file with the built-in synthesizer\n"
@@ -252,6 +260,8 @@ int main(int argc, char** argv) {
   int shotDamage = 0;
   int shotMode = 0;
   std::string netAddr, netName;  // --connect / --name
+  bool netOffline = false;       // --offline
+  std::string netPasswordFile;   // --password-file (A303); not as an argument, others could see it in the process list
   int netArena = 1;  // --arena n (/Arena:n of Main_ParseCommandLine, 0 -> 1)
   int shotArmor = 0;   // --armor N: install N light armor plates (headless)
   float shotFire = -1;  // --fire T: fire the active weapon, then simulate T seconds (headless)
@@ -298,7 +308,9 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--lang") && i + 1 < argc) langArg = argv[++i];
     else if (!std::strcmp(argv[i], "--viewer")) viewer = true;
     else if (!std::strcmp(argv[i], "--connect") && i + 1 < argc) netAddr = argv[++i];
+    else if (!std::strcmp(argv[i], "--offline")) netOffline = true;
     else if (!std::strcmp(argv[i], "--name") && i + 1 < argc) netName = argv[++i];
+    else if (!std::strcmp(argv[i], "--password-file") && i + 1 < argc) netPasswordFile = argv[++i];
     else if (!std::strcmp(argv[i], "--arena") && i + 1 < argc) netArena = std::atoi(argv[++i]);
     else if (!std::strcmp(argv[i], "--view") && i + 1 < argc) shotView = argv[++i];   // cockpit|external|forward|seraphim
     else if (!std::strcmp(argv[i], "--effect") && i + 1 < argc) shotEffect = argv[++i];
@@ -323,6 +335,36 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--sim") && i + 1 < argc) simSeconds = float(std::atof(argv[++i]));
     else if (!std::strcmp(argv[i], "--pose") && i + 1 < argc)  // "cellX,cellZ,heightAboveGround,yawDeg,pitchDeg"
       havePose = std::sscanf(argv[++i], "%f,%f,%f,%f,%f", &pose[0], &pose[1], &pose[2], &pose[3], &pose[4]) == 5;
+  }
+  if (netOffline && !netAddr.empty()) {
+    std::fprintf(stderr, "--offline and --connect exclude each other\n");
+    return 2;
+  }
+  if (!netAddr.empty() && !sarac::net::parseAddress(netAddr)) {
+    std::fprintf(stderr, "--connect: '%s' is not a server address (host or host:port)\n", netAddr.c_str());
+    return 2;
+  }
+  if (!netName.empty() && !sarac::net::validPlayerName(netName)) {
+    std::fprintf(stderr, "--name: '%s' is not a valid agent name\n", netName.c_str());
+    return 2;
+  }
+  if (shotPath.empty() && !viewer) {  // pictures and the viewer depend on the command line only
+    std::string cerr;
+    const install::Online on = install::chooseOnline(netAddr, netName, netOffline, install::userConfigFile(), &cerr);
+    if (!cerr.empty()) std::fprintf(stderr, "server not stored: %s\n", cerr.c_str());
+    if (on.serverFromConfig && !sarac::net::parseAddress(on.server)) {
+      const std::string msg = "\"Server = " + on.server + "\" in " + install::userConfigFile().string() +
+                              " is not a server address (host or host:port).\n";
+      SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "OpenSARAC", msg.c_str(), nullptr);
+      std::fprintf(stderr, "%s", msg.c_str());
+      return 1;
+    }
+    netAddr = on.server;
+    if (!on.server.empty()) {
+      if (sarac::net::validPlayerName(on.name)) netName = on.name;
+      std::printf("online: %s%s\n", on.server.c_str(),
+                  on.serverFromConfig ? " (from the user configuration; --offline for single player)" : "");
+    }
   }
   // the user's own installation of the original game (core/game_install.h)
   const install::Located where = install::locate(dataArg, argv[0]);
@@ -799,6 +841,29 @@ int main(int argc, char** argv) {
     }
   };
 
+  // A303 (own): password prompt or the reason of a refused login on NET_ENT.DLG
+  auto drawLogin = [&] {
+    if (front.state() != FrontEnd::State::NetEnter) return;
+    const FrontEnd::PasswordPrompt& p = front.passwordPrompt();
+    const Font* f = hudUi.font(13);
+    if (!f || (!p.active && front.loginNote().empty())) return;
+    std::vector<std::pair<std::string, uint16_t>> lines;
+    if (p.active) {
+      lines.push_back({ownTexts.get(!p.newAccount ? "login.ask" : p.repeat ? "login.repeat" : "login.new",
+                                    {front.playerName}), uint16_t(0xFFFF)});
+      lines.push_back({std::string(std::min<size_t>(p.chars, 40), '*') + "_", uint16_t(0xFFE0)});
+      lines.push_back({ownTexts.get(p.note.empty() ? "login.keys" : p.note), uint16_t(p.note.empty() ? 0x07FF : 0xFBE0)});
+    } else {
+      lines.push_back({ownTexts.get(front.loginNote()), uint16_t(0xFBE0)});
+    }
+    const int step = 20, h = step * int(lines.size()) + 12, y0 = 360;
+    for (int y = y0; y < y0 + h; ++y)
+      for (int x = 60; x < 580; ++x)
+        fb.px[size_t(y) * 640 + size_t(x)] = y == y0 || y == y0 + h - 1 || x == 60 || x == 579 ? 0x07FF : 0x0000;
+    for (size_t i = 0; i < lines.size(); ++i)
+      hudUi.drawText(fb, *f, 320 - f->textWidth(lines[i].first) / 2, y0 + 8 + step * int(i), lines[i].first, lines[i].second);
+  };
+
   // ---- headless screenshot ----
   if (!shotPath.empty()) {
     if (!shotAsset.empty()) {
@@ -979,6 +1044,17 @@ int main(int argc, char** argv) {
         if (int sx, sy, sw, sh; world && front.seaWidgets() && front.sonarWidget(sx, sy, sw, sh))
           world->drawMiniSonarAt(fb.data(), sx, sy, sw, sh);
       }
+    }
+    if (front.state() == FrontEnd::State::NetEnter) {
+      if (shotState == "login-wrong") {
+        front.netProgress(FrontEnd::NetStep::LoginFailed);
+        front.setLoginNote("login.wrong");
+      } else {
+        front.askPassword(shotState == "login-new");
+        front.text("12345");
+      }
+      front.draw(fb);
+      drawLogin();
     }
     if (shotHelp) {
       const std::vector<uint16_t> screen = fb.px;
@@ -1393,6 +1469,23 @@ int main(int argc, char** argv) {
   };
   std::vector<sarac::net::ScoreEvent> netScoreEvents;  // points events for the server (0x90)
   bool netWarsKnown = false;  // the first 0x26 belongs to the start information (DAT_006427f4 = 0)
+  // A303: the password of the last login, kept in memory only (a new combat game asks no second time)
+  std::string netPassword, netPasswordName;
+  bool netPasswordFromFile = false;
+  if (!netPasswordFile.empty()) {
+    std::ifstream in(netPasswordFile);
+    if (!std::getline(in, netPassword)) {
+      std::fprintf(stderr, "--password-file: cannot read %s\n", netPasswordFile.c_str());
+      return 2;
+    }
+    if (!netPassword.empty() && netPassword.back() == '\r') netPassword.pop_back();
+    if (!sarac::net::auth::validPassword(netPassword)) {
+      std::fprintf(stderr, "--password-file: the password needs at least %zu characters\n",
+                   sarac::net::auth::kMinPasswordChars);
+      return 2;
+    }
+    netPasswordFromFile = true;
+  }
   auto netStart = [&]() {  // NET_ENT.DLG opened: (re)connect with the name and game of CODENAME
     using Step = FrontEnd::NetStep;
     if (netC) netC->leave();
@@ -1417,6 +1510,8 @@ int main(int argc, char** argv) {
       netT = sarac::net::createTransport();
     }
     netC = std::make_unique<sarac::net::Client>(*netT);
+    if (netPasswordFromFile || netPasswordName == front.playerName) netC->setPassword(netPassword);
+    netC->createAccounts = netPasswordFromFile;
     if (!netC->start(front.netAddress, front.playerName, netGameCode(front.mode), &err,
                      uint8_t(std::clamp(front.arena, 1, 10)))) {
       netC.reset();
@@ -1427,22 +1522,55 @@ int main(int argc, char** argv) {
     using sarac::net::Client;
     const int64_t now = int64_t(SDL_GetTicks());
     netC->tick(now);
+    if (auto pw = front.takePassword()) {  // A303
+      if (netC->providePassword(*pw)) {
+        netPassword = *pw;
+        netPasswordName = front.playerName;
+      }
+      sarac::net::auth::wipe(*pw);
+    }
+    if (netC->state() == Client::State::NeedPassword && front.state() != FrontEnd::State::NetEnter) {  // Esc
+      netC->leave();
+      netC.reset();
+      netState = Client::State::Idle;
+      return;
+    }
     if (netC->state() != netState) {
       using Step = FrontEnd::NetStep;
       const auto before = netState;
       netState = netC->state();
       // NET_ENT.DLG steps: connection (1 / 2), login (3 / 4)
       if (netState == Client::State::LoggingIn) front.netProgress(Step::ConnectOk);
+      if (netState == Client::State::NeedPassword) {
+        front.netProgress(Step::ConnectOk);
+        front.askPassword(netC->newAccount());
+      }
       if (netState == Client::State::Online) {
         front.netProgress(Step::LoginOk);
         netC->send(sarac::net::encodeCargoRequest(), sarac::net::Delivery::Reliable);  // original 0x05
       }
-      if (netState == Client::State::Rejected) front.netProgress(Step::LoginFailed, netC->rejection().text);
-      if (netState == Client::State::Closed) {
-        if (before == Client::State::Connecting) front.netProgress(Step::ConnectFailed, netC->closeReason());
-        else if (before == Client::State::LoggingIn) front.netProgress(Step::LoginFailed, netC->closeReason());
+      if (netState == Client::State::Rejected) {
+        using R = sarac::net::RejectReason;
+        const R why = netC->rejection().reason;
+        front.netProgress(Step::LoginFailed, netC->rejection().text);
+        front.setLoginNote(why == R::BadPassword       ? "login.wrong"
+                           : why == R::TooManyAttempts ? "login.limit"
+                           : why == R::Version         ? "login.version"
+                           : why == R::NameInUse       ? "login.inuse"
+                                                       : "");
+        if (why == R::BadPassword && !netPasswordFromFile) {
+          sarac::net::auth::wipe(netPassword);
+          netPasswordName.clear();
+        }
       }
-      static const char* kNames[] = {"idle", "connecting", "logging in", "online", "rejected", "closed"};
+      if (netState == Client::State::Closed) {
+        if (before == Client::State::Connecting) {
+          front.netProgress(Step::ConnectFailed, netC->closeReason());
+          front.setLoginNote(netC->hostUnknown() ? "login.host" : "login.noanswer");
+        }
+        else if (before == Client::State::LoggingIn || before == Client::State::NeedPassword) front.netProgress(Step::LoginFailed, netC->closeReason());
+      }
+      static const char* kNames[] = {"idle", "connecting", "logging in", "online", "rejected", "closed", "waiting for the password"};
       std::fprintf(stderr, "net: %s", kNames[int(netState)]);
       if (netState == Client::State::Online) std::fprintf(stderr, " (station %u)", netC->welcome().station);
       if (netState == Client::State::Rejected) std::fprintf(stderr, " (%s)", netC->rejection().text.c_str());
@@ -3268,6 +3396,7 @@ int main(int argc, char** argv) {
         // sonar view in widget 399 (FUN_004447f0) - live, the world goes on with the 200-ms timer
         if (world && front.seaWidgets()) front.setProxiLamp(world->warningLampOn());
         front.draw(fb);
+        drawLogin();
         if (int sx, sy, sw, sh; world && front.seaWidgets() && !front.helpOpen() && front.sonarWidget(sx, sy, sw, sh))
           world->drawMiniSonarAt(fb.data(), sx, sy, sw, sh);
       }
