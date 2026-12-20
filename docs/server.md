@@ -17,11 +17,25 @@ sarac_server [--config <file>] [--data <game dir>] [--port <n>] [--db <url>] [--
   directory does not exist, the server looks next to its executable (`../share/opensarac/config/server`,
   `config/server`, `../config/server`). A missing file or key stops the start with a message.
 - Ctrl+C / SIGTERM saves every player and every changed state, then quits.
-- Clients connect with `opensarac --connect <host[:port]> --name <agent> [--arena <n>]`.
+- Clients connect with `opensarac --connect <host[:port]> --name <agent> [--arena <n>]` (default port 27100) or with the
+  lines `Server = <host[:port]>` and `Name = <agent>` in their `opensarac.cfg`.
 
-> **Security:** there is no account protection yet. A login needs only the player name, and neither side proves its
-> identity (the connection is encrypted, but not authenticated). Restrict access to the UDP port to people you trust,
-> for example with a firewall or a VPN.
+## Accounts
+Every player name has a password, the same for all game types of the database (table `Accounts`).
+- The first login with a name sets its password (at least 8 characters). This also holds for agents from a 1.0.0 server:
+  let their owners log in before you open the server to others.
+- The password never leaves the client: both sides prove that they know it (salted challenge-response after RFC 5802,
+  PBKDF2-HMAC-SHA-256). The server stores only values to check the proof; keep the database private all the same, a weak
+  password can be guessed from them.
+- Forgotten password: `sarac_server [--config <file>] [--db <url>] --reset-password <agent>`, also while the server
+  runs. The next login with the name sets a new one, so tell the player first.
+- Wrong passwords, new accounts and unfinished logins are limited per address (IPv6: per /64 network). Players behind
+  one shared address share these limits.
+- An account is deleted together with its last agent (`PlayerOfflineLifeDays`).
+
+> **Limits of the protection:** the server has no certificate. A server that does not know the account is recognised by
+> the client, but an attacker who controls the network path could still relay and change a running connection. Over
+> untrusted networks use a VPN.
 
 ## Configuration file
 `Key = value ; comment`, keys case-insensitive, unknown keys are kept; a malformed line stops the start with its line
@@ -39,6 +53,11 @@ number. All keys are optional.
 | MaxPlayers / MaxCombatPlayers | 400 / 40 | player limit for the full game / combat games |
 | PlayerOfflineLifeDays | 180 | players offline for longer are deleted at the start |
 | LoginTimeoutMs | 10000 | a connection without a login is closed after this time |
+| AuthTimeoutMs | 120000 | time to type the password |
+| PasswordIterations | 600000 | PBKDF2 rounds of new accounts (100000..5000000; computed by the client) |
+| AuthFailuresPerAddress / NewAccountsPerAddress | 10 / 20 | wrong passwords / new accounts per address within the window (0 = no limit) |
+| AuthWindowMs | 600000 | length of that window |
+| MaxPendingPerAddress | 20 | connections of one address that are not logged in yet (0 = no limit) |
 | BandwidthBytesPerSec | 1800 | sighting budget per player and direction |
 | ReportDir | `SARAC` | directory of player reports (`*.rep`, index `sarac.rep`) |
 | EconomySaveSeconds / MineSaveSeconds | 60 / 60 | changed city stocks / mines are written at least this often (also on every price calculation and at the end) |
@@ -82,8 +101,9 @@ Every file documents its keys in its comments.
 ## How the server works
 - **Start:** database migration, every player "not in a game", expired players deleted, port opened.
 - **Tick:** single-threaded `tick(nowMs, wallSeconds)`; `nowMs` is also the network time the clients synchronise to.
-- **Login:** before the login only Hello and time requests are accepted; anything invalid or unexpected is refused and
-  the connection closed. Refusal reasons: version, full, database error, bad name, name in use, wrong game type/arena.
+- **Login:** before the login only Hello, the password answer and time requests are accepted; anything invalid or unexpected is refused and
+  the connection closed. Refusal reasons: version, full, database error, bad name, name in use, wrong game type/arena,
+  wrong password, too many attempts.
   A free station (1-based) is assigned, the player loaded or created by name and game type.
 - **Logout** (Bye, connection loss, server end): station freed, `InGame` = 0, `LastExitTime` = now, record saved.
 - **Sightings:** at most one accepted state report per 250 ms; the answer lists the stations in the own and the eight
@@ -105,7 +125,7 @@ sanitizer finding, accounts ≥ 0, valid inventories, a database that loads agai
 
 | Area | Messages | Checked by the server | On violation |
 |---|---|---|---|
-| Login | Hello, anything before the login | version, game type, arena, name valid and not playing, free place; before the login only Hello/time | refused, disconnected |
+| Login | Hello, AuthReply, anything before the login | version, game type, arena, name valid and not playing, free place; proof of the password, each challenge good for one answer, limits per address; before the login only Hello/AuthReply/time | refused, disconnected |
 | Movement | SubState | rate, time, speed and path (ship model, upgrades, damage), seabed/surface/objects, jumps, tow pairs, docking position; state bits (silent running, relief sonar, artefacts, jammer, engine) only when possible; noise, throttle, outpost gun bits recomputed | `Correction` with the last accepted state, bits removed or overwritten |
 | Combat | Hits, Destroyed, WeaponEnded, LauncherShot, MineLay/MineIgnite | both at sea and in sight, value ranges, launcher installed in the server's inventory, ram zone and amount, weapon end inside its possible flight, mine position at the own ship and rate, own mines only | refused or shortened, no credit for the shooter |
 | Damage book | HitsTaken/CargoState, EnvHit | every delivered hit must appear in the victim's cargo; environment damage (towers, collisions, own ram, police torpedoes) is proven by the server and booked as a lower bound | server copy sent back, damage booked, destruction forced |

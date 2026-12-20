@@ -21,7 +21,8 @@ SHOTS = {
     'sea.png': ['--state', 'world', '--view', 'external', '--sim', '20'],
     'cockpit.png': ['--state', 'world'],
     'city.png': ['--state', 'city'],
-    'shop.png': ['--state', 'shop'],
+    # an empty cargo bay, the category "weapons", five lines down in the goods list
+    'shop.png': ['--state', 'shop', '--clicks', '203,117;100,388' + ';465,428' * 5],
     'map.png': ['--state', 'refinery-map'],
     'radio.png': ['--state', 'radio'],
 }

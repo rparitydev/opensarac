@@ -1,5 +1,7 @@
 #include "server/config.h"
 
+#include "net/auth.h"
+
 #include <algorithm>
 #include <cstdlib>
 
@@ -173,6 +175,14 @@ bool parseConfig(const std::string& text, Config& cfg, std::string* err) {
       cfg.checkJumps = v != 0;
     }
     else if (key == "logintimeoutms") { if (!num(100, 600000, cfg.loginTimeoutMs)) return false; }
+    else if (key == "authtimeoutms") { if (!num(1000, 600000, cfg.authTimeoutMs)) return false; }
+    else if (key == "passworditerations") {
+      if (!num(int(net::auth::kMinIterations), int(net::auth::kMaxIterations), cfg.passwordIterations)) return false;
+    }
+    else if (key == "authfailuresperaddress") { if (!num(0, 100000, cfg.authFailuresPerAddress)) return false; }
+    else if (key == "newaccountsperaddress") { if (!num(0, 100000, cfg.newAccountsPerAddress)) return false; }
+    else if (key == "authwindowms") { if (!num(1000, 86400000, cfg.authWindowMs)) return false; }
+    else if (key == "maxpendingperaddress") { if (!num(0, 100000, cfg.maxPendingPerAddress)) return false; }
     else cfg.extra[key] = val;
   }
   return true;

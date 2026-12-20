@@ -24,6 +24,7 @@
 #include "server/weapon_check.h"
 #include "server/tower_check.h"
 #include "server/crash_check.h"
+#include "server/accounts.h"
 #include "server/players.h"
 #include "server/cameras.h"
 #include "server/salvage.h"
@@ -50,6 +51,15 @@ public:
     net::ConnId conn = 0;
     int64_t connectedAt = 0;  // server ms
     bool loggedIn = false;
+    std::string address;      // remote address for the limits (Event::reason of Connected)
+    struct Login {            // A303: Hello accepted, the password exchange is running
+      std::string name;
+      bool newAccount = false;
+      net::auth::Verifier verifier;  // known name: the record; new name: salt and iterations of the challenge
+      net::auth::Key serverNonce{};
+      int64_t sinceMs = 0;
+    };
+    std::optional<Login> login;
     bool closing = false;     // rejected / leaving: further messages are ignored
     uint16_t station = 0;     // 1-based while logged in
     PlayerRecord player;
@@ -284,6 +294,8 @@ public:
   int refusedCityEntries() const { return refusedCityEntries_; }  // CityEntered refused (not at that city)
   int towedIntoCity() const { return towedIntoCity_; }        // towed ones taken into a city (0x01 code 3)
   int refusedJumps() const { return refusedJumps_; }          // jump reports without a known jump (A259)
+  int refusedPasswords() const { return refusedPasswords_; }  // wrong password (A303)
+  int refusedAuthLimit() const { return refusedAuthLimit_; }  // refused by a limit per address (A303)
   int refusedArena() const { return refusedArena_; }          // logins for another arena / game instance (A213)
   int refineryMineHits() const { return refineryMineHits_; }  // units / towers hit by a server mine (0xA0 / 0xA1)
   const MineField& mines() const { return mines_; }
@@ -381,6 +393,8 @@ public:
 private:
   void onMessage(Session& s, const std::vector<uint8_t>& data, int64_t nowMs, int64_t wallSeconds);
   void login(Session& s, const std::vector<uint8_t>& data, int64_t nowMs);
+  void authReply(Session& s, const std::vector<uint8_t>& data, int64_t nowMs);
+  bool nameBusy(const std::string& name);
   void reject(Session& s, int reason, const std::string& text);
   void logout(Session& s, int64_t wallSeconds);
   void onSubState(Session& s, const std::vector<uint8_t>& data, int64_t nowMs);
@@ -722,6 +736,9 @@ private:
   db::Connection& db_;
   net::Transport& t_;
   PlayerStore players_;
+  AccountStore accounts_;
+  AddressLimit authFailures_, newAccounts_;
+  int refusedPasswords_ = 0, refusedAuthLimit_ = 0;  // A303
   std::map<net::ConnId, Session> sessions_;
   std::vector<net::ConnId> stations_;  // station - 1 -> connection (0 = free)
   std::vector<net::ConnId> dropQueue_;

@@ -1,10 +1,13 @@
-# Build and the tests that need no game data, on every push and pull request.
+# Build and the tests that need no game data, on every pull request and every push to main
+# (a branch with an open pull request would otherwise run twice); other branches by hand: Actions -> ci -> Run workflow.
 # The full self test needs an original game installation and runs locally (tools/release_check.sh).
 name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -81,7 +84,7 @@ jobs:
 
       - name: Configure (macOS, Linux)
         if: runner.os != 'Windows'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOPENSARAC_STATIC_PROTOBUF=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
 
       - name: Configure (Windows)
         if: runner.os == 'Windows'
@@ -103,6 +106,28 @@ jobs:
         run: |
           exe=build/sarac_server; [ -f build/RelWithDebInfo/sarac_server.exe ] && exe=build/RelWithDebInfo/sarac_server.exe
           "$exe" --version
+
+      # the same steps as in release.yml: a package with missing files or libraries fails here, not at the release
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package check
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in macOS) p=macos;; Windows) p=windows;; *) p=linux;; esac
+          cmake --install build --config RelWithDebInfo --prefix stage
+          python -I tools/package_release.py --prefix stage --out dist --version 0.0.0 --platform $p
+          cd dist && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi
+      # for trying a build before a release (version 0.0.0): run page -> Artifacts
+      - name: Keep the package for testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-package-${{ matrix.os }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
 
   sanitizers:
     name: Linux sanitizers (ASan + UBSan)

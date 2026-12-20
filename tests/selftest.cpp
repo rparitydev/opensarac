@@ -120,6 +120,24 @@ using namespace sarac;
 //   --list          print the result names and exit
 //   --times         print the run time per section (sorted)
 // Results of skipped sections do not count; ctest runs the N shards as separate tests (ctest -j).
+// the temporary directory of this process, removed at its end: several self tests may run at the same time
+static const std::filesystem::path& tmpDir() {
+  struct Dir {
+    std::filesystem::path path = std::filesystem::temp_directory_path() / ("opensarac_selftest_" + std::to_string(sysPid()));
+    Dir() {
+      std::error_code ec;
+      std::filesystem::remove_all(path, ec);  // left by a crashed run with the same process id
+      std::filesystem::create_directories(path);
+    }
+    ~Dir() {
+      std::error_code ec;
+      std::filesystem::remove_all(path, ec);
+    }
+  };
+  static const Dir dir;
+  return dir.path;
+}
+
 namespace {
 // Load tests (soak, soak2): the scripted clients and the server run on a simulated clock while GameNetworkingSockets
 // carries the messages in real time. Under the load of the parallel shards a message could arrive several simulated
@@ -762,6 +780,7 @@ int main(int argc, char** argv) {
     } else dataDir = argv[i];
   }
   if (const char* e = std::getenv("OPENSARAC_TEST_VERBOSE"); e && *e && *e != '0') gVerbose = true;
+  sarac::net::Client::defaultPassword = "self test password";  // A303: the scripted clients make their accounts with it
   if (gList) gOnly = {"\x01"};  // --list: run no section, only print the names
   // the game directory: the argument, else OPENSARAC_DATA; none: only the data-free sections (--require-data: error)
   if (!dataDir && !gNoData) {
@@ -992,17 +1011,13 @@ int main(int argc, char** argv) {
   if (section({"shop"})) {
     FrontEnd fe(*vfs);
     fe.player.credits = 100000;
-    const auto moneyDir = std::filesystem::temp_directory_path() / "opensarac_money";
+    const auto moneyDir = tmpDir() / "opensarac_money";
     std::filesystem::remove_all(moneyDir);
     std::filesystem::create_directories(moneyDir);
     fe.saveDir = moneyDir;
     fe.enterCity(0);
     fe.openDepartment(fe.shopDialog());
     const int before = fe.player.credits;
-    // category list (widget 500 at 50,360; rows of font 13 + gap 5 below a gap of 5, FUN_00566480) -> line 1 "Waffen"
-    fe.click(60, 360 + 5 + 18 + 4);
-    fe.click(270, 360 + 5 + 4);   // goods list (widget 501 at 260,360) -> first item
-    const std::string icon303 = fe.debugWidgetIcon(303);  // FUN_004f4850: icon box shows the selected item
     int bx = -1, by = -1;         // buy button 224: centre of its mask region
     for (int y = 0; y < 480 && bx < 0; ++y)
       for (int x = 0; x < 640; ++x)
@@ -1018,20 +1033,24 @@ int main(int argc, char** argv) {
       centre(fe.player.ship.bayMask(bay), cx, cy);
       if (cx >= 0) fe.click(cx, cy);
     };
-    // FUN_004f1320: no selected field -> FUN_0040fa70(-1) fails, text 230, nothing bought
+    // FUN_004f1320: without a picked field (mode 0) no lists (clicks on their places do nothing) and no buy button
+    fe.click(60, 360 + 5 + 18 + 4);
+    fe.click(270, 360 + 5 + 4);
     if (bx >= 0) fe.click(bx, by);
-    const bool noField = fe.player.credits == before && cargo::itemCount(fe.player) == 0 &&
-                         fe.okBox() == fe.catalog().text(230);
-    fe.key(13);  // close the OK box
+    const bool noField = fe.player.credits == before && cargo::itemCount(fe.player) == 0 && fe.okBox().empty() &&
+                         fe.debugHidden(500) && fe.debugHidden(501) && fe.debugHidden(224) && fe.debugWidgetIcon(303).empty();
     pick(0);
+    // category list (widget 500 at 50,360; rows of font 13 + gap 5 below a gap of 5, FUN_00566480) -> line 1 "Waffen"
+    fe.click(60, 360 + 5 + 18 + 4);
+    fe.click(270, 360 + 5 + 4);   // goods list (widget 501 at 260,360) -> first item
+    const std::string icon303 = fe.debugWidgetIcon(303);  // FUN_004f4850: icon box shows the selected item
     if (bx >= 0) fe.click(bx, by);
     shopOk = noField && fe.player.credits == before - 6393 && fe.player.cargo[0] == 101 &&  // Gabriel, no home city -> foreign
              icon303.find("OBJECT\\ICO\\") == 0;
-    // the selection stays on the now occupied field: a second purchase finds no room around it (text 230)
+    // the purchase ends the selection (0x4f1ccb): a second click on buy does nothing
     if (bx >= 0) fe.click(bx, by);
-    const bool sameField = fe.player.credits == before - 6393 && cargo::itemCount(fe.player) == 1 &&
-                           fe.okBox() == fe.catalog().text(230);
-    fe.key(13);
+    const bool sameField = fe.player.credits == before - 6393 && cargo::itemCount(fe.player) == 1 && fe.okBox().empty() &&
+                           fe.debugHidden(500) && fe.debugHidden(224);
     shopOk = CK(shopOk) && CK(sameField);
     {  // salary (FUN_004c4590): 7205 s at sea with home city 2 -> 2 hours of rank column c6, record kind 5, rest 5 s
       FrontEnd fs(*vfs);
@@ -1080,14 +1099,14 @@ int main(int argc, char** argv) {
         for (int x = 0; x < 640; ++x)
           if (fe.debugHitAt(x, y) == 245) { cx = x; cy = y; break; }
       if (cx >= 0) { fe.pressAt(cx, cy); fe.release(cx, cy); }
-      fe.click(60, 360 + 5 + 18 + 4);  // the warehouse starts again (case 0xD): category and item anew
-      fe.click(270, 360 + 5 + 4);
     }
     std::printf("shop: icon box 303 '%s', without field %d, same field again %d\n", icon303.c_str(), noField, sameField);
     // two more, then shift-click a bay: cartridges are no goods containers (vtable +0x194 = 0) -> mode 1, one sold
     pick(1);
+    fe.click(60, 360 + 5 + 18 + 4);  // the warehouse started again (case 0xD): category and item anew
+    fe.click(270, 360 + 5 + 4);
     if (bx >= 0) fe.click(bx, by);
-    pick(2);
+    pick(2);  // the last good comes back with the next empty field (0x4f2bb0)
     if (bx >= 0) fe.click(bx, by);
     const bool three = fe.player.cargo[1] == 101 && fe.player.cargo[2] == 101;
     int qx, qy, sx, sy;
@@ -1097,8 +1116,7 @@ int main(int argc, char** argv) {
     const int afterSell = fe.player.credits;
     shopOk = CK(shopOk) && CK(three) && CK(afterSell == before - 3 * 6393 + 3487) && CK(cargo::itemCount(fe.player) == 2);
     std::printf("shop: sell-all of 3 -> credits %d\n", afterSell);
-    // FUN_00410200: an empty field clicked before buying is the preferred place of the purchase (bay 5, not bay 0)
-    fe.click(270, 360 + 5 + 4);  // the cartridge again
+    // FUN_00410200: the purchase goes to the clicked empty field (bay 5, not bay 0); the cartridge is chosen again
     int px, py;
     centre(fe.player.ship.bayMask(5), px, py);
     if (px >= 0) fe.click(px, py);
@@ -1110,7 +1128,7 @@ int main(int argc, char** argv) {
     SaveGame sg;
     sg.name = "Test Agent";
     sg.player = fe.player;
-    const auto file = std::filesystem::temp_directory_path() / "opensarac_selftest.sav";
+    const auto file = tmpDir() / "opensarac_selftest.sav";
     auto rd = writeSave(file, sg) ? readSave(file) : std::nullopt;
     shopOk = CK(shopOk) && CK(rd) && CK(rd->player.credits == fe.player.credits) && CK(rd->player.cargo == fe.player.cargo) &&
              CK(rd->name == "Test Agent");
@@ -1118,6 +1136,136 @@ int main(int argc, char** argv) {
     std::printf("shop: credits %d -> %d, bay0=%d\n", before, fe.player.credits, fe.player.cargo[0]);
   }
   // Launcher sale (FUN_0042e660): own value + loaded cartridge price * shots / 12 (FUN_0042a490)
+  bool shopListOk = false;
+  if (section({"shopList"})) {  // SHOP24: list windows 500 (5 of 8 rows) / 501 (4 rows) with the arrows 239..242
+    const Catalog cat = loadCatalog(*vfs);
+    Player pl;
+    pl.ship.load(*vfs);
+    Ui ui(*vfs);
+    bool all = true;
+    for (const char* file : {"DLG\\BUYSELL\\SHOP24.DLG", "DLG\\BUYSELL\\SHOP_C.DLG", "DLG\\BUYSELL\\SHOP_T.DLG"}) {
+      DialogView v;
+      if (auto d = loadDialog(*vfs, file)) v.dlg = *d;
+      Shop sh(cat, pl);
+      sh.attach(v, "Gabriel", false);
+      // clicks through the mask: the first pixel block of a region
+      const auto press = [&](int region, bool shift = false) {
+        for (int y = 0; y < 477; ++y)
+          for (int x = 0; x < 637; ++x)
+            if (ui.maskAt(v, x, y) == region && ui.maskAt(v, x + 3, y + 3) == region) {
+              sh.click(ui, v, x + 3, y + 3, v.hidden.count(region) ? -1 : region, shift);
+              return;
+            }
+      };
+      // mode 0: no lists, arrows or buttons; a click where a list would be does nothing
+      const auto allHidden = [&](std::initializer_list<int> ids) {
+        return std::all_of(ids.begin(), ids.end(), [&](int id) { return v.hidden.count(id) != 0; });
+      };
+      all = all && CK(allHidden({500, 501, 239, 240, 241, 242, 224, 225, 226, 227}));
+      sh.click(ui, v, 60, 369, -1);
+      all = all && CK(v.lineHighlight[500] == -1 && sh.selectedItemId() == -1 && v.hidden.count(500));
+      // an empty armour place: only plates fit, the rest is dark; the first one is chosen
+      constexpr uint16_t kDark = 0x0200;  // (0, 0x40, 0)
+      const auto slotMask = [&](auto pred) {
+        for (int i = 0; i < int(pl.ship.slots().size()); ++i)
+          if (pred(i)) return pl.ship.slots()[size_t(i)].maskId;
+        return -1;
+      };
+      press(slotMask([&](int i) { return pl.ship.isArmorSlot(i); }));
+      const auto itemOf = [&] { return cat.find(sh.selectedItemId()); };
+      all = all && CK(!v.hidden.count(500) && !v.hidden.count(501) && !v.hidden.count(224) && itemOf() &&
+                      ShipSystems::armorFromItem(*itemOf()).type >= 0);
+      all = all && CK(v.textOverride[601].find(cat.text(353)) != std::string::npos && v.textOverride[601].find("1x1") != std::string::npos);
+      const int ac = v.lineHighlight[500], ar = v.lineHighlight[501];
+      all = all && CK(ac >= 0 && !v.lineColor[500].count(ac) && v.lineColor[500].size() == 7 && ar >= 0 &&
+                      !v.lineColor[501].count(ar) && v.lineColor[501].size() == v.linesOverride[501].size() - 3);
+      for (const auto& [row, c] : v.lineColor[501]) all = all && CK(c == kDark);
+      // a dark category can be opened, but its goods cannot be bought
+      sh.click(ui, v, 0, 0, ac > 0 ? 239 : 240);
+      all = all && CK(v.hidden.count(224) && v.lineColor[501].size() == v.linesOverride[501].size());
+      // on to an empty oxygen place: the chosen good does not fit -> the first one that does
+      press(slotMask([&](int i) { return pl.ship.isTankSlot(i, 0) && !pl.ship.tank(i); }));
+      all = all && CK(itemOf() && ShipSystems::tankFromItem(*itemOf()).kind == 0 && !v.hidden.count(224) &&
+                      v.lineHighlight[501] >= v.lineScroll[501] && v.lineHighlight[501] < v.lineScroll[501] + 4);
+      // an empty bay: every good fits, the tank stays chosen
+      const int tankId = sh.selectedItemId();
+      press(pl.ship.bayMask(5));
+      all = all && CK(sh.selectedItemId() == tankId && v.lineColor[500].empty() && v.lineColor[501].empty());
+      // an object in the hold ends the mode; the next empty field brings the last good back
+      cargo::place(pl, *cat.find(tankId), 6);
+      press(pl.ship.bayMask(6));
+      all = all && CK(allHidden({500, 501, 239, 240, 241, 242, 224}) && !v.hidden.count(225) && sh.selectedItemId() == tankId);
+      press(225);
+      all = all && CK(pl.cargo[6] < 0 && allHidden({500, 501, 224, 225, 226, 227}) && sh.selectedItemId() == -1);
+      press(pl.ship.bayMask(5));
+      all = all && CK(sh.selectedItemId() == tankId && !v.hidden.count(500));
+      for (int k = 0; k < 9; ++k) sh.click(ui, v, 0, 0, 239);
+      for (int k = 0; k < 99; ++k) sh.click(ui, v, 0, 0, 241);
+      const int n = int(v.linesOverride[501].size()), vc = ui.textBoxRows(v, 500), vg = ui.textBoxRows(v, 501);
+      all = all && CK(vc == 5 && vg == 4 && n > vg);
+      // nothing below the windows reacts, the last visible line does
+      const auto at = [&](int list, int row) {
+        for (const Widget& w : v.dlg.widgets)
+          if (w.id == list && w.tag == 'i') {
+            const auto r = ui.widgetRect(v, w);
+            return ui.textBoxLineAt(v, list, r.x + 5, r.y + 8 + row * 18);
+          }
+        return -2;
+      };
+      all = all && CK(at(500, 4) == 4 && at(500, 5) == -1 && at(501, 3) == 3 && at(501, 4) == -1);
+      all = all && CK(v.hidden.count(239) && !v.hidden.count(240) && v.hidden.count(241) && !v.hidden.count(242));
+      // goods: to the end of the list and back, the window follows
+      for (int k = 0; k < n + 3; ++k) sh.click(ui, v, 0, 0, 242);
+      all = all && CK(v.lineScroll[501] == n - vg && v.lineHighlight[501] == n - 1 && v.hidden.count(242) && !v.hidden.count(241));
+      all = all && CK(at(501, 3) == n - 1);
+      for (int k = 0; k < n + 3; ++k) sh.click(ui, v, 0, 0, 241);
+      all = all && CK(v.lineScroll[501] == 0 && v.lineHighlight[501] == 0 && v.hidden.count(241));
+      // categories: the arrow moves the selection, the window follows, the first good is selected
+      for (int k = 0; k < 5; ++k) sh.click(ui, v, 0, 0, 240);
+      all = all && CK(v.lineHighlight[500] == 5 && v.lineScroll[500] == 1 && v.lineHighlight[501] == 0);
+      for (int k = 0; k < 9; ++k) sh.click(ui, v, 0, 0, 240);
+      all = all && CK(v.lineHighlight[500] == 7 && v.lineScroll[500] == 3 && v.hidden.count(240) && !v.hidden.count(239));
+      for (int k = 0; k < 4; ++k) sh.click(ui, v, 0, 0, 239);
+      all = all && CK(v.lineHighlight[500] == 3 && v.lineScroll[500] == 3);  // still visible: the window stays
+      for (int k = 0; k < 9; ++k) sh.click(ui, v, 0, 0, 239);
+      all = all && CK(v.lineHighlight[500] == 0 && v.lineScroll[500] == 0 && int(v.linesOverride[501].size()) == n);
+      // goods: with a selection the arrows move it; a redraw (new prices) keeps the window; a new category resets it
+      for (int k = 0; k < vg; ++k) sh.click(ui, v, 0, 0, 242);
+      all = all && CK(v.lineHighlight[501] == vg && v.lineScroll[501] == 1);
+      const int id = sh.selectedItemId();  // the chosen good is the object of F11
+      sh.redraw(v);
+      all = all && CK(id >= 0) && CK(v.lineScroll[501] == 1 && v.lineHighlight[501] == vg && sh.selectedItemId() == id &&
+                      v.textOverride[304] == v.linesOverride[501][size_t(vg)]);
+      sh.click(ui, v, 0, 0, 240);
+      all = all && CK(v.lineScroll[501] == 0 && v.lineHighlight[501] == 0);
+      // turning a new object (0x4f1a71): the launcher goes in lying or standing; no room -> text 230, mode 3 stays
+      const CatalogItem* big = nullptr;
+      for (const CatalogItem& it : cat.items)
+        if (!big && it.keyword == "LIGHT_TORPEDO_LAUNCHER" && it.w != it.h) big = &it;
+      press(pl.ship.bayMask(9));  // same category again after a purchase: the mode is on already here
+      for (int k = 0; big && k < 99 && sh.selectedItemId() != big->id; ++k) {
+        if (v.hidden.count(242)) sh.click(ui, v, 0, 0, 240);
+        else sh.click(ui, v, 0, 0, 242);
+      }
+      pl.credits = 1000000;
+      all = all && CK(big && sh.selectedItemId() == big->id && !v.hidden.count(227));
+      press(227);
+      press(224);
+      const int anchor = cargo::anchorOf(pl, 9);
+      all = all && CK(anchor >= 0 && pl.cargoState[size_t(anchor)] == 1 && allHidden({500, 501, 224}) && sh.selectedItemId() == -1);
+      const int money = pl.credits;
+      for (int b = 0; b < int(pl.cargo.size()); ++b)
+        if (pl.cargo[size_t(b)] < 0 && b != 7) pl.cargo[size_t(b)] = tankId;
+      press(pl.ship.bayMask(7));
+      all = all && CK(sh.selectedItemId() == big->id);
+      press(224);
+      all = all && CK(sh.message == cat.text(230) && pl.credits == money && !v.hidden.count(500) && pl.cargo[7] < 0);
+      pl.cargo.assign(pl.cargo.size(), -1);
+      cargo::sync(pl);
+    }
+    shopListOk = all;
+    std::printf("shop lists: window and arrows %s\n", shopListOk ? "ok" : "FAIL");
+  }
   if (section({"shop"})) {
     const Catalog cat = loadCatalog(*vfs);
     Player pl;
@@ -1193,6 +1341,29 @@ int main(int argc, char** argv) {
     w.setShip(&fe.player.ship);
     w.setShipClass(fe.player.shipClass);
     bool all = true, stuckBefore = false, inModelBox = false;
+    // a gate chosen at another city is not used: every city is left through one of its own gates
+    bool ownGate = true;
+    for (int c = 0; c < 4; ++c) {
+      const int other = (c + 1) % 4;
+      ownGate = CK(w.chooseExitGate(other, {})) && ownGate;
+      w.undock(c);
+      float best = 1e9f;
+      for (const auto& [i, g] : w.cityGates(c)) {
+        const Vec3 d = w.gateExitPoint(i, g) - w.subPos();
+        best = std::min(best, std::hypot(d.x, d.z));
+      }
+      ownGate = CK(best < 3000.0f) && ownGate;
+    }
+    // leaving a city: not at its place (and not reported to a server) until the gate is chosen
+    fe.enterCity(1);
+    const bool inCity = !fe.seaPlaced();
+    for (int k = 0; k < 4 && fe.state() != FrontEnd::State::World; ++k) {
+      fe.tryLeaveCity();
+      if (fe.questionOpen()) fe.answerQuestion(true);
+    }
+    const bool waits = !fe.seaPlaced() && fe.leaveCityRequested && fe.state() == FrontEnd::State::World;
+    fe.leaveCityRequested = false;
+    const bool placed = fe.seaPlaced();
     for (int c = 0; c < 4; ++c) {
       w.undock(c);
       const Vec3 p0 = w.subPos();
@@ -1210,7 +1381,7 @@ int main(int argc, char** argv) {
       all = all && moved > 3000;
     }
     // FUN_004b5bf0: +0x228 = |box| / 400 (class 0: 3)
-    undockMoveOk = CK(!stuckBefore) && CK(inModelBox) && CK(all) && CK(w.sub().pushDivisor() == 3);
+    undockMoveOk = CK(ownGate) && CK(inCity) && CK(waits) && CK(placed) && CK(!stuckBefore) && CK(inModelBox) && CK(all) && CK(w.sub().pushDivisor() == 3);
   }
   // BLOWTANK at the start of climbing (FUN_004bdf80); **own addition** A193: fades out within 300 ms once the climb
   // state +0x2EC is over (the original plays the 12.9 s sound to its end)
@@ -1423,7 +1594,7 @@ int main(int argc, char** argv) {
   bool licenceOk = false;
   if (section({"licence"})) {
     FrontEnd fe(*vfs);
-    const auto dir = std::filesystem::temp_directory_path() / "opensarac_licence";
+    const auto dir = tmpDir() / "opensarac_licence";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     fe.saveDir = dir;
@@ -1901,7 +2072,7 @@ int main(int argc, char** argv) {
     for (int slot = 0; slot < int(fe.player.ship.slots().size()); ++slot)
       if (const ShipSystems::Tank* t = fe.player.ship.tank(slot)) sg.tanks.push_back({slot, t->itemId, t->fill});
     sg.hasTanks = true;
-    const auto file = std::filesystem::temp_directory_path() / "opensarac_life_test.sav";
+    const auto file = tmpDir() / "opensarac_life_test.sav";
     auto rd = writeSave(file, sg) ? readSave(file) : std::nullopt;
     std::filesystem::remove(file);
     const bool saved = rd && rd->hasTanks && rd->tanks.size() == 2 && rd->tanks[0].slot == 16 && rd->tanks[0].fill == 77;
@@ -2817,7 +2988,7 @@ int main(int argc, char** argv) {
       SaveGame sg;
       sg.name = "minetest";
       sg.player = pl;
-      const auto file = std::filesystem::temp_directory_path() / "opensarac_mine.sav";
+      const auto file = tmpDir() / "opensarac_mine.sav";
       auto rd = writeSave(file, sg) ? readSave(file) : std::nullopt;
       std::filesystem::remove(file);
       if (rd && rd->player.mines.size() == 1 && pl.mines.size() == 1) {
@@ -3373,7 +3544,7 @@ int main(int argc, char** argv) {
     SaveGame sg;
     sg.name = "reftest";
     sg.player = p;
-    const auto file = std::filesystem::temp_directory_path() / "opensarac_reftrade.sav";
+    const auto file = tmpDir() / "opensarac_reftrade.sav";
     auto rd = writeSave(file, sg) ? readSave(file) : std::nullopt;
     std::filesystem::remove(file);
     const RefineryEconomy* re = nullptr;
@@ -3625,7 +3796,7 @@ int main(int argc, char** argv) {
           SaveGame sg;
           sg.name = "transporttest";
           sg.player = ps;
-          const auto file = std::filesystem::temp_directory_path() / "opensarac_transport.sav";
+          const auto file = tmpDir() / "opensarac_transport.sav";
           auto rd = writeSave(file, sg) ? readSave(file) : std::nullopt;
           std::filesystem::remove(file);
           if (rd && rd->player.transports.size() == 1) {
@@ -4798,7 +4969,7 @@ int main(int argc, char** argv) {
     SaveGame sg;
     sg.name = "camtest";
     sg.player = fe.player;
-    const auto file = std::filesystem::temp_directory_path() / "opensarac_cam.sav";
+    const auto file = tmpDir() / "opensarac_cam.sav";
     auto rd = writeSave(file, sg) ? readSave(file) : std::nullopt;
     std::filesystem::remove(file);
     const bool saved = rd && rd->player.cameras.size() == 2 && rd->player.cameras[0].name == "Riff" &&
@@ -5157,7 +5328,7 @@ int main(int argc, char** argv) {
   // 232), the session ends at sea (save "dormant"), the next start continues there
   bool dormantOk = false;
   if (section({"dormant"})) {
-    const auto dir = std::filesystem::temp_directory_path() / "opensarac_dormant_test";
+    const auto dir = tmpDir() / "opensarac_dormant_test";
     std::filesystem::create_directories(dir);
     FrontEnd fe(*vfs);
     fe.saveDir = dir;
@@ -5398,7 +5569,7 @@ int main(int argc, char** argv) {
     const bool pov = CK(joy::povView(0) == 8) && CK(joy::povView(90) == 7) && CK(joy::povView(180) == 6) &&
                      CK(joy::povView(270) == 5) && CK(joy::povView(-1) == -1) && CK(joy::povView(45) == 0);
     // periph.cfh: 11 int32 = 0x2C bytes; another size keeps the values
-    const auto dir = std::filesystem::temp_directory_path() / "opensarac_joy_test";
+    const auto dir = tmpDir() / "opensarac_joy_test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     joy::Calib sc;
@@ -5822,7 +5993,7 @@ int main(int argc, char** argv) {
   }
   bool optionsOk = false;
   if (section({"options"})) {
-    const auto dir = std::filesystem::temp_directory_path() / "opensarac_options_test";
+    const auto dir = tmpDir() / "opensarac_options_test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     FrontEnd fe(*vfs);
@@ -9147,7 +9318,7 @@ int main(int argc, char** argv) {
     // a missing file / key: the economy does not load (the server does not start)
     server::CityEconomy bad;
     std::string berr;
-    const auto tmp = std::filesystem::temp_directory_path() / "opensarac_economy_bad";
+    const auto tmp = tmpDir() / "opensarac_economy_bad";
     std::filesystem::remove_all(tmp);
     std::filesystem::create_directories(tmp);
     std::filesystem::copy(SARAC_DEFAULT_ECONOMY_DIR, tmp, std::filesystem::copy_options::recursive);
@@ -9325,7 +9496,7 @@ int main(int argc, char** argv) {
                        mo->time == 99 && mo->name == "Cid" && !net::decodeMoney(net::encode(net::Money{0x26, 1, 1, 0, ""}));
     // client online: 7205 s at sea -> asks for 2 hours, pays nothing itself; the answers pay and write money.dat
     FrontEnd fo(*vfs);
-    const auto dir = std::filesystem::temp_directory_path() / "opensarac_salary";
+    const auto dir = tmpDir() / "opensarac_salary";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
     fo.saveDir = dir;
@@ -9545,7 +9716,7 @@ int main(int argc, char** argv) {
                         b4.owner(0).city == bob.city && b4.refinery(0).state == 3 && b4.owner(0).account == 0 &&
                         b4.ownedBy(bob.player) == 0;
       // the original server
-      const auto rdir = std::filesystem::temp_directory_path() / "opensarac_refreport";
+      const auto rdir = tmpDir() / "opensarac_refreport";
       std::filesystem::remove_all(rdir);
       server::ReportStore rst(rdir);
       std::string rfile;
@@ -10261,10 +10432,25 @@ int main(int argc, char** argv) {
     const bool dockIcon = !fe2.describing() && !fe2.debugHidden(303);
     fe2.openDepartment(fe2.shopDialog());
     const bool shop = fe2.describing();
+    // store: choosing a good (an empty bay opens the lists) ends the text; F11 describes that good, the
+    // price lines 510 / 511 only without the text (FUN_004f3830)
+    fe2.draw(fb);
+    bool shopText = fe2.debugHidden(510) && !fe2.debugHidden(765);
+    for (int y = 0, done = 0; y < 480 && !done; ++y)
+      for (int x = 0; x < 640; ++x)
+        if (fe2.debugMaskAt(x, y) == fe2.player.ship.bayMask(5)) { fe2.click(x + 3, y + 3); done = 1; break; }
+    fe2.draw(fb);
+    shopText = CK(shopText) && CK(!fe2.describing() && fe2.debugHidden(765) && !fe2.debugHidden(510) && !fe2.debugHidden(601));
+    fe2.describeKey();
+    fe2.draw(fb);
+    shopText = shopText && CK(fe2.describing() && fe2.debugHidden(510) && fe2.debugHidden(601));
+    fe2.describeKey();
+    fe2.draw(fb);
+    shopText = shopText && CK(!fe2.describing() && !fe2.debugHidden(510) && !fe2.debugHidden(601));
     std::printf("  F11: %zu sections, wrap %d, start %d (%zu lines), selection from %d, F11 %d/%d, dock %d, load %d\n",
                 cat.itemHelp.size(), fits, start, fe.debugLines(765).size(), offBySel, f11, f11off, dock, shop);
     describeOk = CK(loaded) && CK(fits) && CK(start) && CK(offBySel) && CK(f11) && CK(f11off) &&
-                 CK(dock) && CK(shop) && CK(seaIcon) && CK(dockIcon);
+                 CK(dock) && CK(shop) && CK(shopText) && CK(seaIcon) && CK(dockIcon);
   }
   // Dialogs at sea: second sonar view in widget 399 (FUN_004447f0: x + 1, y + 1, (w - 2) & ~3, h - 2) and the PROXI
   // lamp 398 (+0x34 -> "1P" picture)
@@ -10372,7 +10558,7 @@ int main(int argc, char** argv) {
                       km.dispatch(0x0F, 2) == kCmdCockpitPrev && km.dispatch(0x0F, 0) == kCmdCockpitNext &&
                       km.dispatch(0x19, 0) < 0;
     km.commands()[kCmdFire].bind[0] = {8, 0x2E};  // C
-    const auto file = std::filesystem::temp_directory_path() / "opensarac_keys.kbdv";
+    const auto file = tmpDir() / "opensarac_keys.kbdv";
     const bool saved = km.save(file);
     Keymap km2;
     km2.load(*vfs);
@@ -10448,7 +10634,7 @@ int main(int argc, char** argv) {
       // Alpha (10) left at t = 1000, the others at 0: remove before 500 -> Beta + Alpha(0x82) incl. money records
       removed = ps.removeInactive(500) == 2 && ps.count() == 1 && ps.moneyTransactions(2).empty();
       // file database survives a reopen; a newer schema is refused
-      const auto file = std::filesystem::temp_directory_path() / ("opensarac_dbtest_" + std::to_string(sysPid()) + ".db");
+      const auto file = tmpDir() / ("opensarac_dbtest_" + std::to_string(sysPid()) + ".db");
       std::filesystem::remove(file);
       {
         auto f = open("sqlite:" + file.string());
@@ -10846,6 +11032,420 @@ int main(int argc, char** argv) {
     serverOk = CK(cfgOk) && CK(alpha) && CK(dup) && CK(beta) && CK(full) && CK(version) && CK(garbage) && CK(clock) &&
                CK(saved) && CK(again) && CK(timeout) && CK(shutdown);
     std::printf("server: login/full/name/version/garbage/time/logout/timeout/shutdown %s\n", serverOk ? "ok" : "FAIL");
+  }
+  // A303: password login - the exchange itself (no game data needed)
+  bool authOk = false;
+  if (section({"auth"})) {
+    using namespace sarac::net;
+    const uint32_t it = auth::kMinIterations;
+    auth::Verifier v;
+    v.salt = auth::randomSalt();
+    v.iterations = it;
+    const auth::ClientKeys k = auth::deriveKeys("richtig geheim", v.salt, it);
+    v.storedKey = k.storedKey;
+    v.serverKey = k.serverKey;
+    const auth::Exchange x{"Nemo", auth::randomKey(), auth::randomKey(), v.salt, it};
+    const auth::Key good = auth::clientProof(k, x);
+    auto changed = [&](auto f) { auth::Exchange y = x; f(y); return !auth::checkClientProof(v, y, good); };
+    const bool bound = changed([](auto& y) { y.name = "Nem0"; }) && changed([](auto& y) { y.clientNonce[0] ^= 1; }) &&
+                       changed([](auto& y) { y.serverNonce[31] ^= 1; }) && changed([](auto& y) { y.salt[3] ^= 1; }) &&
+                       changed([](auto& y) { ++y.iterations; });
+    auth::Key flipped = good;
+    flipped[7] ^= 0x10;
+    const bool proofs = auth::checkClientProof(v, x, good) && !auth::checkClientProof(v, x, flipped) &&
+                        !auth::checkClientProof(v, x, auth::Key{}) && !auth::checkClientProof(v, x, v.storedKey) &&
+                        !auth::checkClientProof(v, x, auth::clientProof(auth::deriveKeys("richtig geheiM", v.salt, it), x));
+    // what the server stores is not enough to log in: a proof made from it without the client key fails
+    auth::ClientKeys thief;
+    thief.storedKey = v.storedKey;
+    thief.serverKey = v.serverKey;
+    const bool stolen = !auth::checkClientProof(v, x, auth::clientProof(thief, x));
+    // PBKDF2-HMAC-SHA-256 / HMAC by a known value (Python hashlib/hmac: password "password", salt 0..15, 100000 rounds)
+    auth::Salt salt{};
+    for (size_t i = 0; i < salt.size(); ++i) salt[i] = uint8_t(i);
+    const auth::ClientKeys ref = auth::deriveKeys("password", salt, 100000);
+    std::string hex;
+    for (int i = 0; i < 8; ++i) { char b[3]; std::snprintf(b, sizeof b, "%02x", ref.storedKey[size_t(i)]); hex += b; }
+    const bool known = hex == "1cb10ee1c9f5c657";
+    const bool rules = auth::validPassword("12345678") && !auth::validPassword("1234567") && !auth::validPassword("") &&
+                       !auth::validPassword("\xC3\xA4\xC3\xA4\xC3\xA4\xC3\xA4") && !auth::validPassword("12345678\n") &&
+                       !auth::validPassword(std::string(201, 'x')) && auth::validPassword(std::string(200, 'x'));
+    AuthReply r;
+    r.newAccount = true;
+    r.clientNonce = x.clientNonce;
+    r.proof = good;
+    r.serverKey = v.serverKey;
+    auto rd = decodeAuthReply(encode(r));
+    auto cd = decodeAuthChallenge(encode(AuthChallenge{true, v.salt, it, x.serverNonce}));
+    bool strict = rd && rd->newAccount && rd->clientNonce == r.clientNonce && rd->proof == good && rd->serverKey == v.serverKey &&
+                  cd && cd->newAccount && cd->salt == v.salt && cd->iterations == it && cd->serverNonce == x.serverNonce;
+    auto full = encode(r);
+    for (size_t n = 0; n < full.size(); ++n)
+      strict = strict && !decodeAuthReply(std::vector<uint8_t>(full.begin(), full.begin() + long(n)));
+    full[2] = 2;
+    strict = strict && !decodeAuthReply(full);
+    sarac::server::AddressLimit lim;
+    bool limits = !lim.reached("a", 0, 2, 1000);
+    lim.add("a", 0, 1000);
+    limits = limits && !lim.reached("a", 1, 2, 1000);
+    lim.add("a", 500, 1000);
+    limits = limits && lim.reached("a", 999, 2, 1000) && !lim.reached("b", 999, 2, 1000) && !lim.reached("a", 999, 0, 1000) &&
+             !lim.reached("a", 1000, 2, 1000);
+    authOk = CK(bound) && CK(proofs) && CK(stolen) && CK(known) && CK(rules) && CK(strict) && CK(limits);
+    std::printf("auth: password exchange bound to its values, stored keys useless, limits %s\n", authOk ? "ok" : "FAIL");
+  }
+  // server addresses and the lookup of host names
+  bool addressOk = false;
+  if (section({"address"})) {
+    using namespace sarac::net;
+    auto is = [](const char* t, const char* host, int port, bool numeric) {
+      const auto a = parseAddress(t);
+      return a && a->host == host && a->port == port && a->numeric == numeric;
+    };
+    bool parse = CK(is("play.example.org", "play.example.org", 27100, false)) && CK(is("localhost:5", "localhost", 5, false)) &&
+                 CK(is("1.2.3.4", "1.2.3.4", 27100, true)) && CK(is("1.2.3.4:65535", "1.2.3.4", 65535, true)) &&
+                 CK(is("::1", "::1", 27100, true)) && CK(is("[fe80::1]:7", "fe80::1", 7, true)) && CK(is("[::1]", "::1", 27100, true)) &&
+                 CK(parseAddress("[::1]")->str() == "[::1]:27100") && CK(parseAddress("h")->str() == "h:27100");
+    for (const char* bad : {"", ":5", "h:", "h:0", "h:65536", "h:99999999999", "h:5x", "h:-1", "a b", "[::1", "[::1]5", "[h]:5",
+                            "1:2:3", "http://h", "u@h"})
+      parse = parse && CK(!parseAddress(bad));
+    struct Fake final : Transport {  // takes every address; fail(): the current attempt ends
+      std::vector<std::string> tried;
+      std::vector<Event> ev;
+      bool listen(uint16_t, std::string*) override { return false; }
+      uint16_t listenPort() const override { return 0; }
+      ConnId connect(const std::string& a, std::string*) override { tried.push_back(a); return ConnId(tried.size()); }
+      bool send(ConnId, const void*, size_t, Delivery) override { return true; }
+      void close(ConnId, const std::string&) override {}
+      void poll(std::vector<Event>& out) override { std::swap(out, ev); }
+      ConnStats stats(ConnId) const override { return {}; }
+      void fail() { ev.push_back({Event::Type::Disconnected, ConnId(tried.size()), {}, "timed out"}); }
+    };
+    using S = Client::State;
+    auto wait = [](Client& c, auto done) {
+      for (int i = 0; i < 5000 && !done(); ++i) {
+        c.tick(i);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      }
+      return done();
+    };
+    bool names = true;
+    {
+      Fake t;
+      Client c(t);
+      names = CK(c.start("1.2.3.4", "Nemo", 10)) && CK(t.tried == std::vector<std::string>{"1.2.3.4:27100"}) &&
+              CK(!c.start("h:0", "Nemo", 10));
+    }
+    {
+      Fake t;
+      Client c(t);
+      std::atomic<bool> go{false};
+      auto release = std::shared_ptr<std::atomic<bool>>(&go, [](auto*) {});
+      c.lookup = [release](const std::string& h) {
+        while (!*release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        return h == "two.test" ? std::vector<std::string>{"::1", "10.0.0.1"} : std::vector<std::string>{};
+      };
+      names = names && CK(c.start("two.test:9", "Nemo", 10));  // returns while the lookup hangs
+      for (int i = 0; i < 20; ++i) c.tick(i);
+      names = names && CK(c.state() == S::Connecting && t.tried.empty());
+      go = true;
+      names = names && CK(wait(c, [&] { return t.tried.size() == 1; })) && CK(t.tried[0] == "[::1]:9");
+      t.fail();
+      names = names && CK(wait(c, [&] { return t.tried.size() == 2; })) && CK(t.tried[1] == "10.0.0.1:9") &&
+              CK(c.state() == S::Connecting);
+      t.fail();
+      names = names && CK(wait(c, [&] { return c.state() == S::Closed; })) && CK(!c.hostUnknown()) && CK(t.tried.size() == 2);
+      names = names && CK(c.start("none.test", "Nemo", 10)) && CK(wait(c, [&] { return c.state() == S::Closed; })) &&
+              CK(c.hostUnknown()) && CK(t.tried.size() == 2);
+    }
+    {  // left during the lookup: nothing is connected afterwards
+      Fake t;
+      Client c(t);
+      c.lookup = [](const std::string&) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return std::vector<std::string>{"10.0.0.1"};
+      };
+      names = names && CK(c.start("slow.test", "Nemo", 10));
+      c.leave();
+      std::this_thread::sleep_for(std::chrono::milliseconds(60));
+      c.tick(1);
+      names = names && CK(c.state() == S::Closed) && CK(t.tried.empty());
+    }
+    addressOk = CK(parse) && CK(names);
+    std::printf("address: default port, names looked up in the background, next address %s\n", addressOk ? "ok" : "FAIL");
+  }
+  // A303: accounts on the real server and forged logins
+  bool accountsOk = false;
+  if (section({"accounts"})) {
+    using namespace sarac::net;
+    using namespace sarac::server;
+    std::string err;
+    if (initNetworking(&err)) {
+      {
+        Config cfg;
+        cfg.checkJumps = cfg.checkMoves = false;
+        cfg.gameDir = vfs->gameDir().string();
+        cfg.authFailuresPerAddress = 4;
+        cfg.newAccountsPerAddress = 6;
+        cfg.passwordIterations = int(auth::kMinIterations);
+        cfg.authTimeoutMs = 4000;
+        cfg.loginTimeoutMs = 1500;
+        auto db = sarac::db::open("sqlite::memory:");
+        std::unique_ptr<Transport> st;
+        std::unique_ptr<Server> srv;
+        auto boot = [&] {
+          bool up = false;
+          for (int k = 0; k < 32 && !up; ++k) {
+            cfg.port = static_cast<uint16_t>(20000 + (sysPid() % 600) * 16 + k);
+            st = createTransport();
+            srv = std::make_unique<Server>(cfg, *db, *st);
+            up = srv->start(1000000, k == 31 ? &err : nullptr);
+          }
+          return up;
+        };
+        int64_t now = 0;
+        struct Peer { std::unique_ptr<Transport> t; std::unique_ptr<Client> c; };
+        std::vector<Peer> peers;
+        auto pump = [&](auto done, int limit = 3000) {
+          for (int i = 0; i < limit && !done(); ++i) {
+            ++now;
+            srv->tick(now, 1000000);
+            for (auto& p : peers) if (p.c) p.c->tick(now);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          }
+          return done();
+        };
+        auto join = [&](const std::string& name, const std::string& pw, bool create = true) -> Client& {
+          peers.push_back({createTransport(), nullptr});
+          peers.back().c = std::make_unique<Client>(*peers.back().t);
+          Client& c = *peers.back().c;
+          const std::string keep = std::exchange(Client::defaultPassword, "");
+          c.setPassword(pw);
+          c.createAccounts = create;
+          c.start("127.0.0.1:" + std::to_string(cfg.port), name, 10);
+          Client::defaultPassword = keep;
+          pump([&] { return c.state() != Client::State::Connecting && c.state() != Client::State::LoggingIn; });
+          return c;
+        };
+        auto refusedWith = [](const Client& c, RejectReason r) {
+          return c.state() == Client::State::Rejected && c.rejection().reason == r;
+        };
+        // a hand-made client: Hello, then whatever answer(challenge) returns; result = reject reason, 0 = welcome, -1 = none
+        auto forged = [&](const std::string& name, bool hello, auto answer) {
+          auto t = createTransport();
+          const ConnId c = t->connect("127.0.0.1:" + std::to_string(cfg.port));
+          int result = -1;
+          pump([&] {
+            std::vector<Event> ev;
+            t->poll(ev);
+            for (auto& e : ev) {
+              if (e.type == Event::Type::Connected) {
+                Hello h;
+                h.name = name;
+                h.gameMode = 10;
+                if (hello) t->send(c, encode(h), Delivery::Reliable);
+                else t->send(c, answer(AuthChallenge{}), Delivery::Reliable);
+              } else if (e.type == Event::Type::Message) {
+                if (auto ch = decodeAuthChallenge(e.data)) t->send(c, answer(*ch), Delivery::Reliable);
+                if (auto r = decodeReject(e.data)) result = int(r->reason);
+                if (decodeWelcome(e.data)) result = 0;
+              }
+            }
+            return result >= 0;
+          });
+          t->close(c, "done");
+          return result;
+        };
+        const int kBad = int(RejectReason::BadMessage), kPw = int(RejectReason::BadPassword);
+        if (CK(boot())) {
+          Client& a = join("Ada", "ada's password");
+          bool basics = CK(a.state() == Client::State::Online && a.welcome().newPlayer);
+          a.leave();
+          pump([&] { return srv->onlineCount() == 0; });
+          basics = basics && CK(refusedWith(join("Ada", "bob's password"), RejectReason::BadPassword)) &&
+                   CK(srv->refusedPasswords() == 1) && CK(srv->onlineCount() == 0);
+          Client& a2 = join("Ada", "ada's password");
+          basics = basics && CK(a2.state() == Client::State::Online && !a2.welcome().newPlayer);
+          a2.leave();
+          pump([&] { return srv->onlineCount() == 0; });
+          // without a password the client asks; a new name needs an explicit choice
+          peers.push_back({createTransport(), nullptr});  // by host name
+          peers.back().c = std::make_unique<Client>(*peers.back().t);
+          Client& byName = *peers.back().c;
+          byName.setPassword("ada's password");
+          basics = basics && CK(byName.start("localhost:" + std::to_string(cfg.port), "Ada", 10)) &&
+                   CK(pump([&] { return byName.state() == Client::State::Online; }, 20000));
+          byName.leave();
+          pump([&] { return srv->onlineCount() == 0; });
+          Client& ask = join("Ada", "");
+          basics = basics && CK(ask.state() == Client::State::NeedPassword && !ask.newAccount());
+          basics = basics && CK(ask.providePassword("ada's password")) &&
+                   CK(pump([&] { return ask.state() == Client::State::Online; }));
+          ask.leave();
+          Client& fresh = join("Bea", "bea's password", false);
+          basics = basics && CK(fresh.state() == Client::State::NeedPassword && fresh.newAccount()) &&
+                   CK(!fresh.providePassword("short")) && CK(fresh.providePassword("bea's password")) &&
+                   CK(pump([&] { return fresh.state() == Client::State::Online; }));
+          fresh.leave();
+          pump([&] { return srv->onlineCount() == 0; });
+
+          // forged logins: none may reach the agent
+          std::vector<uint8_t> recorded;
+          auto proofFor = [&](const std::string& name, const std::string& pw, const AuthChallenge& ch) {
+            const auto k = auth::deriveKeys(pw, ch.salt, ch.iterations);
+            AuthReply r;
+            r.clientNonce = auth::randomKey();
+            r.proof = auth::clientProof(k, {name, r.clientNonce, ch.serverNonce, ch.salt, ch.iterations});
+            return encode(r);
+          };
+          bool forge = CK(forged("Ada", true, [&](const AuthChallenge& ch) {
+                         return recorded = proofFor("Ada", "ada's password", ch);
+                       }) == 0);
+          pump([&] { return srv->onlineCount() == 0; });
+          forge = forge && CK(forged("Ada", true, [&](const AuthChallenge&) { return recorded; }) == kPw);  // replayed
+          forge = forge && CK(forged("Ada", true, [&](const AuthChallenge& ch) {  // Bea's password for Ada
+                    return proofFor("Ada", "bea's password", ch);
+                  }) == kPw);
+          forge = forge && CK(forged("Ada", true, [&](const AuthChallenge&) {  // take over as "new account"
+                    AuthReply r;
+                    r.newAccount = true;
+                    return encode(r);
+                  }) == kBad);
+          forge = forge && CK(forged("Ada", true, [&](const AuthChallenge&) { return encode(SubState{}); }) == kBad);
+          forge = forge && CK(forged("Ada", true, [&](const AuthChallenge&) { return encodeCargoRequest(); }) == kBad);
+          forge = forge && CK(forged("Ada", false, [&](const AuthChallenge&) { return recorded; }) == kBad);  // no Hello
+          forge = forge && CK(forged("Ada", true, [&](const AuthChallenge&) {  // second Hello for another name
+                    Hello h;
+                    h.name = "Bea";
+                    h.gameMode = 10;
+                    return encode(h);
+                  }) == kBad);
+          forge = forge && CK(srv->onlineCount() == 0) && CK(srv->refusedPasswords() == 3);
+
+          // the limit per address: the fourth wrong password closes it, even for the right one, until the window ends
+          bool limit = CK(refusedWith(join("Ada", "wrong password"), RejectReason::BadPassword)) &&
+                       CK(refusedWith(join("Ada", "ada's password"), RejectReason::TooManyAttempts)) &&
+                       CK(srv->refusedAuthLimit() == 1);
+          now += cfg.authWindowMs;
+          Client& later = join("Ada", "ada's password");
+          limit = limit && CK(later.state() == Client::State::Online);
+          later.leave();
+          pump([&] { return srv->onlineCount() == 0; });
+
+          // restart: the account is still there; nothing readable is stored
+          srv->stop(1000000);
+          srv.reset();
+          bool restart = CK(boot()) && CK(refusedWith(join("Ada", "wrong password"), RejectReason::BadPassword));
+          Client& back = join("Ada", "ada's password");
+          restart = restart && CK(back.state() == Client::State::Online && !back.welcome().newPlayer);
+          back.leave();
+          pump([&] { return srv->onlineCount() == 0; });
+          {
+            auto q = db->prepare("SELECT Salt,StoredKey,ServerKey FROM Accounts");
+            while (q->step())
+              for (int i = 0; i < 3; ++i) restart = restart && CK(q->text(i).find("password") == std::string::npos);
+          }
+          // an agent of 1.0.0 (record without an account): the first login sets the password, then it is protected
+          PlayerStore ps(*db);
+          auto old = ps.create("Cato", "Cato", 10, 1);
+          old.inGame = false;
+          old.account = 777;
+          ps.update(old);
+          Client& c1 = join("Cato", "cato's password");
+          bool legacy = CK(c1.state() == Client::State::Online && !c1.welcome().newPlayer) &&
+                        CK(srv->station(c1.welcome().station)->player.account == 777);
+          c1.leave();
+          pump([&] { return srv->onlineCount() == 0; });
+          legacy = legacy && CK(refusedWith(join("Cato", "other password"), RejectReason::BadPassword));
+          // reset by the operator (sarac_server --reset-password)
+          legacy = legacy && CK(AccountStore(*db).remove("Cato")) && CK(!AccountStore(*db).remove("Cato"));
+          Client& c2 = join("Cato", "other password");
+          legacy = legacy && CK(c2.state() == Client::State::Online && !c2.welcome().newPlayer);
+          c2.leave();
+          pump([&] { return srv->onlineCount() == 0; });
+          // two clients choose the first password of one name at the same time: only one gets it
+          Client& r1 = join("Dora", "", false);
+          Client& r2 = join("Dora", "", false);
+          bool race = CK(r1.state() == Client::State::NeedPassword && r2.state() == Client::State::NeedPassword);
+          r1.providePassword("dora's password");
+          pump([&] { return r1.state() == Client::State::Online; });
+          r1.leave();
+          pump([&] { return srv->onlineCount() == 0; });
+          r2.providePassword("thief's password");
+          race = race && CK(pump([&] { return r2.state() == Client::State::Rejected; })) &&
+                 CK(r2.rejection().reason == RejectReason::BadPassword);
+          // nobody answers: the connection is closed after AuthTimeoutMs, not already after LoginTimeoutMs
+          Client& idle = join("Ada", "");
+          const int64_t t0 = now;
+          race = race && CK(pump([&] { return idle.state() == Client::State::Closed; }, 6000)) &&
+                 CK(now - t0 > cfg.loginTimeoutMs);
+          srv->stop(1000000);
+
+          // a false server: it accepts everything but cannot prove that it knows the account
+          srv.reset();
+          auto falseServer = [&](uint32_t iterations) {
+            auto ft = createTransport();
+            uint16_t port = 0;
+            for (int k = 0; k < 32 && !port; ++k)
+              if (ft->listen(uint16_t(cfg.port + k))) port = uint16_t(cfg.port + k);
+            auto ct = createTransport();
+            Client c(*ct);
+            c.setPassword("ada's password");
+            c.start("127.0.0.1:" + std::to_string(port), "Ada", 10);
+            bool replied = false;
+            for (int i = 0; i < 3000 && c.state() != Client::State::Closed && c.state() != Client::State::Online; ++i) {
+              std::vector<Event> ev;
+              ft->poll(ev);
+              for (auto& e : ev) {
+                if (e.type != Event::Type::Message) continue;
+                if (decodeHello(e.data)) ft->send(e.conn, encode(AuthChallenge{false, {}, iterations, {}}), Delivery::Reliable);
+                if (decodeAuthReply(e.data)) {
+                  replied = true;
+                  ft->send(e.conn, encode(Welcome{1, 0, false}), Delivery::Reliable);
+                }
+              }
+              c.tick(i);
+              std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return std::pair{c.state() == Client::State::Closed, replied};
+          };
+          const bool fake = CK((falseServer(auth::kMinIterations) == std::pair{true, true})) &&
+                            CK((falseServer(1) == std::pair{true, false}));  // cheap rounds: no answer at all
+
+          // the prompt of the front end
+          FrontEnd fe(*vfs);
+          fe.netAddress = "x";
+          fe.jumpTo(FrontEnd::State::NetEnter);
+          fe.askPassword(true);
+          fe.text("kurz");
+          fe.key(13);
+          bool prompt = CK(fe.wantsTextInput()) && CK(fe.passwordPrompt().note == "login.short") && CK(!fe.takePassword());
+          fe.text("\xC3\xA4rger");  // "kurz" + "ärger" = 9 characters
+          prompt = prompt && CK(fe.passwordPrompt().chars == 9);
+          fe.key(13);
+          prompt = prompt && CK(fe.passwordPrompt().repeat);
+          fe.text("anders!!");
+          fe.key(13);
+          prompt = prompt && CK(fe.passwordPrompt().note == "login.differs" && !fe.passwordPrompt().repeat) && CK(!fe.takePassword());
+          for (int i = 0; i < 2; ++i) {
+            fe.text("geheim\xC3\xA4\xC3\xB6\xC3\xBC");
+            fe.key(8);
+            fe.key(13);
+          }
+          prompt = prompt && CK(fe.takePassword() == std::optional<std::string>("geheim\xC3\xA4\xC3\xB6")) &&
+                   CK(!fe.takePassword()) && CK(!fe.passwordPrompt().active);
+          fe.askPassword(false);
+          fe.key(27);
+          prompt = prompt && CK(fe.state() == FrontEnd::State::CodeName) && CK(!fe.passwordPrompt().active);
+          accountsOk = CK(basics) && CK(forge) && CK(limit) && CK(restart) && CK(legacy) && CK(race) && CK(fake) && CK(prompt);
+        }
+        peers.clear();
+        srv.reset();
+      }
+      shutdownNetworking();
+    }
+    std::printf("accounts: password, forged logins, limits, restart, agents of 1.0.0, false server, prompt %s\n",
+                accountsOk ? "ok" : "FAIL");
   }
   // submarine state: reports, who sees whom (original 64x64 squares, 99 999 sum distance, 11 per answer),
   // plausibility (own), corrections, original client pacing - pure rules plus server and three clients over UDP
@@ -12306,7 +12906,7 @@ int main(int argc, char** argv) {
       for (int k = 0; k < 32 && !up; ++k) {
         cfg.port = static_cast<uint16_t>(30000 + (sysPid() % 600) * 16 + k);
         cfg.gameDir = vfs->gameDir().string();
-        cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_netreports_" + std::to_string(sysPid()))).string();
+        cfg.reportDir = (tmpDir() / ("opensarac_netreports_" + std::to_string(sysPid()))).string();
         std::filesystem::remove_all(cfg.reportDir);
         stp = createTransport();
         srv = std::make_unique<Server>(cfg, *db, *stp);
@@ -13096,8 +13696,17 @@ int main(int argc, char** argv) {
           pump([&] { return srv->refusedCityTrades() == rc + 8; }, 2000);
           const bool tforged = srv->refusedCityTrades() == rc + 8 && srv->cityTrades() == done0 && pc.stock == stock0 &&
                                sess(sb).items.size() == 1;
+          // A305: in the home city before the first position report of the session
+          const int homeB = sess(sb).player.city;
+          B.clearOwnState();
+          pump([] { return false; }, 20);
+          sess(sb).player.city = 1;
+          sess(sb).hasState = false;
           B.send(encode(sell), Delivery::Reliable);
           pump([&] { return srv->cityTrades() == done0 + 1; }, 2000);
+          sess(sb).player.city = homeB;
+          sess(sb).hasState = true;
+          B.setOwnState(bs);
           bool tsold = srv->cityTrades() == done0 + 1 && sess(sb).items.empty() &&
                        sess(sb).player.account == 20000 + sell.price && sell.price > 0;
           for (int k = 0; k < 4; ++k)
@@ -13993,8 +14602,14 @@ int main(int argc, char** argv) {
                   pump([&] { return srv->refusedCredits() == rcr + 1; }, 2000);
                   const bool fakeRepair = srv->refusedCredits() == rcr + 1 && ada.ship.size() == 1;
                   const int accBefore = ada.player.account;
+                  // A305: in the home city before the first position report of the session
+                  A.clearOwnState();
+                  pump([] { return false; }, 20);
+                  ada.hasState = false;
                   A.send(encode(Purchase{1, 1, int16_t(slot), 0, 0, 0}), Delivery::Reliable);
                   pump([&] { return srv->purchases() == pu0 + 1; }, 2000);
+                  ada.hasState = true;
+                  A.setOwnState(inCity);
                   const bool repaired = repPrice > 0 && srv->purchases() == pu0 + 1 && ada.ship.empty() &&
                                         ada.player.account == accBefore - repPrice;
                   // nothing to repair now / a city far away: refused
@@ -14981,7 +15596,7 @@ int main(int argc, char** argv) {
       for (int k = 0; k < 32 && !up; ++k) {
         cfg.port = static_cast<uint16_t>(31000 + (sysPid() % 600) * 16 + k);
         cfg.gameDir = vfs->gameDir().string();
-        cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_outpostreports_" + std::to_string(sysPid()))).string();
+        cfg.reportDir = (tmpDir() / ("opensarac_outpostreports_" + std::to_string(sysPid()))).string();
         stp = createTransport();
         srv = std::make_unique<Server>(cfg, *db, *stp);
         up = srv->start(1000000, nullptr);
@@ -15416,7 +16031,7 @@ int main(int argc, char** argv) {
       for (int k = 0; k < 32 && !up; ++k) {
         cfg.port = static_cast<uint16_t>(33000 + (sysPid() % 600) * 16 + k);
         cfg.gameDir = vfs->gameDir().string();
-        cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_animalreports_" + std::to_string(sysPid()))).string();
+        cfg.reportDir = (tmpDir() / ("opensarac_animalreports_" + std::to_string(sysPid()))).string();
         stp = createTransport();
         srv = std::make_unique<Server>(cfg, *db, *stp);
         up = srv->start(1000000, nullptr);
@@ -15710,7 +16325,7 @@ int main(int argc, char** argv) {
       for (int k = 0; k < 32 && !up; ++k) {
         cfg.port = static_cast<uint16_t>(34000 + (sysPid() % 600) * 16 + k);
         cfg.gameDir = vfs->gameDir().string();
-        cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_terrainreports_" + std::to_string(sysPid()))).string();
+        cfg.reportDir = (tmpDir() / ("opensarac_terrainreports_" + std::to_string(sysPid()))).string();
         stp = createTransport();
         srv = std::make_unique<Server>(cfg, *db, *stp);
         up = srv->start(1000000, nullptr);
@@ -15930,7 +16545,7 @@ int main(int argc, char** argv) {
       for (int k = 0; k < 32 && !up; ++k) {
         cfg.port = static_cast<uint16_t>(34500 + (sysPid() % 600) * 16 + k);
         cfg.gameDir = vfs->gameDir().string();
-        cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_cityreports_" + std::to_string(sysPid()))).string();
+        cfg.reportDir = (tmpDir() / ("opensarac_cityreports_" + std::to_string(sysPid()))).string();
         stp = createTransport();
         srv = std::make_unique<Server>(cfg, *db, *stp);
         up = srv->start(1000000, nullptr);
@@ -15996,6 +16611,46 @@ int main(int argc, char** argv) {
         pump([&] { return !answers(0, ma).empty(); }, 2000);
         const auto a0 = answers(0, ma);
         const bool none = a0.size() == 1 && a0[0].last && a0[0].total == 0 && a0[0].pos.empty();
+        // the first report after the login must be the gate of the own city: from the world's start place beside
+        // Gabriel the way to Janus is refused (unknown jump, too fast), without it the gate is accepted
+        bool startPlace = false;
+        {
+          World w(*vfs);
+          auto at = [&](const Vec3& p) {
+            SubState s;
+            s.flags = SubState::Teleported;
+            s.pos[0] = wrapWorld(p.x); s.pos[1] = int32_t(p.y); s.pos[2] = wrapWorld(p.z);
+            return s;
+          };
+          const SubState start = at(w.subPos());
+          w.chooseExitGate(1, {});
+          w.undock(1);
+          const SubState janus = at(w.subPos());
+          auto is = [&](const SubState& s) { return ada.hasState && ada.state.pos[0] == s.pos[0] && ada.state.pos[2] == s.pos[2]; };
+          srv->setCheckJumps(true);
+          ada.hasState = false;
+          A.setOwnState(start);
+          const bool first = pump([&] { return is(start); }, 4000);
+          const int j0 = ada.refused;
+          A.setOwnState(janus);
+          const bool refused = pump([&] { return ada.refused > j0; }, 4000) && is(start);
+          // A305: before the first report the server answers for the home city (Ada: 1), not for another one
+          A.clearOwnState();
+          pump([] { return false; }, 20);
+          ada.hasState = false;
+          const int q0 = srv->refusedTerrain();
+          const size_t mq = inbox[0].size();
+          now += 2000;
+          A.send(encode(CitySaracsRequest{3}), Delivery::Reliable);
+          const bool otherCity = pump([&] { return srv->refusedTerrain() == q0 + 1; }, 2000) && answers(0, mq).empty();
+          A.send(encode(CitySaracsRequest{1}), Delivery::Reliable);
+          const bool homeCity = pump([&] { return !answers(0, mq).empty(); }, 2000) && answers(0, mq)[0].city == 1;
+          now += 2000;
+          const bool direct = pump([&] { A.setOwnState(janus); return is(janus); }, 10000);
+          srv->setCheckJumps(false);
+          const bool back = pump([&] { A.setOwnState(st); return is(st); }, 10000);
+          startPlace = CK(first) && CK(refused) && CK(otherCity) && CK(homeCity) && CK(direct) && CK(back);
+        }
         SubState bs = st;
         bs.pos[0] = st.pos[0] + 500;
         B.setOwnState(bs);
@@ -16029,7 +16684,7 @@ int main(int argc, char** argv) {
         now += 2000;
         A.send(encode(CitySaracsRequest{200}), Delivery::Reliable);
         const bool forged = pump([&] { return srv->refusedTerrain() == r0 + 3; }, 2000) && answers(1, 0).empty();
-        net = CK(online) && CK(none) && CK(one) && CK(forged) && docked;
+        net = CK(online) && CK(none) && CK(one) && CK(forged) && docked && startPlace;
         A.leave();
         B.leave();
         pump([] { return false; }, 50);
@@ -16212,7 +16867,7 @@ int main(int argc, char** argv) {
       for (int k = 0; k < 32 && !up; ++k) {
         cfg.port = static_cast<uint16_t>(35100 + (sysPid() % 600) * 16 + k);
         cfg.gameDir = vfs->gameDir().string();
-        cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_launchreports_" + std::to_string(sysPid()))).string();
+        cfg.reportDir = (tmpDir() / ("opensarac_launchreports_" + std::to_string(sysPid()))).string();
         stp = createTransport();
         srv = std::make_unique<Server>(cfg, *db, *stp);
         up = srv->start(1000000, nullptr);
@@ -16767,7 +17422,7 @@ int main(int argc, char** argv) {
       for (int k = 0; k < 32 && !up; ++k) {
         cfg.port = static_cast<uint16_t>(32000 + (sysPid() % 600) * 16 + k);
         cfg.gameDir = vfs->gameDir().string();
-        cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_policereports_" + std::to_string(sysPid()))).string();
+        cfg.reportDir = (tmpDir() / ("opensarac_policereports_" + std::to_string(sysPid()))).string();
         stp = createTransport();
         srv = std::make_unique<Server>(cfg, *db, *stp);
         up = srv->start(1000000, nullptr);
@@ -17849,6 +18504,12 @@ int main(int argc, char** argv) {
       h.name = longText;
       seeds.push_back(encode(h));
       seeds.push_back(encode(TimeRequest{}));
+      seeds.push_back(encode(AuthReply{}));
+      {
+        AuthReply ar;
+        ar.newAccount = true;
+        seeds.push_back(encode(ar));
+      }
       SubState ss;
       ss.netTime = 1;
       ss.pos[0] = ss.pos[2] = kWorldSize / 2;
@@ -17962,7 +18623,7 @@ int main(int argc, char** argv) {
       Config cfg;
       cfg.gameMode = gameMode;
       cfg.gameDir = vfs->gameDir().string();
-      cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_fuzzreports_" + std::to_string(sysPid()))).string();
+      cfg.reportDir = (tmpDir() / ("opensarac_fuzzreports_" + std::to_string(sysPid()))).string();
       std::filesystem::remove_all(cfg.reportDir);
       auto db = sarac::db::open("sqlite::memory:");
       FakeTransport ft;
@@ -17996,6 +18657,9 @@ int main(int argc, char** argv) {
           h.gameMode = gameMode;
           h.arena = cfg.arena;
           msg(l.conn, encode(h));
+          AuthReply ar;  // a new name: any keys make the account (A303)
+          ar.newAccount = true;
+          msg(l.conn, encode(ar));
         }
         if (lane == 2) {
           msg(l.conn, encode(Destroyed{0, CauseJoinCity, 1}));
@@ -18076,7 +18740,7 @@ int main(int argc, char** argv) {
     std::string diff1, diff2, refusals, bookWhy, cheatWhy, godWhy;
     if (initNetworking(&err)) {
       const std::filesystem::path dbPath =
-          std::filesystem::temp_directory_path() / ("opensarac_soak_" + std::to_string(sysPid()) + ".db");
+          tmpDir() / ("opensarac_soak_" + std::to_string(sysPid()) + ".db");
       std::filesystem::remove(dbPath);
       auto db = sarac::db::open("sqlite:" + dbPath.string());
       Config cfg;  // the defaults of the server (jump check on, values from config/server)
@@ -18085,7 +18749,7 @@ int main(int argc, char** argv) {
       cfg.checkLife = false;
       cfg.checkNoise = false;  // the scripted agents report the class's lowest noise (noiseCheck is tested alone)
       cfg.gameDir = vfs->gameDir().string();
-      cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_soak_rep_" + std::to_string(sysPid()))).string();
+      cfg.reportDir = (tmpDir() / ("opensarac_soak_rep_" + std::to_string(sysPid()))).string();
       std::filesystem::remove_all(cfg.reportDir);
       SyncNet sync;  // every hop one simulated step (SyncNet)
       std::unique_ptr<Transport> stp;
@@ -18598,7 +19262,7 @@ int main(int argc, char** argv) {
     std::string err, diffA, diffB, diffC, refusals, bookWhy, steps, cheatWhy, godWhy;
     if (initNetworking(&err)) {
       const std::filesystem::path dbPath =
-          std::filesystem::temp_directory_path() / ("opensarac_soak2_" + std::to_string(sysPid()) + ".db");
+          tmpDir() / ("opensarac_soak2_" + std::to_string(sysPid()) + ".db");
       std::filesystem::remove(dbPath);
       auto db = sarac::db::open("sqlite:" + dbPath.string());
       Config cfg;  // the defaults of the server (jump check on, values from config/server)
@@ -18611,7 +19275,7 @@ int main(int argc, char** argv) {
       // the server by up to a few steps under the load of the parallel shards
       cfg.futureSlackMs = 5000;
       cfg.gameDir = vfs->gameDir().string();
-      cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_soak2_rep_" + std::to_string(sysPid()))).string();
+      cfg.reportDir = (tmpDir() / ("opensarac_soak2_rep_" + std::to_string(sysPid()))).string();
       std::filesystem::remove_all(cfg.reportDir);
       SyncNet sync;  // every hop one simulated step (SyncNet)
       std::unique_ptr<Transport> stp;
@@ -19470,7 +20134,7 @@ int main(int argc, char** argv) {
       cfg.checkJumps = false;
       cfg.checkMoves = false;  // placed freely (the movement check has its own tests)
       cfg.gameDir = vfs->gameDir().string();
-      cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_anc_rep_" + std::to_string(sysPid()))).string();
+      cfg.reportDir = (tmpDir() / ("opensarac_anc_rep_" + std::to_string(sysPid()))).string();
       std::unique_ptr<Transport> stp;
       std::unique_ptr<Server> srv;
       int64_t now = 0;
@@ -19625,7 +20289,7 @@ int main(int argc, char** argv) {
       cfg.checkJumps = false;
       cfg.checkMoves = false;
       cfg.gameDir = vfs->gameDir().string();
-      cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_life_rep_" + std::to_string(sysPid()))).string();
+      cfg.reportDir = (tmpDir() / ("opensarac_life_rep_" + std::to_string(sysPid()))).string();
       std::unique_ptr<Transport> stp, ct;
       std::unique_ptr<Server> srv;
       std::unique_ptr<Client> A;
@@ -19848,7 +20512,7 @@ int main(int argc, char** argv) {
       cfg.checkMoves = false;
       cfg.checkLife = false;  // the tanks are lifeBook's (the client here does not use them up)
       cfg.gameDir = vfs->gameDir().string();
-      cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_art_rep_" + std::to_string(sysPid()))).string();
+      cfg.reportDir = (tmpDir() / ("opensarac_art_rep_" + std::to_string(sysPid()))).string();
       std::unique_ptr<Transport> stp, ct;
       std::unique_ptr<Server> srv;
       std::unique_ptr<Client> A;
@@ -20048,7 +20712,7 @@ int main(int argc, char** argv) {
       Config cfg;
       cfg.checkJumps = false;
       cfg.gameDir = vfs->gameDir().string();
-      cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_noise_rep_" + std::to_string(sysPid()))).string();
+      cfg.reportDir = (tmpDir() / ("opensarac_noise_rep_" + std::to_string(sysPid()))).string();
       std::unique_ptr<Transport> stp;
       std::unique_ptr<Server> srv;
       for (int k = 0; k < 32 && !up; ++k) {
@@ -20193,7 +20857,7 @@ int main(int argc, char** argv) {
       cfg.checkJumps = false;
       cfg.checkMoves = false;
       cfg.gameDir = vfs->gameDir().string();
-      cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_flood_rep_" + std::to_string(sysPid()))).string();
+      cfg.reportDir = (tmpDir() / ("opensarac_flood_rep_" + std::to_string(sysPid()))).string();
       std::unique_ptr<Transport> stp;
       std::unique_ptr<Server> srv;
       int64_t now = 0;
@@ -20300,7 +20964,7 @@ int main(int argc, char** argv) {
       cfg.checkJumps = false;
       cfg.checkMoves = false;  // and place them freely (the movement check has its own tests)
       cfg.gameDir = vfs->gameDir().string();
-      cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_dmg_rep_" + std::to_string(sysPid()))).string();
+      cfg.reportDir = (tmpDir() / ("opensarac_dmg_rep_" + std::to_string(sysPid()))).string();
       std::unique_ptr<Transport> stp;
       std::unique_ptr<Server> srv;
       int64_t now = 0;
@@ -20540,7 +21204,7 @@ int main(int argc, char** argv) {
       Config cfg;
       cfg.checkJumps = false;  // the test puts the SARAC in place with the jump bit; the movement check stays on
       cfg.gameDir = vfs->gameDir().string();
-      cfg.reportDir = (std::filesystem::temp_directory_path() / ("opensarac_mv_rep_" + std::to_string(sysPid()))).string();
+      cfg.reportDir = (tmpDir() / ("opensarac_mv_rep_" + std::to_string(sysPid()))).string();
       std::unique_ptr<Transport> stp;
       std::unique_ptr<Server> srv;
       for (int k = 0; k < 32 && !up; ++k) {
@@ -21006,7 +21670,7 @@ int main(int argc, char** argv) {
       const bool struck = q.channel(45) && !q.channel(45)->listed;
       q.setSlot(2, 22);  // memory 2 leaves 45 -> gone
       const bool dropped = !q.channel(45) && q.channel(22);
-      const auto store = std::filesystem::temp_directory_path() / "sarac_selftest_chatchn.dat";
+      const auto store = tmpDir() / "sarac_selftest_chatchn.dat";
       std::filesystem::remove(store);
       q.setStore(store);
       q.setSlot(2, 333);
@@ -21083,7 +21747,7 @@ int main(int argc, char** argv) {
       q.toggleBlocked(7);
       const bool blocked = !q.addMessage(20, Radio::Sender::Other, "Zed", "spam", 0, 7) && q.messagesOf(20).size() == 1;
       const bool removal = !q.removePerson(7) && q.removePerson(5) && !q.person(5);
-      const auto store = std::filesystem::temp_directory_path() / "sarac_selftest_chatmpl.dat";
+      const auto store = tmpDir() / "sarac_selftest_chatmpl.dat";
       std::filesystem::remove(store);
       q.setPersonStore(store);
       q.toggleBlocked(7);  // flags 1 again -> written
@@ -21366,7 +22030,7 @@ int main(int argc, char** argv) {
                        b2->lines[6] == ">Bob : m8" && b2->subject.empty();
       pr.toggle(1);
       const bool none = !pr.build("x");
-      const auto dir = std::filesystem::temp_directory_path() / "opensarac_reports";
+      const auto dir = tmpDir() / "opensarac_reports";
       std::filesystem::remove_all(dir);
       sarac::server::ReportStore st(dir);
       const bool w1 = st.write("Ada", "Bob", "", {"Kanal 20", ">Bob : m0", "Zed : m1"}, 1765000000);
@@ -22042,7 +22706,7 @@ int main(int argc, char** argv) {
   bool installOk = false;
   if (section({"install"})) {
     namespace fs = std::filesystem;
-    const fs::path tmp = fs::temp_directory_path() / ("opensarac_install_" + std::to_string(sysPid()));
+    const fs::path tmp = tmpDir() / ("opensarac_install_" + std::to_string(sysPid()));
     fs::create_directories(tmp / "empty");
     {
       std::ofstream f(tmp / "a.cfg");
@@ -22063,7 +22727,40 @@ int main(int argc, char** argv) {
       realOk = real.ok && !real.version.empty();
       std::printf("install: %s, notes %zu\n", real.version.c_str(), real.notes.size());
     }
-    installOk = CK(cfgOk) && CK(crcOk) && CK(missingOk) && CK(realOk);
+    // user configuration: stored values, everything else untouched
+    auto slurp = [](const fs::path& p) {
+      std::ifstream f(p, std::ios::binary);
+      return std::string(std::istreambuf_iterator<char>(f), {});
+    };
+    auto put = [](const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary) << s; };
+    const fs::path uc = tmp / "new dir" / "opensarac.cfg";
+    bool storeOk = CK(install::setConfigValue(uc, "Server", "a.example:1")) && CK(slurp(uc) == "Server = a.example:1\n");
+    put(uc, "; mine\r\nGameDir = C:\\x ; here\r\nserver=old;note\r\nServer = second\r\nLanguage = de");
+    storeOk = storeOk && CK(install::setConfigValue(uc, "Server", "new")) && CK(install::setConfigValue(uc, "Name", "Nemo")) &&
+              CK(slurp(uc) == "; mine\r\nGameDir = C:\\x ; here\r\nServer = new  ;note\r\nServer = second\r\n"
+                              "Language = de\r\nName = Nemo\r\n");
+    for (const char* n : {"a;b", "\"q\"", "x\"y;", "J\xC3\xBCrgen", "=", "a=b", "\""})
+      storeOk = storeOk && CK(install::setConfigValue(uc, "Name", n)) && CK(install::valueFromConfig(uc, "name") == std::string(n));
+    const std::string before = slurp(uc);
+    for (const char* n : {"", "a\nServer = evil", "a\" ;b", "x \"y\" ;z"})
+      storeOk = storeOk && CK(!install::setConfigValue(uc, "Name", n)) && CK(slurp(uc) == before);
+    storeOk = storeOk && CK(!install::setConfigValue(tmp / "a.cfg" / "x.cfg", "Name", "Nemo"));  // below a file
+    // command line first and stored, the file when nothing is given, --offline touches nothing
+    const fs::path oc = tmp / "online.cfg";
+    auto o = install::chooseOnline("", "", false, oc);
+    bool onlineOk = CK(o.server.empty() && !fs::exists(oc));
+    o = install::chooseOnline("one", "Nemo", false, oc);
+    onlineOk = onlineOk && CK(o.server == "one" && o.name == "Nemo" && !o.serverFromConfig);
+    o = install::chooseOnline("", "", false, oc);
+    onlineOk = onlineOk && CK(o.server == "one" && o.name == "Nemo" && o.serverFromConfig);
+    o = install::chooseOnline("two:5", "", false, oc);
+    onlineOk = onlineOk && CK(o.server == "two:5" && o.name == "Nemo");
+    o = install::chooseOnline("", "Ada", false, oc);
+    onlineOk = onlineOk && CK(o.server == "two:5" && o.name == "Ada");
+    const std::string stored = slurp(oc);
+    o = install::chooseOnline("", "Bea", true, oc);
+    onlineOk = onlineOk && CK(o.server.empty() && slurp(oc) == stored) && CK(stored == "Server = two:5\nName = Ada\n");
+    installOk = CK(storeOk) && CK(onlineOk) && CK(cfgOk) && CK(crcOk) && CK(missingOk) && CK(realOk);
     std::printf("install: config %d crc %d missing %d (%s) %s\n", int(cfgOk), int(crcOk), int(missingOk),
                 none.missing.empty() ? "" : none.missing[0].c_str(), installOk ? "ok" : "FAIL");
     std::error_code ec;
@@ -22083,7 +22780,7 @@ int main(int argc, char** argv) {
       {"flick", (flickOk)},
       {"audio", (audioOk)},
       {"cat", (catOk)},
-      {"shop", (shopOk)},
+      {"shop", (shopOk)}, {"shopList", (shopListOk)},
       {"licence", (licenceOk)},
       {"height", (heightOk)},
       {"harvest", (harvestOk)},
@@ -22199,7 +22896,7 @@ int main(int argc, char** argv) {
       {"version", (versionOk)},
       {"edition", (editionOk)},
       {"editionData", (editionDataOk)},
-      {"server", (serverOk)},
+      {"server", (serverOk)}, {"auth", (authOk)}, {"address", (addressOk)}, {"accounts", (accountsOk)},
       {"substate", (substateOk)},
       {"remote", (remoteOk)},
       {"combat", (combatOk)},

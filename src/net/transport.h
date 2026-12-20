@@ -20,7 +20,8 @@ struct Event {
   enum class Type { Connected, Disconnected, Message } type = Type::Message;
   ConnId conn = 0;
   std::vector<uint8_t> data;  // Message
-  std::string reason;         // Disconnected (local or remote reason / problem text)
+  std::string reason;         // Disconnected (local or remote reason / problem text); Connected: the remote address
+                              // without port, IPv6 only its /64 network (for limits per address)
 };
 
 struct ConnStats {

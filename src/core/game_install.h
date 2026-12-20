@@ -24,6 +24,19 @@ std::filesystem::path userConfigFile();  // userConfigDir() / "opensarac.cfg"
 
 // "Key = value" (or "Key value") of a config file (';' comments, keys case-insensitive, quotes removed)
 std::optional<std::string> valueFromConfig(const std::filesystem::path& cfgFile, const std::string& key);
+// Sets "key = value" in a config file, which is created if needed; everything else in it stays as it is. Values that
+// need it are quoted. false + err: not writable, or the value cannot be stored.
+bool setConfigValue(const std::filesystem::path& cfgFile, const std::string& key, const std::string& value,
+                    std::string* err = nullptr);
+
+// The server and the agent name of online play: the command line first, else "Server =" / "Name =" of the config file.
+// What the command line names is stored there for the next start. offline: no server, the file is left alone.
+struct Online {
+  std::string server, name;  // empty server: single player
+  bool serverFromConfig = false;
+};
+Online chooseOnline(const std::string& cliServer, const std::string& cliName, bool offline,
+                    const std::filesystem::path& cfgFile, std::string* err = nullptr);
 // "GameDir = <dir>"
 std::optional<std::filesystem::path> gameDirFromConfig(const std::filesystem::path& cfgFile);
 

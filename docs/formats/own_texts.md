@@ -30,6 +30,10 @@ per language. OpenSARAC: `src/core/own_texts.*`.
 | `hint.beam.none` | – | no object at the beam point |
 | `hint.beam.target` | object name, distance in m | object at the beam point (Space catches it) |
 | `help.drive` / `help.seraphim` | – | key line in the sea view / with the Seraphim camera |
+| `login.ask` / `.new` | agent name | password prompt of the online login for a known / new account |
+| `login.repeat` / `.keys` / `.short` / `.differs` | – | second entry, key line, notes of the prompt |
+| `login.host` / `.noanswer` | – | why the connection failed |
+| `login.wrong` / `.limit` / `.version` / `.inuse` | – | reason of a refused login |
 
 A new language is a new file `<code>.cfg` with the same keys; the language code of an edition is set in
 `src/core/edition.cpp` (`editionTextLanguage`).

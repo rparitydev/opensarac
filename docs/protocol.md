@@ -14,14 +14,14 @@ strict decoders). This document describes the layers and the rules around them.
 - Events in arrival order: Connected, Disconnected (with a reason), Message. Statistics per connection: ping,
   quality, data rate.
 - The library always encrypts. Without certificates the peer is not authenticated (`IP_AllowWithoutAuth` = 1, A206);
-  accounts are identified by name in the protocol itself.
+  accounts are protected by a password in the protocol itself (below).
 
 ## 2. Encoding (`src/net/message.h`)
 - Every message: `u16` type, then the fields of the type. Integers little-endian; strings = `u16` length + UTF-8
   bytes (each field has a maximum length); blobs = `u32` length + bytes; `f32` as the IEEE bit pattern.
 - The `Reader` never reads past the end. Any violation (too short, string too long, bytes left over) makes the whole
   message invalid (`complete()`); the server rejects invalid messages as a whole.
-- `kProtocolVersion` (currently **51**) is raised on every incompatible change; Hello carries it together with the
+- `kProtocolVersion` (currently **52**) is raised on every incompatible change; Hello carries it together with the
   magic `kProtocolMagic` = "OSAR", and the server refuses other versions. The comment at `kProtocolVersion` lists what
   each version added.
 
@@ -29,8 +29,10 @@ strict decoders). This document describes the layers and the rules around them.
 | Type | Direction | Fields | Purpose |
 |---|---|---|---|
 | 1 Hello | C → S | magic, version, player name (1..31 bytes), game type, arena 1..10 | login |
-| 2 Welcome | S → C | station (1-based), server time, new player, kills/downed/crashes of the record | accepted |
-| 3 Reject | S → C | reason, text | refused: 2 version, 3 database, 4 full, 16 invalid message, 17 name in use, 18 invalid name |
+| 2 Welcome | S → C | station (1-based), server time, new player, kills/downed/crashes of the record, server proof (32 bytes) | accepted |
+| 3 Reject | S → C | reason, text | refused: 2 version, 3 database, 4 full, 16 invalid message, 17 name in use, 18 invalid name, 19 wrong password, 20 too many attempts |
+| 108 AuthChallenge | S → C | new account (0/1), salt (16 bytes), rounds (u32), server nonce (32 bytes) | answer to an accepted Hello |
+| 109 AuthReply | C → S | new account (0/1), client nonce, proof or stored key, server key (32 bytes each; server key zero for a known name) | password |
 | 4 TimeRequest | C → S | client send time | clock sync |
 | 5 TimeReply | S → C | echoed client time, server time | clock sync |
 | 6 Bye | both | – | orderly leave |
@@ -38,8 +40,20 @@ strict decoders). This document describes the layers and the rules around them.
 | 16 PlayerInfo | S → C | station, city, name (empty = left) | player list |
 
 Game types: 0 demo, 1 team combat, 2 free for all, 10 full game. Player names: 1..31 bytes, no control characters, no
-space at the start or end. Before the login the server accepts only Hello and time requests; anything else, and a
+space at the start or end. Before the login the server accepts only Hello, AuthReply and time requests; anything else, and a
 missing login after `LoginTimeoutMs`, closes the connection.
+
+**Accounts** (`src/net/auth.h`, A303): Hello → AuthChallenge → AuthReply → Welcome, after RFC 5802 (SCRAM-SHA-256).
+With `S = PBKDF2-HMAC-SHA-256(password, salt, rounds)`: client key = `HMAC(S, "Client Key")`, stored key =
+`SHA-256(client key)`, server key = `HMAC(S, "Server Key")`. Transcript `T` = the ASCII text `OpenSARAC login 1`, name
+length (u8), name, client nonce, server nonce, salt, rounds (u32).
+- Known name: proof = client key XOR `HMAC(stored key, T)`. The server recovers the client key and compares its hash.
+- New name: the client sends the stored key and the server key; the server keeps them with the salt and the rounds.
+- Welcome carries `HMAC(server key, T)`. The client closes the connection if it is wrong. It also refuses fewer than
+  100000 rounds, which would make guessing cheap.
+- A challenge is good for one answer. The exchange is not bound to the transport's encryption, so a relaying attacker on
+  the network path is not detected.
+- Hello has not changed since version 51, so old and new programs still tell each other their version.
 
 ## 4. Network time (`src/net/clock.h`)
 The whole game clock of an online client runs on the server time (milliseconds), as in the original. `ClockSync`

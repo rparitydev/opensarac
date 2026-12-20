@@ -49,7 +49,8 @@ Labels font 13 (ARIAL13), (255,255,0), centred in the region rectangle, ≥ 5 px
   (510,65, 60×60), 510/511 price lines, 601–605 description, 224 buy, 225 sell, 226 refill, 227 rotate, 228 exit,
   244 account statement; cargo mask `bsmask24` (131–154 bays, 25–48 components).
 - Offer: every buyable catalogue entry, by category; in single player every city offers everything at the same price.
-- Selection modes: 3 goods from the list (buy), 1 one cell (sell/refill/rotate), 2 Shift-click = every compatible cell
+- Selection modes: 0 nothing (no lists), 3 goods from the list (buy; after a click on an empty cell or device place,
+  what does not fit there is dark green), 1 one cell (sell/refill/rotate), 2 Shift-click = every compatible cell
   (sell sells all).
 - Buy: credits (235), room at the chosen cell (230), money record. New goods templates: fill 300 (2×1 half full),
   meat/magazines/tanks full.

@@ -9,10 +9,17 @@ std::vector<uint8_t> encode(const Hello& m) {
   return Writer(MsgType::Hello).u32(m.magic).u16(m.version).str(m.name).u8(m.gameMode).u8(m.arena).data();
 }
 std::vector<uint8_t> encode(const Welcome& m) {
-  return Writer(MsgType::Welcome).u16(m.station).i64(m.serverTime).u8(m.newPlayer ? 1 : 0).u16(m.kills).u16(m.downed).u16(m.crashes).data();
+  return Writer(MsgType::Welcome).u16(m.station).i64(m.serverTime).u8(m.newPlayer ? 1 : 0).u16(m.kills).u16(m.downed).u16(m.crashes)
+      .raw(m.serverProof).data();
 }
 std::vector<uint8_t> encode(const Reject& m) {
   return Writer(MsgType::Reject).u8(static_cast<uint8_t>(m.reason)).str(m.text).data();
+}
+std::vector<uint8_t> encode(const AuthChallenge& m) {
+  return Writer(MsgType::AuthChallenge).u8(m.newAccount ? 1 : 0).raw(m.salt).u32(m.iterations).raw(m.serverNonce).data();
+}
+std::vector<uint8_t> encode(const AuthReply& m) {
+  return Writer(MsgType::AuthReply).u8(m.newAccount ? 1 : 0).raw(m.clientNonce).raw(m.proof).raw(m.serverKey).data();
 }
 std::vector<uint8_t> encode(const TimeRequest& m) { return Writer(MsgType::TimeRequest).i64(m.clientTime).data(); }
 std::vector<uint8_t> encode(const TimeReply& m) {
@@ -46,6 +53,7 @@ std::optional<Welcome> decodeWelcome(const std::vector<uint8_t>& d) {
   m.kills = r.u16();
   m.downed = r.u16();
   m.crashes = r.u16();
+  r.raw(m.serverProof);
   if (r.type() != MsgType::Welcome || !r.complete()) return std::nullopt;
   return m;
 }
@@ -56,6 +64,30 @@ std::optional<Reject> decodeReject(const std::vector<uint8_t>& d) {
   m.reason = static_cast<RejectReason>(r.u8());
   m.text = r.str(256);
   if (r.type() != MsgType::Reject || !r.complete()) return std::nullopt;
+  return m;
+}
+
+std::optional<AuthChallenge> decodeAuthChallenge(const std::vector<uint8_t>& d) {
+  Reader r(d);
+  AuthChallenge m;
+  const uint8_t kind = r.u8();
+  m.newAccount = kind == 1;
+  r.raw(m.salt);
+  m.iterations = r.u32();
+  r.raw(m.serverNonce);
+  if (r.type() != MsgType::AuthChallenge || !r.complete() || kind > 1) return std::nullopt;
+  return m;
+}
+
+std::optional<AuthReply> decodeAuthReply(const std::vector<uint8_t>& d) {
+  Reader r(d);
+  AuthReply m;
+  const uint8_t kind = r.u8();
+  m.newAccount = kind == 1;
+  r.raw(m.clientNonce);
+  r.raw(m.proof);
+  r.raw(m.serverKey);
+  if (r.type() != MsgType::AuthReply || !r.complete() || kind > 1) return std::nullopt;
   return m;
 }
 

@@ -30,3 +30,5 @@ Built from source or linked from the system, each under its own licence:
 - SDL3 – zlib licence
 - GameNetworkingSockets – BSD 3-clause licence (with its dependencies, e.g. OpenSSL/protobuf, under their licences)
 - SQLite – public domain
+- OpenSSL – Apache License 2.0; Protocol Buffers – BSD 3-clause licence; Abseil – Apache License 2.0
+- Microsoft Visual C++ runtime (Windows packages only) – redistributable files of Visual Studio under Microsoft's terms

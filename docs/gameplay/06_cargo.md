@@ -47,13 +47,14 @@ Input: start cell, device, state, grip offset (dx, dy).
 ## 6.5 Placing (`FUN_0040fa70`; purchase, refinery, dropping)
 1. Exactly at the cell in the current state, then in states of the same shape.
 2. FindFreeSpace around the cell: current state, states of the same shape, all others.
-No search elsewhere. Buying in the goods store: check the credits (text 235); cell = the last clicked empty cell (it
-stays selected → a second purchase on the same cell fails with 230 "You have to make room for this item").
+No search elsewhere. Buying in the goods store: check the credits (text 235); cell = the last clicked empty cell;
+without room around it 230 "You have to make room for this item". The purchase ends the selection of the cell.
 
 ## 6.6 Putting back and rotating (global search)
 - Putting back: the old place, then FindFreeSpace per cell, then the other states.
-- Rotating (button 227, selection mode 1 only): target state = the first state with the swapped shape; room at the own
-  cells, then anywhere; otherwise text 231 "You have to make room in your cargo bay".
+- Rotating (button 227): target state = the first state with the swapped shape; an object on board (selection mode 1)
+  needs room at the own cells, then anywhere; otherwise text 231 "You have to make room in your cargo bay". A new good
+  from the store's list (mode 3) only changes its state.
 
 ## 6.7 Drag and drop (mouse)
 - Grip offset: dx = column(grip) − column(anchor), dy = row(anchor) − row(grip).

@@ -46,7 +46,7 @@ constexpr size_t kMaxWeaponsShown = 4096;
 using namespace sarac::net;
 
 Server::Server(Config cfg, db::Connection& db, Transport& transport)
-    : cfg_(std::move(cfg)), db_(db), t_(transport), players_(db) {
+    : cfg_(std::move(cfg)), db_(db), t_(transport), players_(db), accounts_(db) {
   reports_ = ReportStore(cfg_.reportDir);  // declared before cfg_: set here
   stations_.assign(static_cast<size_t>(cfg_.playerLimit()), 0);
 }
@@ -61,8 +61,10 @@ bool Server::start(int64_t wallSeconds, std::string* err) {
   try {
     db::migrate(db_);
     players_.markAllNotInGame();
-    if (cfg_.playerOfflineLifeDays > 0)
+    if (cfg_.playerOfflineLifeDays > 0) {
       players_.removeInactive(wallSeconds - static_cast<int64_t>(cfg_.playerOfflineLifeDays) * 86400);
+      accounts_.removeOrphans();
+    }
   } catch (const db::Error& e) {
     if (err) *err = std::string("database: ") + e.what();
     return false;
@@ -229,7 +231,15 @@ void Server::tick(int64_t nowMs, int64_t wallSeconds) {
           Session ns;
           ns.conn = e.conn;
           ns.connectedAt = nowMs;
-          sessions_[e.conn] = std::move(ns);
+          ns.address = e.reason;
+          const auto pending = std::count_if(sessions_.begin(), sessions_.end(), [&](const auto& x) {
+            return !x.second.loggedIn && !ns.address.empty() && x.second.address == ns.address;
+          });
+          Session& s = sessions_[e.conn] = std::move(ns);
+          if (cfg_.maxPendingPerAddress > 0 && pending >= cfg_.maxPendingPerAddress) {  // A303
+            ++refusedAuthLimit_;
+            reject(s, static_cast<int>(RejectReason::TooManyAttempts), "too many connections");
+          }
         }
         break;
       case Event::Type::Disconnected:
@@ -278,7 +288,8 @@ void Server::tick(int64_t nowMs, int64_t wallSeconds) {
   }
   // **assumption** A207 (own): connections that do not log in within the timeout are closed
   for (auto& [c, s] : sessions_)
-    if (!s.loggedIn && !s.closing && nowMs - s.connectedAt > cfg_.loginTimeoutMs) {
+    if (!s.loggedIn && !s.closing &&
+        (s.login ? nowMs - s.login->sinceMs > cfg_.authTimeoutMs : nowMs - s.connectedAt > cfg_.loginTimeoutMs)) {
       s.closing = true;
       dropQueue_.push_back(c);
     }
@@ -342,6 +353,8 @@ void Server::onMessage(Session& s, const std::vector<uint8_t>& data, int64_t now
     case MsgType::Hello:
       if (s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "already logged in");
       return login(s, data, nowMs);
+    case MsgType::AuthReply:
+      return authReply(s, data, nowMs);
     case MsgType::TimeRequest: {
       auto m = decodeTimeRequest(data);
       if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed time request");
@@ -565,6 +578,7 @@ void Server::onMessage(Session& s, const std::vector<uint8_t>& data, int64_t now
 // Checks as in the original server (version, free station, database) plus own ones (**assumption** A207:
 // game mode, name rules, name already in game).
 void Server::login(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {
+  if (s.login) return reject(s, static_cast<int>(RejectReason::BadMessage), "login already running");
   auto h = decodeHello(data);
   if (!h) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed hello");
   if (h->magic != kProtocolMagic || h->version != kProtocolVersion)
@@ -580,15 +594,83 @@ void Server::login(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) 
   if (!validPlayerName(h->name)) return reject(s, static_cast<int>(RejectReason::BadName), "invalid name");
   auto free = std::find(stations_.begin(), stations_.end(), ConnId{0});
   if (free == stations_.end()) return reject(s, static_cast<int>(RejectReason::Full), "server full");
+  // A303: too many wrong passwords from this address - not even a right one is taken until the window is over
+  if (authFailures_.reached(s.address, nowMs, cfg_.authFailuresPerAddress, cfg_.authWindowMs)) {
+    ++refusedAuthLimit_;
+    return reject(s, static_cast<int>(RejectReason::TooManyAttempts), "too many attempts");
+  }
+  try {
+    if (nameBusy(h->name)) return reject(s, static_cast<int>(RejectReason::NameInUse), "name in use");
+    Session::Login l;
+    l.name = h->name;
+    l.sinceMs = nowMs;
+    l.serverNonce = auth::randomKey();
+    if (auto v = accounts_.find(h->name)) {
+      l.verifier = *v;
+    } else {  // a new name, or an agent from before the accounts: whoever comes first sets the password
+      l.newAccount = true;
+      l.verifier.salt = auth::randomSalt();
+      l.verifier.iterations = static_cast<uint32_t>(cfg_.passwordIterations);
+      if (newAccounts_.reached(s.address, nowMs, cfg_.newAccountsPerAddress, cfg_.authWindowMs)) {
+        ++refusedAuthLimit_;
+        return reject(s, static_cast<int>(RejectReason::TooManyAttempts), "too many new accounts");
+      }
+    }
+    t_.send(s.conn, encode(AuthChallenge{l.newAccount, l.verifier.salt, l.verifier.iterations, l.serverNonce}),
+            Delivery::Reliable);
+    s.login = std::move(l);
+  } catch (const db::Error&) {
+    return reject(s, static_cast<int>(RejectReason::Database), "database error");
+  }
+}
+
+bool Server::nameBusy(const std::string& name) {
   for (const auto& [c, o] : sessions_)
-    if (o.loggedIn && o.player.name == h->name) return reject(s, static_cast<int>(RejectReason::NameInUse), "name in use");
+    if (o.loggedIn && o.player.name == name) return true;
+  return players_.nameInGame(name);
+}
+
+// A303: the second half of the login - only a valid proof (or the first password of a name) leads to the agent
+void Server::authReply(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {
+  auto m = decodeAuthReply(data);
+  if (s.loggedIn || !s.login || !m || m->newAccount != s.login->newAccount)
+    return reject(s, static_cast<int>(RejectReason::BadMessage), "unexpected login answer");
+  Session::Login l = std::move(*s.login);
+  s.login.reset();  // every challenge is good for one answer
+  if (authFailures_.reached(s.address, nowMs, cfg_.authFailuresPerAddress, cfg_.authWindowMs)) {
+    ++refusedAuthLimit_;
+    return reject(s, static_cast<int>(RejectReason::TooManyAttempts), "too many attempts");
+  }
+  if (l.newAccount) {
+    if (newAccounts_.reached(s.address, nowMs, cfg_.newAccountsPerAddress, cfg_.authWindowMs)) {
+      ++refusedAuthLimit_;
+      return reject(s, static_cast<int>(RejectReason::TooManyAttempts), "too many new accounts");
+    }
+    l.verifier.storedKey = m->proof;
+    l.verifier.serverKey = m->serverKey;
+  }
+  const auth::Exchange x{l.name, m->clientNonce, l.serverNonce, l.verifier.salt, l.verifier.iterations};
+  if (!l.newAccount && !auth::checkClientProof(l.verifier, x, m->proof)) {
+    ++refusedPasswords_;
+    authFailures_.add(s.address, nowMs, cfg_.authWindowMs);
+    return reject(s, static_cast<int>(RejectReason::BadPassword), "wrong password");
+  }
+  // the world went on while the password was typed
+  auto free = std::find(stations_.begin(), stations_.end(), ConnId{0});
+  if (free == stations_.end()) return reject(s, static_cast<int>(RejectReason::Full), "server full");
   bool isNew = false;
   try {
-    if (players_.nameInGame(h->name))
-      return reject(s, static_cast<int>(RejectReason::NameInUse), "name in use");
-    auto p = players_.find(h->name, cfg_.gameMode);
+    if (nameBusy(l.name)) return reject(s, static_cast<int>(RejectReason::NameInUse), "name in use");
+    const auto now = accounts_.find(l.name);
+    if (l.newAccount ? now.has_value() : !now || !auth::equal(now->storedKey, l.verifier.storedKey))
+      return reject(s, static_cast<int>(RejectReason::BadPassword), "account changed, please try again");
+    if (l.newAccount) {
+      accounts_.create(l.name, l.verifier, lastWallS_);
+      newAccounts_.add(s.address, nowMs, cfg_.authWindowMs);
+    }
+    auto p = players_.find(l.name, cfg_.gameMode);
     if (!p) {
-      p = players_.create(h->name, h->name, cfg_.gameMode, 1);
+      p = players_.create(l.name, l.name, cfg_.gameMode, 1);
       isNew = true;
     }
     p->inGame = true;
@@ -637,6 +719,7 @@ void Server::login(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) 
       w.downed = uint16_t(std::clamp<long long>(s.player.downed, 0, 0xFFFF));
       w.crashes = uint16_t(std::clamp<long long>(s.player.crashes, 0, 0xFFFF));
     }
+    w.serverProof = auth::serverProof(l.verifier.serverKey, x);
     t_.send(s.conn, encode(w), Delivery::Reliable);
   }
   t_.send(s.conn, encode(gameInfo(cfg_.gameMode, cfg_.arena)), Delivery::Reliable);
@@ -2956,7 +3039,7 @@ EconomyTable Server::clientPrices(const Session& s) const {
 void Server::onCityTrade(Session& s, const std::vector<uint8_t>& data) {
   const auto m = net::decodeCityTrade(data);
   auto refuse = [&] { ++refusedCityTrades_; };
-  if (!m || !s.started || !s.hasState || cfg_.gameMode == kTeamCombat || cfg_.gameMode == kFreeForAll) return refuse();
+  if (!m || !s.started || cfg_.gameMode == kTeamCombat || cfg_.gameMode == kFreeForAll) return refuse();
   // at an outpost (byte 3 bits 4..7 = outpost + 1) its owner's prices, the SARAC at the outpost
   const int outpost = int(m->outpost) - 1;
   if (outpost >= 0) {
@@ -4418,7 +4501,14 @@ void Server::onCamera(Session& s, const std::vector<uint8_t>& data, int64_t wall
   }
 }
 
-bool Server::nearCity(const Session& s, int city) const { return s.hasState && nearCityAt(s.state.pos, city); }
+// Before the first position report of a session the client is still in the city it starts in (FrontEnd: the home city
+// 1..4, without one Gabriel or Demeter) and has nothing to report: it trades, buys and asks for a free gate there.
+// **own addition** A305
+bool Server::nearCity(const Session& s, int city) const {
+  if (s.hasState) return nearCityAt(s.state.pos, city);
+  const int home = s.player.city;
+  return home >= 1 && home <= 4 ? city == home : city == 2 || city == 4;
+}
 
 bool Server::nearCityAt(const int32_t pos[3], int city) const {
   constexpr int32_t kCityReach = 40000;  // own: the docking gates lie inside the area (A247)
@@ -4464,7 +4554,7 @@ void Server::onPurchase(Session& s, const std::vector<uint8_t>& data) {
     sendCargo(s);
   };
   Player p;
-  if (cfg_.combat() || !s.started || !s.hasState || !s.shipKnown ||
+  if (cfg_.combat() || !s.started || (!s.hasState && (m->city == 0 || m->kind > 4)) || !s.shipKnown ||
       !game_.playerOf(s.player.saracType, s.items, s.ship, p))
     return refuse();
   // A279: the departments price with the client's table and missions (the city's 0x1F it got on entering)
@@ -6042,7 +6132,7 @@ void Server::onCitySaracs(Session& s, const std::vector<uint8_t>& data, int64_t 
   auto m = decodeCitySaracsRequest(data);
   if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed city request");
   int ax = 0, az = 0, aw = 0, ad = 0;
-  if (cfg_.combat() || !s.hasState || !game_.cityArea(m->city, ax, az, aw, ad) || !nearCityAt(s.state.pos, m->city) ||
+  if (cfg_.combat() || !game_.cityArea(m->city, ax, az, aw, ad) || !nearCity(s, m->city) ||
       nowMs - s.citySaracsMs < terrainRules_.citySaracsMinMs) {
     ++refusedTerrain_;
     return;

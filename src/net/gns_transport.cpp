@@ -132,6 +132,17 @@ public:
     return s;
   }
 
+  static std::string addressOf(const SteamNetworkingIPAddr& a) {
+    char buf[SteamNetworkingIPAddr::k_cchMaxString];
+    if (a.IsIPv4()) {
+      a.ToString(buf, sizeof buf, false);
+      return buf;
+    }
+    std::snprintf(buf, sizeof buf, "%02x%02x:%02x%02x:%02x%02x:%02x%02x::/64", a.m_ipv6[0], a.m_ipv6[1], a.m_ipv6[2],
+                  a.m_ipv6[3], a.m_ipv6[4], a.m_ipv6[5], a.m_ipv6[6], a.m_ipv6[7]);
+    return buf;
+  }
+
   // called with gMutex held
   void statusChanged(SteamNetConnectionStatusChangedCallback_t* info) {
     const HSteamNetConnection c = info->m_hConn;
@@ -148,7 +159,7 @@ public:
         }
         break;
       case k_ESteamNetworkingConnectionState_Connected:
-        pending_.push_back({Event::Type::Connected, c, {}, {}});
+        pending_.push_back({Event::Type::Connected, c, {}, addressOf(info->m_info.m_addrRemote)});
         break;
       case k_ESteamNetworkingConnectionState_ClosedByPeer:
       case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:

@@ -225,7 +225,7 @@ a later one (the ID is kept so old references stay valid).
 | A210 | own addition | multiplayer | open | Combat rules of the server: hits only forwarded in sight; kill credit only for a shooter in sight. |
 | A211 | own addition | multiplayer | open | Area damage on foreign submarines only for own torpedoes/mines; own wording of third-party messages. |
 | A212 | approximation | multiplayer | open | Combat start: war table only in the world; own team = home city. |
-| A213 | own addition | multiplayer | open | Multiplayer menu: server address via `--connect`; own error display. |
+| A213 | own addition | multiplayer | open | Multiplayer menu: server address via `--connect` or `Server` / `Name` in `opensarac.cfg` (the command line wins and is stored there), `--offline` for single player; own error display. |
 | A214 | approximation | multiplayer | open | Smart mines take the city of foreign ships from the server's player list. |
 | A215 | approximation | multiplayer | open | Visible foreign weapons in an own format (with speed/top speed). |
 | A216 | own addition | multiplayer | open | Mines are run by the server with the single-player rules; contact and damage decided there. |
@@ -311,7 +311,9 @@ a later one (the ID is kept so old references stay valid).
 | A296 | own addition | publication | open | Code without origin hints of the original server. |
 | A297 | own addition | platforms | open | Platforms macOS, Linux, Windows; dependencies from packages or pinned sources. |
 | A298 | own addition | publication | open | Public documentation in English; this list generated from the internal register. |
-| A299 | own addition + approximation | publication | open | Release packaging: Linux packages use the distribution's libraries; the Windows build and DLL packaging are unconfirmed until the first CI run. |
+| A299 | own addition + approximation | publication | open | Release packaging: Linux packages use the distribution's glibc, OpenSSL and SQLite; the Windows package was tried on a real computer, single player and online (2026-12-20). |
 | A300 | own addition + assumption + gap | editions | open | Language edition detected from the data files (or chosen with `--lang` / `Language =`); several editions → English. English untested; Japanese layouts and double-byte input missing; screenshot key in dialogs missing. |
 | A301 | own addition | own texts | open | Own on-screen lines (docking hint, tractor beam line, key line) from `config/lang/<en|de>.cfg`. |
 | A302 | own addition | release tooling | open | The public tree is exported by an allowlist and checked (no original files or names, no private references, no dangling links); release packages are checked for the programs, the server rules and the own texts. |
+| A303 | own addition | multiplayer | open | Password login (challenge-response after RFC 5802, table `Accounts`, limits per address) with an own prompt on the connection screen; agents of 1.0.0 databases get their password with the first login. Not bound to the transport encryption. |
+| A305 | own addition | multiplayer/city | open | Until the first position report of a session the server takes an agent to be in the home city (without one: Gabriel or Demeter) and allows trade, repairs, purchases and the question for a free gate only there. The first report is accepted anywhere. |

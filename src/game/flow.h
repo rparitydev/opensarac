@@ -9,6 +9,7 @@
 #include <vector>
 #include <memory>
 #include <set>
+#include <optional>
 #include <string>
 
 #include "core/catalog.h"
@@ -57,10 +58,14 @@ class FrontEnd {
   void release(int x, int y);         // left button up: drop a dragged cargo item (event 0x2D)  // shift: select all bays of one kind (original modifier flag 4)
   void key(int sdlKeycode);           // ESC, RETURN, BACKSPACE handled
   void text(const std::string& utf8);  // typed characters
-  bool wantsTextInput() const { return (sub_ && sub_->kind == 1) || (view_ && view_->focusInput >= 0); }
+  bool wantsTextInput() const { return pw_.active || (sub_ && sub_->kind == 1) || (view_ && view_->focusInput >= 0); }
   bool quit() const { return state_ == State::Quit; }
   // FUN_00472180 loading screen on the way to the sea (city / outpost / dormant); the world is neither run nor drawn
   bool seaLoading() const { return state_ == State::World && seaLoad_.active; }
+  // at sea and the SARAC stands at its place: not while leaving a city still waits for its gate, nor before a dormant
+  // save is put back - until then the world has its start place beside Gabriel or the place of the last docking, which
+  // must not be reported to a server (it would refuse the way to the real place as an unknown jump)
+  bool seaPlaced() const { return state_ == State::World && !leaveCityRequested && !resumeAtSea; }
   State state() const { return state_; }
   void jumpTo(State s) { enter(s); }   // for tests and screenshots
   // Multiplayer: with a server address "Spiel" opens DLG\LOGIN\NET_ENT.DLG (FUN_00474090) instead of starting at
@@ -76,6 +81,18 @@ class FrontEnd {
   void netProgress(NetStep s, const std::string& reason = {});
   void netOnline(GameMode serverMode);
   bool netFailed() const { return netFailed_; }
+  // A303 (own): the password of the login, typed on NET_ENT.DLG while the server waits for it. The platform opens the
+  // prompt, draws it (own texts) and fetches the typed password once.
+  struct PasswordPrompt {
+    bool active = false, newAccount = false, repeat = false;
+    std::string note;  // key of an own text: why it has to be typed again
+    size_t chars = 0;  // typed characters
+  };
+  void askPassword(bool newAccount);
+  const PasswordPrompt& passwordPrompt() const { return pw_; }
+  std::optional<std::string> takePassword() { auto p = std::move(pwDone_); pwDone_.reset(); return p; }
+  void setLoginNote(const std::string& key) { loginNote_ = key; }  // own text shown after a failed login
+  const std::string& loginNote() const { return loginNote_; }
   // Leaving a combat game (Sea_ScreenReturn FUN_00479d10 case 6 -> FUN_00479e40 -> Game_ExitWorld FUN_00472530):
   // DLG\LOGIN\SCORES.DLG (handler FUN_004c9d50) with the own entry, online the best ten of the server (original 0x23)
   // and in team combat the four teams; "Exit" -> FUN_00479f90 -> FUN_00471f50 -> CODENAME
@@ -664,6 +681,11 @@ class FrontEnd {
   void startGame();  // State_MainMenuDone "Spiel": saved agent -> home city / sea, new agent -> titles
   void startCombat();     // combat games (FUN_00476000): team combat -> SEL_CITY (team), free for all -> CSARAC
   void combatToSea();     // after CSARAC: State_EnterWorldLoading FUN_00472180 with a new SARAC
+  PasswordPrompt pw_;
+  std::string pwText_, pwFirst_, loginNote_;
+  std::optional<std::string> pwDone_;
+  void closePassword();
+  void passwordEntered();
   bool netRequest_ = false, netFailed_ = false;
   RadioLink radioLink_;
   // DAT_00603b64 && DAT_005dbd44 == 0: the jammer counts for the radio screen only at sea

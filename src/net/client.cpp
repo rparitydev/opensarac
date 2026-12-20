@@ -11,17 +11,79 @@ bool Client::start(const std::string& address, const std::string& name, uint8_t 
     if (err) *err = "invalid player name";
     return false;
   }
-  conn_ = t_.connect(address, err);
-  if (!conn_) return false;
+  const auto a = parseAddress(address);
+  if (!a) {
+    if (err) *err = "invalid address '" + address + "'";
+    return false;
+  }
+  address_ = *a;
+  lookup_.reset();
+  hosts_.clear();
+  hostUnknown_ = false;
+  conn_ = 0;
+  if (a->numeric) {
+    hosts_ = {a->host};
+    if (!connectNext(err)) return false;
+  } else {
+    lookup_.emplace(a->host, lookup);
+  }
   name_ = name;
   gameMode_ = gameMode;
   arena_ = arena;
   state_ = State::Connecting;
+  challenge_.reset();
+  if (password_.empty() && !defaultPassword.empty()) {
+    password_ = defaultPassword;
+    createAccounts = true;
+  }
   startInfoDone_ = false;
   return true;
 }
 
+std::string Client::defaultPassword;
+
+bool Client::connectNext(std::string* err) {
+  while (!hosts_.empty() && !conn_) {
+    const Address a{hosts_.back(), address_.port, true};
+    hosts_.pop_back();
+    conn_ = t_.connect(a.str(), err);
+  }
+  return conn_ != 0;
+}
+
+bool Client::providePassword(const std::string& p) {
+  if (state_ != State::NeedPassword || !challenge_ || p.empty() ||
+      (challenge_->newAccount && !auth::validPassword(p)))
+    return false;
+  password_ = p;
+  state_ = State::LoggingIn;
+  answerChallenge();
+  return true;
+}
+
+void Client::answerChallenge() {
+  const AuthChallenge& c = *challenge_;
+  const auth::ClientKeys keys = auth::deriveKeys(password_, c.salt, c.iterations);
+  exchange_ = {name_, auth::randomKey(), c.serverNonce, c.salt, c.iterations};
+  serverKey_ = keys.serverKey;
+  AuthReply r;
+  r.newAccount = c.newAccount;
+  r.clientNonce = exchange_.clientNonce;
+  r.proof = c.newAccount ? keys.storedKey : auth::clientProof(keys, exchange_);
+  if (c.newAccount) r.serverKey = keys.serverKey;
+  t_.send(conn_, encode(r), Delivery::Reliable);
+}
+
 void Client::tick(int64_t nowMs) {
+  if (lookup_ && state_ == State::Connecting) {
+    if (auto found = lookup_->poll()) {
+      lookup_.reset();
+      hostUnknown_ = found->empty();
+      hosts_.assign(found->rbegin(), found->rend());
+      closeReason_ = "unknown host '" + address_.host + "'";
+      if (!connectNext(&closeReason_)) state_ = State::Closed;
+    }
+  }
   std::vector<Event> ev;
   t_.poll(ev);
   for (auto& e : ev) {
@@ -37,15 +99,35 @@ void Client::tick(int64_t nowMs) {
         break;
       }
       case Event::Type::Disconnected:
-        if (state_ != State::Rejected) state_ = State::Closed;
         closeReason_ = e.reason;
         conn_ = 0;
+        if (state_ == State::Connecting && connectNext(nullptr)) break;  // the next address of the host name
+        if (state_ != State::Rejected) state_ = State::Closed;
         break;
       case Event::Type::Message: {
         const auto type = peekType(e.data);
         if (!type) break;
-        if (*type == MsgType::Welcome && state_ == State::LoggingIn) {
+        if (*type == MsgType::AuthChallenge && state_ == State::LoggingIn && !challenge_) {
+          challenge_ = decodeAuthChallenge(e.data);
+          if (!challenge_ || challenge_->iterations < auth::kMinIterations || challenge_->iterations > auth::kMaxIterations) {
+            t_.close(conn_, "bad login challenge");
+            conn_ = 0;
+            closeReason_ = "bad login challenge";
+            state_ = State::Closed;
+            return;
+          }
+          if (!password_.empty() && (!challenge_->newAccount || createAccounts)) answerChallenge();
+          else state_ = State::NeedPassword;
+        } else if (*type == MsgType::Welcome && state_ == State::LoggingIn) {
           if (auto w = decodeWelcome(e.data)) {
+            // the server must know the account as well (RFC 5802 server signature), else it only pretends to
+            if (!challenge_ || !auth::equal(w->serverProof, auth::serverProof(serverKey_, exchange_))) {
+              t_.close(conn_, "server proof wrong");
+              conn_ = 0;
+              closeReason_ = "the server could not prove that it knows this account";
+              state_ = State::Closed;
+              return;
+            }
             welcome_ = *w;
             state_ = State::Online;
             timeSent_ = 0;
@@ -114,6 +196,10 @@ void Client::pruneOthers(int64_t nowMs, int64_t maxAgeMs) {
 }
 
 void Client::leave() {
+  if (lookup_) {
+    lookup_.reset();
+    state_ = State::Closed;
+  }
   if (!conn_) return;
   if (state_ == State::Online) t_.send(conn_, encodeBye(), Delivery::Reliable);
   t_.close(conn_, "leave");

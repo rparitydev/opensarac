@@ -86,7 +86,7 @@ jobs:
 
       - name: Configure (macOS, Linux)
         if: runner.os != 'Windows'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOPENSARAC_STATIC_PROTOBUF=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
       - name: Configure (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -142,6 +142,7 @@ jobs:
           # the required packages must be there; an optional one may be missing
           for id in linux windows; do test -f "dist/SHA256SUMS-$id" || { echo "package $id missing"; exit 1; }; done
           cat dist/SHA256SUMS-* > dist/SHA256SUMS && rm dist/SHA256SUMS-*
+          (cd dist && sha256sum -c SHA256SUMS)
           v="${GITHUB_REF_NAME#v}"
           awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
           test -s notes.md || { echo "CHANGELOG.md has no section for $v"; exit 1; }

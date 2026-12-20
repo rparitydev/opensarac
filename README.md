@@ -17,7 +17,7 @@ OpenSARAC is an engine only: **it ships no original game files.** You need your 
 programs read its data (terrain, models, textures, sounds, texts, dialogs) at run time, the same way OpenMW uses the data
 of an installed Morrowind.
 
-Version 1.0.0 · protocol 51 · licence GPLv3 or later (see `LICENSE` and `NOTICE.md`).
+Version 1.0.1 · protocol 52 · licence GPLv3 or later (see `LICENSE` and `NOTICE.md`).
 
 ## Screenshots
 Rendered by OpenSARAC from the German release of the original game (`tools/readme_screenshots.py`). The artwork in
@@ -57,7 +57,7 @@ known releases are recognised by the checksum of their `SARAC.EXE`; other versio
 
 **Editions.** The game was released in language editions (English, German, Japanese); the language decides which text,
 dialog and item list files are read. OpenSARAC detects the edition from your files and shows it on the console and in
-the window title (e.g. `OpenSARAC 1.0.0 - German edition`); `opensarac --lang en|de|ja` or the line `Language = de` in
+the window title (e.g. `OpenSARAC 1.0.1 - German edition`); `opensarac --lang en|de|ja` or the line `Language = de` in
 `opensarac.cfg` choose it explicitly. Tested with the German release (build 5.7.2000, version 78). The English edition
 is supported after the original's naming rules but untested; the Japanese edition loads, but its own layouts and
 double-byte input are not implemented. Details: `docs/gameplay/01_game_flow.md` ("Editions").
@@ -90,17 +90,27 @@ cmake --install build --prefix <dir>      # programs, server rule files, documen
 Release packages: macOS on Apple silicon, one package per macOS version (`macos15` runs on macOS 15 or later,
 `macos26` on macOS 26 or later; a release may lack one of them when no build machine was available;
 `OpenSARAC.app` and `sarac_server/`, all libraries included,
-signed ad hoc only – open it with right click → Open the first time), Linux (`tar.gz`; needs the distribution's
-`libsqlite3`, `libssl` and `libprotobuf`), Windows (`zip` with the DLLs).
+signed ad hoc only – open it with right click → Open the first time), Linux (`tar.gz`, x86_64; needs glibc 2.38 or later,
+OpenSSL 3 and SQLite 3 of the distribution – Ubuntu 24.04, Debian 13, Fedora 39 or later; older ones: build from
+source), Windows (`zip`, Windows 10 or later, all DLLs included).
 
 ## Playing
 ```bash
 opensarac --data /path/to/SARAC                               # single player
 opensarac --data /path/to/SARAC --lang en                     # choose the edition of the data
 opensarac --help                                              # all options
-opensarac --connect host[:port] --name <agent> [--arena <n>]   # multiplayer
+opensarac --connect host[:port] --name <agent> [--arena <n>]   # multiplayer, default port 27100
+opensarac --offline                                           # single player despite a stored server
 opensarac --version
 ```
+`--connect` and `--name` are stored in the user configuration `opensarac.cfg` (see above) and used from there the next
+time they are not given, so a plain `opensarac` then plays online again. You can also write the lines yourself:
+```
+Server = play.example.org
+Name = Nemo
+```
+`--offline` starts the single player game and leaves these lines alone; delete `Server` to make that permanent.
+
 Keys follow the original (F1 shows the main commands in game); they can be changed in Options → Peripherals → Setup.
 
 ## Running a server
@@ -111,9 +121,10 @@ The server needs the game data for its checks and its rule files (`config/server
 `share/opensarac/config/server`). Every setting, the checks and the database are described in `docs/server.md` and
 `docs/database.md`.
 
-> **Accounts are not protected yet.** The server identifies players by name only, without a password: anyone who knows
-> a name can play that agent while its owner is offline. Run a server only for people you trust, and do not open it to
-> the public internet yet. Account protection is planned.
+**Accounts:** every agent is protected by a password. The first login with a name sets it; the game asks for it, or reads
+it from a file with `--password-file`. The password itself is never sent or stored. `sarac_server --db <url>
+--reset-password <agent>` lets a player choose a new one. Agents from a 1.0.0 server have no password yet: they belong
+to whoever logs in with the name first, so let their owners log in before you open the server to others.
 
 ## Documentation
 - `docs/gameplay/` – the game systems: flows, formulas, constants (start with `00_README.md`)
