@@ -510,6 +510,20 @@ class World {
   bool particlesReset_ = true;   // DAT_00643c84: new positions around the camera (view change, FUN_00458b40)
   uint32_t particleRng_ = 1;     // MSVC rand (FUN_0057a9a9) for FUN_0047b1f0
   void drawParticles(uint16_t* fb);
+  int scrW_ = 640, scrH_ = 480;  // A314: the size of the scene drawScene draws
+  bool cabinSides_ = true;        // A318
+  // A320: the menu scene - camera cell, height above the ground (cm), view (radians), the SARAC ahead / right / above
+  // the camera (cm) and its turn, the darkness (fog bias 0..1)
+  struct MenuScene {
+    float cell[2];
+    float height, yaw, pitch;
+    const char* model;
+    float ahead, right, above, turn, dark;
+  };
+  static constexpr MenuScene kMenuScene{{486, 312}, 600, 1.5708f, -0.06f, "object\\deluxe\\red\\deluxe.ob",
+                                        3600, 300, 150, 0, 0.35f};
+  void drawCabinSides(uint16_t* fb, int W, int H) const;
+  int maskX0_ = 0;               // A314: left edge of the headlight mask on the screen
   size_t bubbleCount() const { return bubbles_.size(); }
   int bubbleKind(size_t i) const { return i < bubbles_.size() ? bubbles_[i].kind : -1; }
   // tests (A166): per successor (predecessor +0x24, successor start +0x24, distance at the creation)
@@ -646,7 +660,12 @@ class World {
   // camera 3500 cm in front (+0x24 = 0xDAC), black background, turned about its up axis each frame (FUN_004b0820);
   // out = w x h pixels of the centre of a 640 x 480 rendering
   void renderModelPreview(const std::string& file, double ms, int w, int h, std::vector<uint16_t>& out);
-  void renderCityView(int c, std::vector<uint16_t>& fb, std::vector<uint8_t>& ids);
+  // FUN_00545d20: projection focal 480 / centre (320, 200) at 640x480 (FUN_0049ac50, FUN_00483470 with ECX 200);
+  // A319: at other sizes W x H like the scene (focal H, centre (W/2, 200 H/480)), so wider screens see more city
+  void renderCityView(int c, std::vector<uint16_t>& fb, std::vector<uint8_t>& ids, int W = 640, int H = 480);
+  // **own addition** A320: the login screens' background (DLG\podlo: a still of a SARAC over the sea floor) as a live
+  // scene at W x H for other screen sizes - the deluxe SARAC hovering in front of a slope; ms moves it
+  void drawMenuScene(uint16_t* fb, int W, int H, double ms);
   struct DockState {
     int city = -1;        // city of the nearest docking gate
     float distance = 0;   // world units to it
@@ -950,7 +969,13 @@ class World {
   // per call (FUN_00499bd0)
   void backgroundTick(float elapsedSeconds);
   void releaseInputs();  // FUN_0043eb80 (DAT_00643ce0..e8 = 0) when the sea frame is left
-  void draw(uint16_t* fb);                // 640x480 RGB565
+  void draw(uint16_t* fb);                // 640x480 RGB565: drawScene(fb, 640, 480) + drawOverlays(fb)
+  // I9 / A314: the 3D scene alone at W x H (Hor+: the vertical view of 640x480, wider screens see more to the sides;
+  // other sizes than 640x480 always use the full 3D window and full resolution), and the cockpit picture, its
+  // displays and the small sonar on a 640x480 screen
+  void drawScene(uint16_t* fb, int W, int H);
+  void drawOverlays(uint16_t* fb);
+  void setCabinSides(bool on) { cabinSides_ = on; }  // A318: the cabin goes on beside the 4:3 middle (default on)
   const Camera& camera() const { return cam_; }
   std::string lifeHud() const;       // oxygen / energy minutes
 
@@ -1850,9 +1875,19 @@ class World {
   // FUN_00420b60, gateExitPoint); offline (DAT_005c6010 == 0, asm 0x53228c) the original picks a random gate of all
   // (FUN_0047b1f0(0, FUN_00422270() - 1)) = chooseExitGate(c, {})
   bool chooseExitGate(int c, const std::vector<Vec3>& saracs);
+  // the gates chooseExitGate draws from for a SARAC of that radius and DockingCoord.z: the free ones, none free: all
+  // (shared with the server, which picks the gate online: I23)
+  std::vector<std::pair<int, int>> exitGateChoices(int c, const std::vector<Vec3>& saracs, float radius,
+                                                   float dockingReach) const;
+  // I23: the gate the server chose (instead of chooseExitGate); false = not a gate of city c (then none is set)
+  bool setExitGate(int c, int inst, int gate);
+  // the radius of class cls's model (object +0x18; the own one: subRadius)
+  float classRadius(int cls);
+  static int cityIndexOfSel(int sel);  // SEL_CITY 1..6 -> world city index (FrontEnd::citySelId backwards), else -1
   // FUN_00420b60 (DOCKING_CITY_OBJECT::GetOrgAfterDocking): gate centre (mean of the facet points) + facet normal (1024)
   // * (Player +0xC8 + 0x514) >> 10, asm 0x420c6b..0x420ce8
-  Vec3 gateExitPoint(int inst, int gate) const;
+  Vec3 gateExitPoint(int inst, int gate) const { return gateExitPoint(inst, gate, sub_.shipClass().dockingReach); }
+  Vec3 gateExitPoint(int inst, int gate, float dockingReach) const;
   std::vector<std::pair<int, int>> cityGates(int c) const;
   std::pair<int, int> exitGate() const { return {dock_.inst, dock_.gate}; }
   int gateMode(int inst, int gate) const {

@@ -68,6 +68,7 @@ bool parseConfig(const std::string& text, Config& cfg, std::string* err) {
     else if (key == "economydir") cfg.economyDir = val;
     else if (key == "economysaveseconds") cfg.economySaveSeconds = std::max(1, std::atoi(val.c_str()));
     else if (key == "reportdir") cfg.reportDir = val;
+    else if (key == "downloadurl") cfg.downloadUrl = val;
     else if (key == "minesaveseconds") cfg.mineSaveSeconds = std::max(1, std::atoi(val.c_str()));
     else if (key == "gamemode") { if (!num(0, 255, cfg.gameMode)) return false; }
     else if (key == "maxplayers") { if (!num(1, 4000, cfg.maxPlayers)) return false; }
@@ -174,11 +175,17 @@ bool parseConfig(const std::string& text, Config& cfg, std::string* err) {
       if (!num(0, 1, v)) return false;
       cfg.checkJumps = v != 0;
     }
+    else if (key == "checkstartplace") {
+      int v = 1;
+      if (!num(0, 1, v)) return false;
+      cfg.checkStartPlace = v != 0;
+    }
     else if (key == "logintimeoutms") { if (!num(100, 600000, cfg.loginTimeoutMs)) return false; }
     else if (key == "authtimeoutms") { if (!num(1000, 600000, cfg.authTimeoutMs)) return false; }
     else if (key == "passworditerations") {
       if (!num(int(net::auth::kMinIterations), int(net::auth::kMaxIterations), cfg.passwordIterations)) return false;
     }
+    else if (key == "maxdevicekeys") { if (!num(0, 64, cfg.maxDeviceKeys)) return false; }
     else if (key == "authfailuresperaddress") { if (!num(0, 100000, cfg.authFailuresPerAddress)) return false; }
     else if (key == "newaccountsperaddress") { if (!num(0, 100000, cfg.newAccountsPerAddress)) return false; }
     else if (key == "authwindowms") { if (!num(1000, 86400000, cfg.authWindowMs)) return false; }

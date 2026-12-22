@@ -15,7 +15,7 @@
 namespace sarac::net {
 
 // Bumped on every incompatible change of any message; Hello carries it, the server refuses other versions.
-constexpr uint16_t kProtocolVersion = 52;  // 2: weapons in SubState, WeaponEnded; 3: server mines; 4: kingpin; 5: noise, city flags;
+constexpr uint16_t kProtocolVersion = 56;  // 2: weapons in SubState, WeaponEnded; 3: server mines; 4: kingpin; 5: noise, city flags;
                                           // 6: state bits capsule / quiet / docking device, docking to another player;
                                           // 7: inventory on the server (CargoRequest / CargoState / Pickup);
                                           // 8: city members (CityInfo); 9: winch tow (TowRequest / TowAnswer /
@@ -72,6 +72,10 @@ constexpr uint16_t kProtocolVersion = 52;  // 2: weapons in SubState, WeaponEnde
                                           // 50: SubState autopilot bit, EnvHit sources 2..4
                                           // 51: PoliceFire, EnvHit source 5 - the server runs the police
                                           // 52: password login (AuthChallenge / AuthReply, proof in Welcome); Hello is unchanged
+                                          // 53: the server chooses the exit gate (CitySaracs inst / gate)
+                                          // 54: password change with the login (AuthChallenge / AuthReply / Welcome)
+                                          // 55: every message after the login sealed (Sealed, net/seal.h)
+                                          // 56: device keys (AuthChallenge / AuthReply key login, KeyAdd)
 constexpr uint32_t kProtocolMagic = 0x5241534F;  // "OSAR"
 
 enum class MsgType : uint16_t {
@@ -186,6 +190,8 @@ enum class MsgType : uint16_t {
   PoliceFire = 107,        // server -> client (own): a police boat attacking the receiver fires from pos
   AuthChallenge = 108,     // server -> client (own, A303): answer to Hello - known or new name, salt, server nonce
   AuthReply = 109,         // client -> server (own, A303): the proof of the password, or the keys of a new account
+  Sealed = 110,            // both (own, A312): a message after the login with sequence number and tag (net/seal.h)
+  KeyAdd = 111,            // client -> server (own, A313): register the device key after a password login
 };
 
 // Reasons of the original login refusal (0x0D: 2 version, 3 database, 4 full) plus own ones.

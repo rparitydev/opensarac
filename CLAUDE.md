@@ -25,6 +25,13 @@ user's own installation (`--data`, `OPENSARAC_DATA`, `GameDir` in `opensarac.cfg
   with a forged message; update "Checks per message" in `docs/server.md`.
 - **The server stores its complete state** in the database; new state needs loading at start, saving (periodically or
   on change) and a restart self test.
+- **Other screen sizes and aspect ratios: like a good remaster.** The chosen resolution is exact: 640×480 stays 4:3
+  like the original, with all its options; wide screens come from a wide resolution in the list (854×480, 1280×720, …).
+  3D scenes are Hor+ (the same vertical view, more to the sides; never cut top/bottom, never stretch). The original's
+  interface (HUD, dialogs, menus, text) stays undistorted 4:3 in the middle, scaled to the screen height, input in
+  640×480 coordinates. Whatever is rendered live (sea, city, menu scene) is drawn across the full width; pre-rendered
+  pictures are never stretched - fill the sides (blurred), continue their frame (cabin) or replace them by a live scene.
+  Each such addition gets its own ID in `docs/deviations.md`; where it clearly changes the picture it can be switched off.
 - Small, complete steps; update the docs together with the code; comments and docs in English.
 
 ## Build and test
@@ -37,9 +44,12 @@ build-rel/sarac_selftest --no-data                             # only the sectio
 cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSARAC_SANITIZE=ON   # ASan + UBSan
 python3 -I tools/check_public.py src tests config CMakeLists.txt docs           # no original files
 ```
+- The self test lives in `tests/selftest/`: one file per area with a function `run…()` (called in order from `main.cpp`);
+  switches, helpers and all result variables are in `common.h`.
 - Every test block is `if (section({"name"})) { … }`; conditions as `x = CK(a) && CK(b)` (a failing part is logged with
-  its line). A new section needs a result variable and an entry in `results[]`; sections without game data are listed
-  in `tests/selftest_nodata.inc`; heavy sections can be assigned to a shard in `kShardOf` (selftest.cpp).
+  its file and line). A new section needs a result variable (`common.h`) and an entry in `results[]` (`main.cpp`);
+  sections without game data are listed in `tests/selftest_nodata.inc`; heavy sections can be assigned to a shard in
+  `kShardOf` (`common.h`).
 - Only commit after a green build and test.
 
 ## Layout
@@ -49,9 +59,10 @@ python3 -I tools/check_public.py src tests config CMakeLists.txt docs           
 | `src/game/` | game logic and front end without SDL (world, submarine, departments, refineries, outposts, UI) |
 | `src/render/` | software rasterizer |
 | `src/net/` | network transport (GameNetworkingSockets) and protocol messages |
+| `src/online/` | the client's online session without SDL (login, server messages, own reports, city exit) |
 | `src/server/` | multiplayer server (database abstraction `db/`, checks, economy) |
 | `src/platform/` | SDL3 front end (`opensarac`) |
-| `tests/` | `selftest.cpp` (all game systems; 8 shards via ctest) |
+| `tests/` | `selftest/` (all game systems, one file per area; 8 shards via ctest) |
 | `config/server/` | server rule files |
 | `config/lang/` | OpenSARAC's own on-screen texts per language (`docs/formats/own_texts.md`) |
 | `tools/` | Python helpers (standard library only, run with `python3 -I`) |

@@ -7,6 +7,7 @@
 #include <string>
 
 #include "net/address.h"
+#include "opensarac_version.h"
 
 namespace sarac::server {
 
@@ -29,12 +30,14 @@ struct Config {
   // own (A303): password login (docs/server.md "Accounts"); a limit of 0 switches it off
   int authTimeoutMs = 120000;       // time to type the password after Hello
   int passwordIterations = 600000;  // PBKDF2 rounds of new accounts (the client works them off, not the server)
+  int maxDeviceKeys = 8;            // A313: device keys per account (0: no key logins)
   int authFailuresPerAddress = 10;  // wrong passwords per address ...
   int newAccountsPerAddress = 20;   // ... and new accounts per address within the window
   int authWindowMs = 600000;
   int maxPendingPerAddress = 20;    // connections of one address that are not logged in yet
   int arena = 1;                    // combat games: arena 1..10 (original: game name number, else 1)
   int bandwidthBytesPerSec = 1800;  // original: at most 1800 bytes/s per player and direction
+  std::string downloadUrl = OPENSARAC_RELEASES_URL;  // I27: named to clients of another version (empty: none)
   std::string reportDir = "SARAC";   // player reports *.rep + index sarac.rep
   int maxSpeedCmPerS = 5000;        // **assumption** A208: fastest ship 100 km/h x 1.5 afterburner = 4167 cm/s + margin
   // own (A223): a tow pair moves at most this share of maxSpeedCmPerS - FUN_004bc190 Player_MaxSpeeds while
@@ -45,6 +48,7 @@ struct Config {
   int towReportSlackMs = 500;
   int jumpReachCm = 5000;           // own (A259): |dx| + |dz| between a paid teleporter's target and the jump report
   bool checkJumps = true;           // own (A259): jump reports only after a jump the server knows (0 = as before)
+  bool checkStartPlace = true;      // own (I23, A307): the first report of a session at the start city's chosen gate
   // own (A281): the damage book - a delivered hit (HitsTaken) not confirmed by a cargo report within
   // hitAckMs is booked by the server itself; a SARAC whose booked damage destroys it must report its destruction
   // within hitKillGraceMs, else the server destroys it; hitKlpPad = extra shares in the KLP split of the lower bound

@@ -71,6 +71,10 @@ public:
   bool cellOf(float x, float z, int& cx, int& cz) const;
   bool cellOfKey(long long key, int& cx, int& cz) const;
   bool gateCentre(int inst, int gate, float out[3]) const;
+  // I23: the gates a SARAC of class cls may leave city sel (1..6) through, with the others' SARACs (world coordinates)
+  // within 3 x its radius of a gate's exit making it busy (World::exitGateChoices), and the exit places
+  struct ExitGate { int inst = -1, gate = -1; Vec3 at; };
+  std::vector<ExitGate> exitGates(int cls, int sel, const std::vector<Vec3>& saracs) const;
   float seaLevel() const;
   // a player of that class with the server's items and ship parts (inv::apply / inv::applyShip); false = they do not fit
   bool playerOf(int shipClass, const inv::Items& items, const inv::Ship& ship, Player& out) const;

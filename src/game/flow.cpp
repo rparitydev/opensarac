@@ -23,6 +23,8 @@
 namespace sarac {
 namespace {
 constexpr int kKeyEscape = 27, kKeyReturn = 13, kKeyBackspace = 8;  // SDL keycodes for these keys
+constexpr int kKeyDelete = 0x7F, kKeyF2 = 0x4000003B, kKeyF3 = 0x4000003C, kKeyUp = 0x40000052,
+              kKeyDown = 0x40000051;  // SDL keycodes
 constexpr size_t kMinPassword = 8, kMaxPasswordBytes = 200;  // as net::auth::validPassword (A303)
 
 // UTF-8 -> cp1252 for the Latin-1 range (fonts are cp1252-indexed).
@@ -423,6 +425,7 @@ void FrontEnd::enter(State s) {
     case State::CodeName:  // State_CodeName (0x476a30)
       licences_ = 0;         // FUN_00476250 -> FUN_00516560(0)
       closePassword();
+      sp_ = {};
       openDialog("DLG\\LOGIN\\CODENAME.DLG");
       if (view_) {
         view_->focusInput = 1;
@@ -445,6 +448,10 @@ void FrontEnd::enter(State s) {
       if (openDialog("DLG\\LOGIN\\NET_ENT.DLG"))
         for (int id = 1; id <= 4; ++id) view_->hidden.insert(id);
       netRequest_ = true;
+      break;
+    case State::NetLost:  // FUN_00474600: NET_EX.DLG (only the "Exit" list), the lines are drawn by draw()
+      closePassword();
+      openDialog("DLG\\LOGIN\\NET_EX.DLG");
       break;
     case State::MainMenu:  // State_MainMenu (0x476b10): labels 11..14 depend on the mode
       if (openDialog("DLG\\LOGIN\\ENTER.DLG")) {
@@ -512,7 +519,7 @@ void FrontEnd::enter(State s) {
         showPage(10, 4);
         if (renderCity) {  // background DLG\city = rendered home city (like FUN_00472850)
           const int c = homeCity == 1 ? 3 : homeCity == 2 ? 0 : homeCity == 3 ? 1 : homeCity == 4 ? 2 : 0;
-          renderCity(c, cityBg_, cityIds_);
+          renderCityBg(c);
           view_->externalBackground = &cityBg_;
         }
         view_->textOverride[1] = view_->vars["[st_cityn]"];
@@ -522,7 +529,7 @@ void FrontEnd::enter(State s) {
       save();
       quitAsked_ = false;  // FUN_004c8a30 event 0x0D
       if (openDialog("DLG\\CITY\\SEL_DEP.DLG")) {
-        if (renderCity) renderCity(currentCity, cityBg_, cityIds_);
+        if (renderCity) renderCityBg(currentCity);
         if (!cityBg_.empty()) {
           view_->externalBackground = &cityBg_;
           view_->externalMask = &cityIds_;
@@ -536,7 +543,7 @@ void FrontEnd::enter(State s) {
     case State::AskJoin:  // FUN_00476fd0 -> handler FUN_004c83e0
       if (openDialog(state_ == State::AskPay ? "DLG\\CITY\\ASK2PAY.DLG" : "DLG\\CITY\\ASK2JOIN.DLG")) {
         if (renderCity) {  // DLG\city background = the rendered city (FUN_00472850)
-          renderCity(currentCity, cityBg_, cityIds_);
+          renderCityBg(currentCity);
           view_->externalBackground = &cityBg_;
         }
         if (currentCity >= 0) view_->textOverride[1] = cityName(currentCity);  // city +0x120
@@ -712,6 +719,20 @@ void FrontEnd::enter(State s) {
         // FUN_004ce070 start: greyed duplicates 15 / 21 hidden, and the mapping row (label 13, combo 14 disabled) too
         comboOpen_ = 0;
         if (view_) for (int id : {13, 14, 15, 21}) view_->hidden.insert(id);
+        if (view_ && !screenChoices.empty()) {  // A316: the other sizes as further lines of the list (20)
+          // with the scroller of the key scheme list (KEY_SET.DLG combo 2: DLG\arrdu, arrdd, slided); the three rows
+          // of the original stay
+          std::vector<int> sf;
+          std::vector<std::string> si;
+          if (auto ks = loadDialog(vfs_, "DLG\\OPTIONS\\KEY_SET\\KEY_SET.DLG", nullptr))
+            for (const Widget& k : ks->widgets)
+              if (k.tag == 'j' && k.id == 2) { sf = k.scrollFields; si = k.scrollImages; }
+          for (Widget& w : view_->dlg.widgets)
+            if (w.tag == 'j' && w.id == 20 && w.texts.size() >= 2) {
+              for (const ScreenChoice& c : screenChoices) w.texts.push_back(c.line);
+              if (w.scrollFields.empty()) { w.scrollFields = sf; w.scrollImages = si; }
+            }
+        }
       }
       break;
     }
@@ -1761,6 +1782,7 @@ void FrontEnd::loadOptions() {
   g.mapping = get(0x1A) != 0;
   g.resolution = std::clamp(int(c[0x1E]), 1, 3);
   g.size = std::clamp(int(c[0x1F]), 1, 5);
+  g.screen = graphics.screen;  // A316: not in sarac.cfh (the platform keeps it)
   graphics = g;
   // key scheme (FUN_004719c0): name DAT_0060f2ed = +0x65 (up to +0x97); with +0x5D (DAT_0060f2e5, set in the
   // defaults) GAME.KBD + FUN_00471950, else "<dir><name>.kbdv" - unreadable (e.g. "Default") keeps the linked table.
@@ -1820,6 +1842,7 @@ void FrontEnd::setDetail(int d) {  // dialog case 0x26 (detail = cursor != 1) / 
 
 void FrontEnd::lowerResolution() {  // key Shift+F8 FUN_00530570: 1 -> 2 (only at full size) -> 3 -> 1
   if (graphics.resolution == 1 && graphics.size != 5) return;
+  if (!graphics.screen.empty()) return;  // A316: the stages belong to 640x480
   graphics.resolution = graphics.resolution % 3 + 1;
 }
 
@@ -2611,7 +2634,12 @@ int FrontEnd::comboLine(int id) const {
   if (optionsPage_ == 4 && id == 2) return keyScheme_ - 1;
   if (optionsPage_ == 3) {  // FUN_004ce070: FUN_00567650((detail != 0) + 1) / (resolution)
     if (id == 2) return graphics.detail != 0;
-    if (id == 20) return graphics.resolution - 1;
+    if (id == 20) {
+      if (!graphics.screen.empty())  // A316: lines after the three stages
+        for (size_t i = 0; i < screenChoices.size(); ++i)
+          if (screenChoices[i].value == graphics.screen) return 3 + int(i);
+      return graphics.resolution - 1;
+    }
   }
   return 0;
 }
@@ -2628,7 +2656,13 @@ void FrontEnd::comboChoose(int id, int line) {
   }
   if (optionsPage_ == 3) {
     if (id == 2) setDetail(line != 0);       // case 0x26: detail = (cursor != 1), preset
-    if (id == 20) graphics.resolution = line + 1;  // case 0x26: DAT_0060f2a6 = cursor
+    if (id == 20 && line < 3) {  // case 0x26: DAT_0060f2a6 = cursor
+      graphics.resolution = line + 1;
+      graphics.screen.clear();
+    } else if (id == 20 && size_t(line - 3) < screenChoices.size()) {  // A316: another size, drawn at full stage
+      graphics.resolution = 1;
+      graphics.screen = screenChoices[size_t(line - 3)].value;
+    }
   }
 }
 
@@ -2989,7 +3023,7 @@ bool FrontEnd::graphicsClick(int x, int y) {
       return true;
     }
     if (w.tag == 'a' && w.id >= 31 && w.id <= 35 && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h) {
-      if (graphics.resolution == 1) graphics.size = w.id - 30;  // case 0x1A (only at 640x480)
+      if (graphics.resolution == 1 && graphics.screen.empty()) graphics.size = w.id - 30;  // case 0x1A (only at 640x480)
       return true;
     }
   }
@@ -3040,7 +3074,7 @@ void FrontEnd::drawGraphicOptions(Framebuffer& fb) {
     } else if (w.tag == 'j' && (w.id == 2 || w.id == 20)) {
       drawCombo(fb, w);
     } else if (w.tag == 'a' && w.id >= 31 && w.id <= 35) {  // FUN_004cd300(size, enabled = 640x480)
-      const Image* img = w.id - 30 <= graphics.size ? bar[graphics.resolution == 1 ? 1 : 2] : bar[0];
+      const Image* img = w.id - 30 <= graphics.size ? bar[graphics.resolution == 1 && graphics.screen.empty() ? 1 : 2] : bar[0];
       if (img) ui_.drawImage(fb, *img, w.x, w.y, true);
     }
   }
@@ -3154,7 +3188,29 @@ void FrontEnd::enterSea() {
   }
   enter(State::World);
   seaLoad_ = l;
-  if (l.city >= 0 && renderCity) renderCity(l.city, cityBg_, cityIds_);
+  if (l.city >= 0 && renderCity) renderCityBg(l.city);
+}
+
+void FrontEnd::renderCityBg(int c) {
+  cityBgCity_ = c;
+  renderCity(c, cityBg_, cityIds_);
+}
+
+void FrontEnd::refreshCityBg() {
+  if (renderCity && cityBgCity_ >= 0 && !cityBg_.empty()) renderCity(cityBgCity_, cityBg_, cityIds_);
+}
+
+bool FrontEnd::loginBackdrop() const {
+  if (!view_) return false;
+  std::string b = view_->dlg.background;
+  for (char& ch : b) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+  return b == "dlg\\podlo" && (!view_->externalBackground || view_->externalBackground == loginScene_);
+}
+
+void FrontEnd::setLoginScene(const std::vector<uint16_t>* px) {
+  if (!loginBackdrop()) return;
+  view_->externalBackground = px;
+  loginScene_ = px;
 }
 
 void FrontEnd::drawBar(Framebuffer& fb, int textId, int done, int total) {
@@ -3438,6 +3494,7 @@ void FrontEnd::draw(Framebuffer& fb) {
     // the sea itself is drawn by the world (platform/main.cpp); without one only the background remains
     if (const Image* bg = ui_.image("DLG\\city")) ui_.drawImage(fb, *bg, 0, 0, false);
   }
+  if (state_ == State::NetLost) drawNetLost(fb);
   if (!error_.empty()) {
     if (const Font* f = ui_.font(13)) ui_.drawText(fb, *f, 10, 460, error_, 0xF800);
   }
@@ -3603,6 +3660,83 @@ void FrontEnd::startGame() {
   else { newAgent(); enter(State::Titles); }
 }
 
+void FrontEnd::openServerPrompt() {
+  if (state_ != State::CodeName) return;
+  sp_ = {};
+  sp_.active = true;
+  sp_.text = netAddress;
+  for (size_t i = 0; i < favorites.size(); ++i)
+    if (favorites[i] == netAddress) sp_.fav = int(i);
+}
+
+// A309: the keys of the server prompt (F2 opens it on CODENAME)
+void FrontEnd::serverKey(int k) {
+  if (!sp_.active) {
+    if (k == kKeyF2) openServerPrompt();
+    return;
+  }
+  const int n = int(favorites.size());
+  if (k == kKeyEscape || k == kKeyF2) {
+    sp_ = {};
+  } else if (k == kKeyUp && n > 0) {  // the next older saved server
+    sp_.fav = std::min(sp_.fav + 1, n - 1);
+    sp_.text = favorites[size_t(sp_.fav)];
+    sp_.note.clear();
+  } else if (k == kKeyDown && n > 0) {
+    sp_.fav = std::max(sp_.fav - 1, -1);
+    sp_.text = sp_.fav >= 0 ? favorites[size_t(sp_.fav)] : std::string();
+    sp_.note.clear();
+  } else if (k == kKeyDelete && sp_.fav >= 0 && sp_.fav < n) {  // forget the saved server shown
+    favorites.erase(favorites.begin() + sp_.fav);
+    favoritesChanged_ = true;
+    sp_.fav = -1;
+    sp_.text.clear();
+  } else if (k == kKeyBackspace && !sp_.text.empty()) {
+    sp_.text.pop_back();
+    sp_.fav = -1;
+    sp_.note.clear();
+  } else if (k == kKeyReturn) {
+    const std::string a = sp_.text;
+    if (!a.empty() && validServer && !validServer(a)) {
+      sp_.note = "server.invalid";
+      return;
+    }
+    netAddress = a;
+    if (!a.empty()) {
+      std::erase(favorites, a);
+      favorites.insert(favorites.begin(), a);
+      if (favorites.size() > kMaxFavorites) favorites.resize(kMaxFavorites);
+      favoritesChanged_ = true;
+    }
+    spDone_ = a;
+    sp_ = {};
+    if (view_) {  // A213: the arena combo only with a server
+      if (a.empty()) view_->hidden.insert(20);
+      else view_->hidden.erase(20);
+    }
+  }
+}
+
+void FrontEnd::netLost() {
+  if (state_ == State::NetLost) return;
+  enter(State::NetLost);
+}
+
+// FUN_00474600: the n lines centred in font 21 (FUN_00488fa0(0x15)), the first at (480 - (height + 10) * n) / 2, one
+// every height + 10 pixels, colour FUN_0045c500 (16, 252, 220); the connection lost: 183, 184 (FUN_00474200)
+void FrontEnd::drawNetLost(Framebuffer& fb) {
+  const Font* f = ui_.fontId(21);
+  if (!f) return;
+  const int lines[] = {183, 184};
+  const int step = f->height + 10;
+  int y = (kScreenH - step * int(std::size(lines))) / 2;
+  for (int id : lines) {
+    const std::string t = catalog_.text(id);
+    ui_.drawText(fb, *f, (kScreenW - f->textWidth(t)) / 2, y, t, 0x17FB);
+    y += step;
+  }
+}
+
 void FrontEnd::netProgress(NetStep st, const std::string& reason) {
   if (state_ != State::NetEnter || !view_) return;
   const int show = st == NetStep::ConnectOk ? 1 : st == NetStep::ConnectFailed ? 2 : st == NetStep::LoginOk ? 3 : 4;
@@ -3617,7 +3751,7 @@ void FrontEnd::netProgress(NetStep st, const std::string& reason) {
 
 // A303: the password prompt of the login. The characters stay UTF-8 (they are not shown in the game's font).
 void FrontEnd::closePassword() {
-  for (std::string* s : {&pwText_, &pwFirst_}) {
+  for (std::string* s : {&pwText_, &pwFirst_, &pwOld_}) {
     std::fill(s->begin(), s->end(), '\0');
     s->clear();
   }
@@ -3632,12 +3766,13 @@ void FrontEnd::askPassword(bool newAccount) {
 }
 
 void FrontEnd::passwordEntered() {
-  if (pw_.chars < kMinPassword && pw_.newAccount && !pw_.repeat) {
+  const bool fresh = pw_.newAccount || pw_.change;  // a password that is set now (A303 / A310)
+  if (pw_.chars < kMinPassword && fresh && !pw_.repeat) {
     pw_.note = "login.short";
     return;
   }
   if (pwText_.empty()) return;
-  if (pw_.newAccount && !pw_.repeat) {  // typed twice: a slip would lock the agent
+  if (fresh && !pw_.repeat) {  // typed twice: a slip would lock the agent
     pwFirst_ = pwText_;
     pwText_.clear();
     pw_.repeat = true;
@@ -3645,12 +3780,24 @@ void FrontEnd::passwordEntered() {
     pw_.chars = 0;
     return;
   }
-  if (pw_.newAccount && pwText_ != pwFirst_) {
-    askPassword(true);
+  if (fresh && pwText_ != pwFirst_) {
+    if (pw_.change) {  // A310: the new password again (the old one is kept)
+      pwText_.clear();
+      pwFirst_.clear();
+      pw_.repeat = false;
+      pw_.chars = 0;
+    } else {
+      askPassword(true);
+    }
     pw_.note = "login.differs";
     return;
   }
-  pwDone_ = pwText_;
+  if (pw_.change) {
+    pwDone_ = pwOld_;
+    pwNewDone_ = pwText_;
+  } else {
+    pwDone_ = pwText_;
+  }
   closePassword();
 }
 
@@ -4169,6 +4316,9 @@ void FrontEnd::onButton(int id) {
     case State::NetEnter:  // after a failure any click returns to the login
       if (netFailed_) enter(State::CodeName);
       break;
+    case State::NetLost:  // FUN_004c5bd0 0x1D: the "Exit" list closes (A308: back to the login)
+      if (id == 2) enter(State::CodeName);
+      break;
     case State::CodeName:  // State_CodeNameDone (0x476a70)
       if (id == 3) mode = GameMode::Full;
       else if (id == 4) mode = GameMode::FreeForAll;
@@ -4286,6 +4436,7 @@ void FrontEnd::onButton(int id) {
         if (!keyCap_.active) keySetButton(id);
       } else if (id == 81 || id == 60) {  // Ok
         if (optionsPage_ == 2 || optionsPage_ == 3) saveOptions();
+        if (optionsPage_ == 3 && onScreenSaved) onScreenSaved(graphics.screen);  // A316
         optionsPage_ = 0;
         enter(State::Options);
       } else if (id == 82 || id == 61) {  // Abbrechen
@@ -4516,6 +4667,11 @@ void FrontEnd::click(int x, int y, bool shift) {
   mx_ = x;
   my_ = y;
   if (calib_.kind != 0) return;
+  if (sp_.active) return;  // A309: the prompt takes only keys
+  if (state_ == State::CodeName && !sub_ && y >= kServerLineY && y < kServerLineY + kServerLineH) {  // A309: the line
+    openServerPrompt();
+    return;
+  }
   if (subClick(x, y)) return;
   if (keyCap_.active) { keySetCaptured(true); return; }  // FUN_0048fb90: a mouse button cancels the capture
   if (!navMsg_ && !licence_ && scrollPress(x, y)) { scrollRelease(x, y); return; }  // press + release
@@ -4945,6 +5101,10 @@ void FrontEnd::release(int x, int y) {
 void FrontEnd::key(int k) {
   subRestore();  // the top dialog may have ended (the one beneath is the top again)
   if (calib_.kind != 0) { calibKey(k); return; }  // the calibration screen has the frame handler (DAT_0063514c)
+  if (sp_.active || (state_ == State::CodeName && k == kKeyF2 && !sub_)) {  // A309
+    serverKey(k);
+    return;
+  }
   if (sub_) {  // FUN_00434760: Esc ends the sub dialog; NEW_KEY: Return with a name -> result 1 (FUN_00462d60)
     if (sub_->kind == kSubHelp && k == kKeyReturn) { closeSub(0); return; }  // FUN_004cc140 event 0x16, key 0xD
     if (sub_->kind == kSubPrivInvite) {  // FUN_004e4c10 0x16: Y / y / 0x84 / 0xA4 / Return -> 2, N / n.. -> 3; Esc 3
@@ -5022,6 +5182,14 @@ void FrontEnd::key(int k) {
   if (pw_.active) {  // A303
     if (k == kKeyEscape) enter(State::CodeName);
     else if (k == kKeyReturn) passwordEntered();
+    else if (k == kKeyF3 && !pw_.newAccount && !pw_.change && !pwText_.empty()) {  // A310: the old one is typed
+      pwOld_ = std::move(pwText_);
+      pwText_.clear();
+      pw_.change = true;
+      pw_.repeat = false;
+      pw_.chars = 0;
+      pw_.note.clear();
+    }
     else if (k == kKeyBackspace && !pwText_.empty()) {
       while (pwText_.size() > 1 && (static_cast<unsigned char>(pwText_.back()) & 0xC0) == 0x80) pwText_.pop_back();
       pwText_.pop_back();
@@ -5030,6 +5198,7 @@ void FrontEnd::key(int k) {
     return;
   }
   if (state_ == State::NetEnter && netFailed_ && k == kKeyReturn) { enter(State::CodeName); return; }
+  if (state_ == State::NetLost && k == kKeyReturn) { enter(State::CodeName); return; }  // FUN_004c5bd0 0x16 / 0xD
   if (state_ == State::Scores && k == kKeyReturn) { enter(State::CodeName); return; }  // FUN_004c9d50 0x16 / 0xD
   if (state_ == State::RadioScreen) {
     if (radioMemEdit_ >= 0) {  // memory number field
@@ -5171,6 +5340,13 @@ void FrontEnd::key(int k) {
 std::string utf8ToLatin(const std::string& s) { return utf8ToCp1252(s); }
 
 void FrontEnd::text(const std::string& utf8) {
+  if (sp_.active) {  // A309: an address is printable ASCII
+    for (char c : utf8)
+      if (c > ' ' && c < 0x7F && sp_.text.size() < kMaxServerChars) sp_.text += c;
+    sp_.fav = -1;
+    sp_.note.clear();
+    return;
+  }
   if (pw_.active) {  // A303
     if (pwText_.size() + utf8.size() > kMaxPasswordBytes) return;
     for (char c : utf8)
@@ -5373,7 +5549,7 @@ void FrontEnd::fillMailbox() {
     const MailLine& m = mailbox_[i];
     const std::time_t tt = std::time_t(m.time);
     const std::tm tm = utcTime(tt);
-    char d[24], t[24];
+    char d[40], t[40];  // (room for any int: no truncation warning)
     std::snprintf(d, sizeof d, "%02d.%02d.%04d", tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900);
     std::snprintf(t, sizeof t, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
     rows.push_back(m.name + "\t" + d + "\t" + t + "\t" + m.text);

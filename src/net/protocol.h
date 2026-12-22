@@ -6,6 +6,7 @@
 #include <string>
 
 #include "net/auth.h"
+#include "net/device_key.h"
 #include "net/message.h"
 
 namespace sarac::net {
@@ -27,12 +28,30 @@ struct AuthChallenge {
   auth::Salt salt{};
   uint32_t iterations = 0;
   auth::Key serverNonce{};
+  uint32_t newIterations = 0;  // v54 (A310): the rounds of a password changed with this login
+  // v56 (A313): the name has device keys - a key login may answer; the server's X25519 value of this login
+  bool keyLogin = false;
+  auth::PublicKey serverEph{};
 };
 struct AuthReply {
   bool newAccount = false;    // must match the challenge
   auth::Key clientNonce{};    // the server's proof in Welcome answers it
   auth::Key proof{};          // known name: the proof; new account: the stored key
   auth::Key serverKey{};      // new account only, else zero
+  // v54 (own, A310): a known name may set a new password with the proof of the old one - its salt and keys
+  // (AuthChallenge::newIterations rounds); taken only together with a valid proof
+  bool change = false;
+  auth::Salt newSalt{};
+  auth::Key newStoredKey{}, newServerKey{};
+  // v56 (A313): a key login instead of the password proof (proof, server key and change unused): the client's X25519
+  // value, the device key and its signature of auth::keyTranscript
+  bool keyLogin = false;
+  auth::PublicKey clientEph{}, device{};
+  auth::Signature signature{};
+};
+// v56 (own, A313): client -> server after a password login: register the device key with the account
+struct KeyAdd {
+  auth::PublicKey device{};
 };
 struct Welcome {
   uint16_t station = 0;  // 1-based like the original stations
@@ -42,11 +61,22 @@ struct Welcome {
   // +0x27 downed -> +0x3D0, +0x2B crashes -> +0x3D4)
   uint16_t kills = 0, downed = 0, crashes = 0;
   auth::Key serverProof{};  // v52: the server knows the account too
+  bool passwordChanged = false;  // v54: the new password of AuthReply::change is stored
 };
 struct Reject {
   RejectReason reason = RejectReason::BadMessage;
   std::string text;
 };
+// RejectReason::Version: the text names the server's protocol and program version, since 1.0.0 as
+// "protocol version N (OpenSARAC x.y.z)", since 1.0.2 followed by "; download: <url>" (own, I27). Old clients show the
+// text as it is; newer ones read it to say who has to update.
+struct VersionReject {
+  int protocol = 0;      // the server's kProtocolVersion
+  std::string program;   // its OpenSARAC version
+  std::string download;  // the server's download page (empty: none named, or not a plain https address)
+};
+std::string versionRejectText(int protocol, const std::string& program, const std::string& downloadUrl);
+std::optional<VersionReject> parseVersionReject(const std::string& text);
 struct TimeRequest { int64_t clientTime = 0; };
 struct TimeReply { int64_t clientTime = 0, serverTime = 0; };
 
@@ -256,6 +286,8 @@ struct Pickup { int64_t key = 0; int16_t item = -1; };
 std::vector<uint8_t> encode(const CargoState& m);
 std::optional<CargoState> decodeCargoState(const std::vector<uint8_t>& d);
 std::vector<uint8_t> encodeCargoRequest();
+std::vector<uint8_t> encode(const KeyAdd& m);
+std::optional<KeyAdd> decodeKeyAdd(const std::vector<uint8_t>& d);
 // Best list (the original server): the ten players online with the most points, the asker left out; per
 // entry the values of the original server (name, rank, PLAYER +0x2C / +0x30 / +0x34 = downed / kills / crashes, points)
 struct ScoreEntry { std::string name; uint8_t rank = 0; uint16_t kills = 0, downed = 0, crashes = 0; int32_t points = 0; };
@@ -755,7 +787,8 @@ std::optional<DockFlight> decodeDockFlight(const std::vector<uint8_t>& d);
 // client waits) -> the original server: every other SARAC not destroyed inside the city's area, 35 positions per
 // 0x3E (byte 3 city, 4 count, 12 bytes each; FUN_004c0ca0 marks the gates within 3 x radius busy), then 0x3F (byte 3
 // city, 16 bit count; FUN_004a5b10 checks it, FUN_004c0e10 picks a random free gate). Own form: the city selection
-// id (1..6), last = 0x3F with the total
+// id (1..6), last = 0x3F with the total and (v53, own: I23) the gate the server chose with the client's rule (world
+// instance and gate, kNoGate: none - the client then picks one itself)
 struct CitySaracsRequest { uint8_t city = 0; };
 std::vector<uint8_t> encode(const CitySaracsRequest& m);
 std::optional<CitySaracsRequest> decodeCitySaracsRequest(const std::vector<uint8_t>& d);
@@ -764,6 +797,9 @@ struct CitySaracs {
   uint8_t city = 0;
   bool last = false;
   uint16_t total = 0;  // last: all positions sent
+  static constexpr uint16_t kNoGate = 0xFFFF;
+  uint16_t inst = kNoGate;  // last: the gate to leave through
+  uint8_t gate = 0;
   std::vector<std::array<int32_t, 3>> pos;
   bool operator==(const CitySaracs&) const = default;
 };

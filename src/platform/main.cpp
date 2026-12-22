@@ -53,6 +53,12 @@
 #include "net/address.h"
 #include "net/client.h"
 #include "net/game_bridge.h"
+#include "online/session.h"
+#include "platform/joystick_sdl.h"
+#include "platform/keys_sdl.h"
+#include "platform/screen_sdl.h"
+#include "platform/setup_sdl.h"
+#include "render/compose.h"
 #include "platform/music.h"
 
 namespace fs = std::filesystem;
@@ -61,10 +67,10 @@ using namespace sarac;
 namespace {
 constexpr int kW = kScreenW, kH = kScreenH;
 
-bool writeBmp(const std::string& path, const std::vector<uint16_t>& fb) {
+bool writeBmp(const std::string& path, const std::vector<uint16_t>& fb, int kW = sarac::kScreenW, int kH = sarac::kScreenH) {
   FILE* f = std::fopen(path.c_str(), "wb");
   if (!f) return false;
-  const uint32_t rowBytes = kW * 3, size = 54 + rowBytes * kH;
+  const uint32_t rowBytes = uint32_t(kW) * 3 + uint32_t(-kW * 3 & 3), size = 54 + rowBytes * uint32_t(kH);  // rows padded to 4
   uint8_t h[54] = {'B', 'M'};
   auto put32 = [&](int o, uint32_t v) { for (int i = 0; i < 4; ++i) h[o + i] = uint8_t(v >> (8 * i)); };
   put32(2, size); put32(10, 54); put32(14, 40); put32(18, kW); put32(22, kH);
@@ -103,65 +109,6 @@ void blitCentered(Framebuffer& fb, const Image& img) {
   }
 }
 
-// SDL scan code -> DirectInput scan code (DIK_*, positional like the original key table DAT_005b50c8)
-// held modifiers as in DAT_0063dc3c (FUN_0048f2b0 @0x48f383): bit 0 Ctrl, bit 1 Shift, bit 2 Alt
-int keyMods(SDL_Keymod m) {
-  return ((m & SDL_KMOD_CTRL) ? 1 : 0) | ((m & SDL_KMOD_SHIFT) ? 2 : 0) | ((m & SDL_KMOD_ALT) ? 4 : 0);
-}
-
-// the character Windows would deliver as WM_CHAR for a key (FUN_00464880 gets it from event type 2): printable keys
-// of the layout, letters upper case with Shift / Caps Lock; Strg gives control characters and Alt WM_SYSCHAR - both
-// never match a cheat word (**approximation** A188: the layout's key code instead of the composed character)
-char cheatChar(SDL_Keycode k, SDL_Keymod m) {
-  if ((m & (SDL_KMOD_CTRL | SDL_KMOD_ALT)) || k < 0x20 || k > 0x7e) return 0;
-  if (k >= 'a' && k <= 'z' && (((m & SDL_KMOD_SHIFT) != 0) != ((m & SDL_KMOD_CAPS) != 0))) return char(k - 'a' + 'A');
-  return char(k);
-}
-
-// joystick buttons 1..10 are queued like keys with the codes 0x64..0x6D (FUN_0048d960 / FUN_0048e350 ->
-// KeyQueue_Push): here as key events with these otherwise unused scancodes
-constexpr int kJoyScancode = 500;
-bool isJoyScancode(SDL_Scancode sc) { return int(sc) >= kJoyScancode && int(sc) < kJoyScancode + 10; }
-
-int dikCode(SDL_Scancode sc) {
-  if (isJoyScancode(sc)) return 0x64 + (int(sc) - kJoyScancode);
-  if (sc >= SDL_SCANCODE_1 && sc <= SDL_SCANCODE_9) return 2 + (sc - SDL_SCANCODE_1);
-  if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F10) return 0x3B + (sc - SDL_SCANCODE_F1);
-  switch (sc) {
-    case SDL_SCANCODE_ESCAPE: return 0x01; case SDL_SCANCODE_0: return 0x0B; case SDL_SCANCODE_MINUS: return 0x0C;
-    case SDL_SCANCODE_EQUALS: return 0x0D; case SDL_SCANCODE_BACKSPACE: return 0x0E; case SDL_SCANCODE_TAB: return 0x0F;
-    case SDL_SCANCODE_Q: return 0x10; case SDL_SCANCODE_W: return 0x11; case SDL_SCANCODE_E: return 0x12;
-    case SDL_SCANCODE_R: return 0x13; case SDL_SCANCODE_T: return 0x14; case SDL_SCANCODE_Y: return 0x15;
-    case SDL_SCANCODE_U: return 0x16; case SDL_SCANCODE_I: return 0x17; case SDL_SCANCODE_O: return 0x18;
-    case SDL_SCANCODE_P: return 0x19; case SDL_SCANCODE_LEFTBRACKET: return 0x1A; case SDL_SCANCODE_RIGHTBRACKET: return 0x1B;
-    case SDL_SCANCODE_RETURN: return 0x1C; case SDL_SCANCODE_LCTRL: return 0x1D; case SDL_SCANCODE_A: return 0x1E;
-    case SDL_SCANCODE_S: return 0x1F; case SDL_SCANCODE_D: return 0x20; case SDL_SCANCODE_F: return 0x21;
-    case SDL_SCANCODE_G: return 0x22; case SDL_SCANCODE_H: return 0x23; case SDL_SCANCODE_J: return 0x24;
-    case SDL_SCANCODE_K: return 0x25; case SDL_SCANCODE_L: return 0x26; case SDL_SCANCODE_SEMICOLON: return 0x27;
-    case SDL_SCANCODE_APOSTROPHE: return 0x28; case SDL_SCANCODE_GRAVE: return 0x29; case SDL_SCANCODE_LSHIFT: return 0x2A;
-    case SDL_SCANCODE_BACKSLASH: return 0x2B; case SDL_SCANCODE_Z: return 0x2C; case SDL_SCANCODE_X: return 0x2D;
-    case SDL_SCANCODE_C: return 0x2E; case SDL_SCANCODE_V: return 0x2F; case SDL_SCANCODE_B: return 0x30;
-    case SDL_SCANCODE_N: return 0x31; case SDL_SCANCODE_M: return 0x32; case SDL_SCANCODE_COMMA: return 0x33;
-    case SDL_SCANCODE_PERIOD: return 0x34; case SDL_SCANCODE_SLASH: return 0x35; case SDL_SCANCODE_RSHIFT: return 0x36;
-    case SDL_SCANCODE_KP_MULTIPLY: return 0x37; case SDL_SCANCODE_LALT: return 0x38; case SDL_SCANCODE_SPACE: return 0x39;
-    case SDL_SCANCODE_CAPSLOCK: return 0x3A; case SDL_SCANCODE_NUMLOCKCLEAR: return 0x45; case SDL_SCANCODE_SCROLLLOCK: return 0x46;
-    case SDL_SCANCODE_KP_7: return 0x47; case SDL_SCANCODE_KP_8: return 0x48; case SDL_SCANCODE_KP_9: return 0x49;
-    case SDL_SCANCODE_KP_MINUS: return 0x4A; case SDL_SCANCODE_KP_4: return 0x4B; case SDL_SCANCODE_KP_5: return 0x4C;
-    case SDL_SCANCODE_KP_6: return 0x4D; case SDL_SCANCODE_KP_PLUS: return 0x4E; case SDL_SCANCODE_KP_1: return 0x4F;
-    case SDL_SCANCODE_KP_2: return 0x50; case SDL_SCANCODE_KP_3: return 0x51; case SDL_SCANCODE_KP_0: return 0x52;
-    case SDL_SCANCODE_KP_PERIOD: return 0x53; case SDL_SCANCODE_NONUSBACKSLASH: return 0x56; case SDL_SCANCODE_F11: return 0x57;
-    case SDL_SCANCODE_F12: return 0x58;
-    // extended keys (E0 prefix): the window procedure FUN_0045bb60 keeps lParam bits 16..23 only, so they share the
-    // code of their numpad / main block twin (arrows = Num 8/4/6/2, Num Enter = Enter, right Ctrl/Alt = left)
-    case SDL_SCANCODE_KP_ENTER: return 0x1C; case SDL_SCANCODE_RCTRL: return 0x1D; case SDL_SCANCODE_KP_DIVIDE: return 0x35;
-    case SDL_SCANCODE_RALT: return 0x38; case SDL_SCANCODE_HOME: return 0x47; case SDL_SCANCODE_UP: return 0x48;
-    case SDL_SCANCODE_PAGEUP: return 0x49; case SDL_SCANCODE_LEFT: return 0x4B; case SDL_SCANCODE_RIGHT: return 0x4D;
-    case SDL_SCANCODE_END: return 0x4F; case SDL_SCANCODE_DOWN: return 0x50; case SDL_SCANCODE_PAGEDOWN: return 0x51;
-    case SDL_SCANCODE_INSERT: return 0x52; case SDL_SCANCODE_DELETE: return 0x53;
-    default: return 0;
-  }
-}
-
 const std::map<std::string, FrontEnd::State>& stateNames() {
   static const std::map<std::string, FrontEnd::State> m = {
       {"intro", FrontEnd::State::Intro},       {"codename", FrontEnd::State::CodeName},
@@ -184,12 +131,16 @@ const std::map<std::string, FrontEnd::State>& stateNames() {
       {"radio-report", FrontEnd::State::Navigation}, {"radio-left", FrontEnd::State::Navigation},
       {"radio-wait", FrontEnd::State::Navigation}, {"trade", FrontEnd::State::Navigation},
       {"login", FrontEnd::State::NetEnter}, {"login-new", FrontEnd::State::NetEnter},
-      {"login-wrong", FrontEnd::State::NetEnter}};
+      {"login-wrong", FrontEnd::State::NetEnter}, {"login-update", FrontEnd::State::NetEnter},
+      {"login-older", FrontEnd::State::NetEnter}, {"netlost", FrontEnd::State::NetLost},
+      {"codename-server", FrontEnd::State::CodeName}, {"server-prompt", FrontEnd::State::CodeName},
+      {"login-known", FrontEnd::State::NetEnter}, {"login-change", FrontEnd::State::NetEnter}};
   return m;
 }
 
-// Maps window coordinates to the 640x480 logical framebuffer.
-bool toLogical(SDL_Renderer* ren, float wx, float wy, int& lx, int& ly) {
+// Maps window coordinates to the 640x480 logical framebuffer (A314: through the screen in other sizes).
+bool toLogical(SDL_Renderer* ren, float wx, float wy, int& lx, int& ly, const SdlScreen* scr) {
+  if (scr) return scr->toUi(wx, wy, lx, ly);
   float x, y;
   if (!SDL_RenderCoordinatesFromWindow(ren, wx, wy, &x, &y)) return false;
   lx = int(x);
@@ -209,6 +160,8 @@ std::string usageText() {
          "\n"
          "  --data <dir>          the directory of the original game (with SARAC.EXE and DATA.ALL); otherwise\n"
          "                        OPENSARAC_DATA or \"GameDir = <dir>\" in the user configuration\n"
+         "  --res <w>x<h>|window  the size of the 3D view (default 640x480 as the original; the cockpit, displays and\n"
+         "                        dialogs stay 4:3 in the middle); otherwise \"Resolution = ..\" in the user configuration\n"
          "  --lang en|de|ja       the language edition of the game data; otherwise \"Language = ..\" in the user\n"
          "                        configuration, else detected from the files (the console and the window title\n"
          "                        show the edition in use)\n"
@@ -260,6 +213,8 @@ int main(int argc, char** argv) {
   int shotDamage = 0;
   int shotMode = 0;
   std::string netAddr, netName;  // --connect / --name
+  std::vector<std::string> netFavorites;  // A309: "Favorites =" of opensarac.cfg (the saved servers)
+  bool storeChoices = false;              // A309: the server / name chosen in the game go to opensarac.cfg
   bool netOffline = false;       // --offline
   std::string netPasswordFile;   // --password-file (A303); not as an argument, others could see it in the process list
   int netArena = 1;  // --arena n (/Arena:n of Main_ParseCommandLine, 0 -> 1)
@@ -282,6 +237,7 @@ int main(int argc, char** argv) {
   float shotDebris = -1;  // headless: release the capsule, then simulate n seconds (debris)
   bool viewer = false;
   std::string langArg;  // --lang: the edition of the game data (core/edition.h), else detected
+  std::string resArg;   // --res: the screen size (A314), else "Resolution = .." of the user configuration
   bool shotStats = false;
   int shotKeyHelp = 0;
   bool shotHelp = false;  // headless: F1 overview, page 1..3
@@ -306,6 +262,7 @@ int main(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--question") && i + 1 < argc) shotQuestion = argv[++i];  // headless: yes/no box
     else if (!std::strcmp(argv[i], "--okcancel") && i + 1 < argc) shotOkCancel = argv[++i];  // headless: OK/cancel
     else if (!std::strcmp(argv[i], "--lang") && i + 1 < argc) langArg = argv[++i];
+    else if (!std::strcmp(argv[i], "--res") && i + 1 < argc) resArg = argv[++i];
     else if (!std::strcmp(argv[i], "--viewer")) viewer = true;
     else if (!std::strcmp(argv[i], "--connect") && i + 1 < argc) netAddr = argv[++i];
     else if (!std::strcmp(argv[i], "--offline")) netOffline = true;
@@ -360,15 +317,31 @@ int main(int argc, char** argv) {
       return 1;
     }
     netAddr = on.server;
+    if (sarac::net::validPlayerName(on.name)) netName = on.name;
+    storeChoices = true;
+    {  // A309: the saved servers, ';'-separated, the last used first
+      const std::string f = install::valueFromConfig(install::userConfigFile(), "Favorites").value_or("");
+      for (size_t p = 0; p <= f.size();) {
+        const size_t e = std::min(f.find(';', p), f.size());
+        if (std::string a = f.substr(p, e - p); sarac::net::parseAddress(a) && netFavorites.size() < FrontEnd::kMaxFavorites)
+          netFavorites.push_back(a);
+        p = e + 1;
+      }
+    }
     if (!on.server.empty()) {
-      if (sarac::net::validPlayerName(on.name)) netName = on.name;
       std::printf("online: %s%s\n", on.server.c_str(),
                   on.serverFromConfig ? " (from the user configuration; --offline for single player)" : "");
     }
   }
   // the user's own installation of the original game (core/game_install.h)
-  const install::Located where = install::locate(dataArg, argv[0]);
-  const install::Check inst = install::check(where.dir);
+  install::Located where = install::locate(dataArg, argv[0]);
+  install::Check inst = install::check(where.dir);
+  // I13 / A311: nothing usable found and the choice was not the command line's or the environment's: the player picks it
+  if (!inst.ok && shotPath.empty() && where.source != "command line" && where.source != "OPENSARAC_DATA") {
+    if (!runSetup(where, inst, ownTextDir(argv[0]))) return 1;
+    where = install::locate(dataArg, argv[0]);
+    inst = install::check(where.dir);
+  }
   const fs::path dataDir = where.dir;
   std::string err;
   auto vfs = inst.ok ? Vfs::open(dataDir, &err) : nullptr;
@@ -425,6 +398,36 @@ int main(int argc, char** argv) {
     if (Vfs::normalize(images[i]) == Vfs::normalize(shotAsset.empty() ? "DLG\\PODLO.CCC" : shotAsset)) cur = i;
 
   Framebuffer fb;
+  // A314: the screen size (--res, else Resolution in the user configuration); other sizes than 640x480 draw the scene
+  // at that size and the 640x480 picture on top (render/compose.h)
+  screen::Size scrSize;
+  {
+    const std::string want = !resArg.empty() ? resArg
+                             : shotPath.empty() ? install::valueFromConfig(install::userConfigFile(), "Resolution").value_or("")
+                                                : std::string();
+    if (!want.empty()) {
+      if (auto s = screen::parse(want)) {
+        scrSize = *s;
+      } else {
+        std::fprintf(stderr, "unknown screen size '%s' (use 640x480, <w>x<h> or window)\n", want.c_str());
+        return 1;
+      }
+    }
+    if (scrSize.window && !shotPath.empty()) scrSize = {1280, 720, false};  // pictures: no window to follow
+  }
+  std::vector<uint16_t> sceneBuf, sceneBase;
+  int sceneW = 640, sceneH = 480;
+  bool sceneFrame = false;
+  std::unique_ptr<SdlScreen> scr;
+  auto sceneSizeNow = [&](int& W, int& H) {  // the scene's size this frame (A314)
+    if (scr) scr->sceneSize(W, H);
+    else W = scrSize.w, H = scrSize.h;
+  };
+  // A319: the rendered city at the screen's size (its 640x480 picture is the dialog's background); A320: the login
+  // screens' live scene and its 640x480 picture
+  std::vector<uint16_t> cityWide, loginWide, loginBase;
+  int cityWideW = 0, cityWideH = 0, loginW = 0, loginH = 0;
+  uint64_t loginAt = 0;
   FrontEnd front(*vfs);
   Ui hudUi(*vfs);
   RadioCursor radioCursor;  // DAT_00603b7c / DAT_00603b80: radio cursors, flipped per drawing (drawRadioDisplay)
@@ -548,7 +551,52 @@ int main(int argc, char** argv) {
   front.preloadWorld = [&]() { ensureWorld(); };  // loading screen FUN_00474b00 -> FUN_00530f60
   front.renderCity = [&](int c, std::vector<uint16_t>& cfb, std::vector<uint8_t>& ids) {
     ensureWorld();
-    world->renderCityView(c, cfb, ids);
+    if (scrSize.original()) {
+      world->renderCityView(c, cfb, ids);
+      cityWideW = cityWideH = 0;
+      return;
+    }
+    // A319: once at the screen's size, the picture and the regions for the dialog scaled down the same way
+    sceneSizeNow(cityWideW, cityWideH);
+    std::vector<uint8_t> wideIds;
+    world->renderCityView(c, cityWide, wideIds, cityWideW, cityWideH);
+    cfb.assign(size_t(kW) * kH, 0);
+    ids.assign(size_t(kW) * kH, 0);
+    screen::downscale(cityWide.data(), cityWideW, cityWideH, cfb.data());
+    screen::downscale(wideIds.data(), cityWideW, cityWideH, ids.data());
+  };
+  // A319 / A320: before the dialog is drawn - a scene behind it at the screen's size (sceneBuf, sceneBase) where its
+  // background is the rendered city or the login still; at 640x480 the login scene replaces the still directly
+  auto prepareBackdrop = [&](uint64_t ms) {
+    int W = 0, H = 0;
+    sceneSizeNow(W, H);
+    if (scrSize.original()) W = kW, H = kH;  // the scene at 640x480 is the dialog's background itself
+    if (front.loginBackdrop()) {
+      ensureWorld();
+      if (loginW != W || loginH != H || ms - loginAt >= 33 || ms < loginAt) {  // at most ~30 pictures a second
+        loginW = W;
+        loginH = H;
+        loginAt = ms;
+        loginWide.resize(size_t(W) * H);
+        world->drawMenuScene(loginWide.data(), W, H, double(ms));
+        loginBase.assign(size_t(kW) * kH, 0);
+        screen::downscale(loginWide.data(), W, H, loginBase.data());
+      }
+      front.setLoginScene(&loginBase);
+      if (scrSize.original()) return;
+      sceneBuf = loginWide;
+      sceneBase = loginBase;
+    } else if (front.cityBackdrop() && !scrSize.original()) {  // at 640x480 the city is the background itself
+      if (cityWideW != W || cityWideH != H) front.refreshCityBg();  // another size (window, options)
+      if (cityWideW != W || cityWideH != H || front.cityBackground().size() != size_t(kW) * kH) return;
+      sceneBuf = cityWide;
+      sceneBase = front.cityBackground();
+    } else {
+      return;
+    }
+    sceneW = W;
+    sceneH = H;
+    sceneFrame = true;
   };
   auto drawWorld = [&]() {
     if (!world) {
@@ -632,7 +680,18 @@ int main(int argc, char** argv) {
     world->setGraphics({front.graphics.ground, front.graphics.objects, front.graphics.visual,
                         front.graphics.resolution == 1 ? front.graphics.size : 5, front.graphics.explosions,
                         front.graphics.lights, front.graphics.resolution});
-    world->draw(fb.data());
+    if (scrSize.original()) {
+      world->draw(fb.data());
+    } else {  // A314
+      if (scr) scr->sceneSize(sceneW, sceneH);
+      else sceneW = scrSize.w, sceneH = scrSize.h;
+      sceneBuf.resize(size_t(sceneW) * sceneH);
+      world->drawScene(sceneBuf.data(), sceneW, sceneH);
+      screen::downscale(sceneBuf.data(), sceneW, sceneH, fb.data());
+      sceneBase = fb.px;
+      sceneFrame = true;
+      world->drawOverlays(fb.data());
+    }
     // FUN_005327d0 -> FUN_0043f510 every frame, in every view (also F11 and the remote camera)
     const bool origHud = world->ok();
     if (origHud) {  // CABIN\ONSCREEN.GX$ (FUN_0043eb90 / FUN_0043f510), docs/gameplay/16_cockpit_hud_sonar.md
@@ -842,19 +901,59 @@ int main(int argc, char** argv) {
   };
 
   // A303 (own): password prompt or the reason of a refused login on NET_ENT.DLG
+  // A309: CODENAME's server line (own texts) and the server prompt
+  auto drawServer = [&] {
+    if (front.state() != FrontEnd::State::CodeName) return;
+    const Font* f = hudUi.font(13);
+    if (!f) return;
+    const FrontEnd::ServerPrompt& sp = front.serverPrompt();
+    if (!sp.active) {
+      const std::string t = front.netAddress.empty() ? ownTexts.get("server.none") : ownTexts.get("server.line", {front.netAddress});
+      hudUi.drawText(fb, *f, 320 - f->textWidth(t) / 2, FrontEnd::kServerLineY + 6, t, 0x17FB);
+      return;
+    }
+    std::vector<std::pair<std::string, uint16_t>> lines;
+    lines.push_back({ownTexts.get("server.ask"), uint16_t(0xFFFF)});
+    lines.push_back({sp.text + "_", uint16_t(0xFFE0)});
+    if (!front.favorites.empty())
+      lines.push_back({ownTexts.get("server.saved", {std::to_string(sp.fav + 1), std::to_string(front.favorites.size())}),
+                       uint16_t(0x07FF)});
+    lines.push_back({ownTexts.get(sp.note.empty() ? "server.keys" : sp.note), uint16_t(sp.note.empty() ? 0x07FF : 0xFBE0)});
+    const int step = 20, h = step * int(lines.size()) + 12, y0 = 300;
+    for (int y = y0; y < y0 + h; ++y)
+      for (int x = 60; x < 580; ++x)
+        fb.px[size_t(y) * 640 + size_t(x)] = y == y0 || y == y0 + h - 1 || x == 60 || x == 579 ? 0x07FF : 0x0000;
+    for (size_t i = 0; i < lines.size(); ++i)
+      hudUi.drawText(fb, *f, 320 - f->textWidth(lines[i].first) / 2, y0 + 8 + step * int(i), lines[i].first, lines[i].second);
+  };
+  // A310: a short own notice on any screen (OnlineSession::Hooks::notice)
+  std::string noticeKey;
+  uint64_t noticeUntil = 0;
+  auto drawNotice = [&] {
+    if (noticeKey.empty() || SDL_GetTicks() > noticeUntil) return;
+    if (const Font* f = hudUi.font(13)) {
+      const std::string t = ownTexts.get(noticeKey);
+      hudUi.drawText(fb, *f, 320 - f->textWidth(t) / 2, 462, t, 0x07E0);
+    }
+  };
   auto drawLogin = [&] {
+    drawNotice();
+    drawServer();
     if (front.state() != FrontEnd::State::NetEnter) return;
     const FrontEnd::PasswordPrompt& p = front.passwordPrompt();
     const Font* f = hudUi.font(13);
     if (!f || (!p.active && front.loginNote().empty())) return;
     std::vector<std::pair<std::string, uint16_t>> lines;
     if (p.active) {
-      lines.push_back({ownTexts.get(!p.newAccount ? "login.ask" : p.repeat ? "login.repeat" : "login.new",
-                                    {front.playerName}), uint16_t(0xFFFF)});
+      const char* ask = p.change ? (p.repeat ? "login.repeat" : "login.change")  // A310
+                                 : !p.newAccount ? "login.ask" : p.repeat ? "login.repeat" : "login.new";
+      lines.push_back({ownTexts.get(ask, {front.playerName}), uint16_t(0xFFFF)});
       lines.push_back({std::string(std::min<size_t>(p.chars, 40), '*') + "_", uint16_t(0xFFE0)});
-      lines.push_back({ownTexts.get(p.note.empty() ? "login.keys" : p.note), uint16_t(p.note.empty() ? 0x07FF : 0xFBE0)});
+      const char* keys = p.newAccount || p.change ? "login.keys" : "login.keys.known";  // A310: F3 for a known name
+      lines.push_back({ownTexts.get(p.note.empty() ? keys : p.note), uint16_t(p.note.empty() ? 0x07FF : 0xFBE0)});
     } else {
-      lines.push_back({ownTexts.get(front.loginNote()), uint16_t(0xFBE0)});
+      for (const FrontEnd::NoteLine& n : front.loginNote())
+        lines.push_back({ownTexts.get(n.key, n.args), uint16_t(n.key == "login.download" ? 0x07FF : 0xFBE0)});
     }
     const int step = 20, h = step * int(lines.size()) + 12, y0 = 360;
     for (int y = y0; y < y0 + h; ++y)
@@ -865,6 +964,22 @@ int main(int argc, char** argv) {
   };
 
   // ---- headless screenshot ----
+  // A316: the sizes of the list "Bildschirmauflösung" (graphics options) after the original stages; Ok keeps the choice
+  // as Resolution in the user configuration
+  {
+    std::vector<screen::Size> offer = screen::parseList(
+        install::valueFromConfig(install::userConfigFile(), "Resolutions").value_or(std::string(screen::kOfferedSizes)));
+    if (!scrSize.original() && !scrSize.window &&
+        std::none_of(offer.begin(), offer.end(), [&](const screen::Size& s) { return s.w == scrSize.w && s.h == scrSize.h; }))
+      offer.push_back(scrSize);  // the size of the command line or the configuration is always in the list
+    for (const screen::Size& s : offer) front.screenChoices.push_back({screen::value(s), screen::label(s)});
+    front.screenChoices.push_back({"window", ownTexts.get("graphics.window")});
+    front.graphics.screen = screen::value(scrSize);
+    front.onScreenSaved = [](const std::string& v) {
+      std::string err;
+      if (!install::setConfigValue(install::userConfigFile(), "Resolution", v, &err)) std::fprintf(stderr, "%s\n", err.c_str());
+    };
+  }
   if (!shotPath.empty()) {
     if (!shotAsset.empty()) {
       auto d = vfs->read(images[cur]);
@@ -1040,18 +1155,39 @@ int main(int argc, char** argv) {
         drawWorld();
       } else {
         if (world && front.seaWidgets()) front.setProxiLamp(world->warningLampOn());
+        prepareBackdrop(0);  // A319 / A320
         front.draw(fb);
         if (int sx, sy, sw, sh; world && front.seaWidgets() && front.sonarWidget(sx, sy, sw, sh))
           world->drawMiniSonarAt(fb.data(), sx, sy, sw, sh);
       }
     }
+    if (shotState == "codename-server" || shotState == "server-prompt") {  // A309
+      front.favorites = {"sarac.example.org:27100", "192.168.1.20"};
+      front.netAddress = front.favorites[0];
+      if (shotState == "server-prompt") {
+        front.openServerPrompt();
+        front.key(0x40000052);  // Up: the older saved server
+      }
+      front.draw(fb);
+      drawLogin();
+    }
     if (front.state() == FrontEnd::State::NetEnter) {
       if (shotState == "login-wrong") {
         front.netProgress(FrontEnd::NetStep::LoginFailed);
         front.setLoginNote("login.wrong");
+      } else if (shotState == "login-update" || shotState == "login-older") {  // I27: a server of another version
+        const int other = shotState == "login-update" ? sarac::net::kProtocolVersion + 1 : sarac::net::kProtocolVersion - 1;
+        const std::string text = sarac::net::versionRejectText(other, shotState == "login-update" ? "9.9.9" : "1.0.0",
+                                                               OPENSARAC_RELEASES_URL);
+        front.netProgress(FrontEnd::NetStep::LoginFailed);
+        front.setLoginNote(OnlineSession::versionNote(text));
       } else {
         front.askPassword(shotState == "login-new");
         front.text("12345");
+        if (shotState == "login-change") {  // A310: F3 after the old password, the new one typed
+          front.key(0x4000003C);
+          front.text("abcdefghij");
+        }
       }
       front.draw(fb);
       drawLogin();
@@ -1070,6 +1206,15 @@ int main(int argc, char** argv) {
       keyHelp.draw(fb, hudUi, front.keymap, front.catalog(), 0);
       for (int p = 1; p < shotKeyHelp && keyHelp.hasNext(); ++p) keyHelp.draw(fb, hudUi, front.keymap, front.catalog(), 2);
     }
+    if (sceneFrame)  // A314: the whole screen
+      return writeBmp(shotPath, screen::compose(sceneBuf.data(), sceneW, sceneH, fb.data(), sceneBase.data()), sceneW, sceneH)
+                 ? 0 : 1;
+    if (!scrSize.original()) {  // A317: without a scene the picture in the middle, blurred sides
+      std::vector<uint32_t> small(size_t(screen::kBlurW) * screen::kBlurH);
+      screen::blurred(fb.data(), small.data());
+      return writeBmp(shotPath, screen::composeFlat(fb.data(), scrSize.w, scrSize.h, small.data()), scrSize.w, scrSize.h)
+                 ? 0 : 1;
+    }
     return writeBmp(shotPath, fb.px) ? 0 : 1;
   }
 
@@ -1082,15 +1227,34 @@ int main(int argc, char** argv) {
   SDL_Renderer* ren = nullptr;
   const std::string windowTitle =
       std::string("OpenSARAC ") + OPENSARAC_VERSION + " - " + editionName(vfs->edition()) + " edition";
-  if (!SDL_CreateWindowAndRenderer(windowTitle.c_str(), kW * 2, kH * 2, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY,
-                                   &win, &ren)) {
+  const bool fixedSize = !scrSize.original() && !scrSize.window;  // A314: the window starts at the chosen size
+  if (!SDL_CreateWindowAndRenderer(windowTitle.c_str(), fixedSize ? scrSize.w : kW * 2, fixedSize ? scrSize.h : kH * 2,
+                                   SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &win, &ren)) {
     std::fprintf(stderr, "SDL_CreateWindowAndRenderer: %s\n", SDL_GetError());
     return 1;
   }
-  SDL_SetRenderLogicalPresentation(ren, kW, kH, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+  // A317: the sides beside the 4:3 picture blurred, unless "Borders = black" in the user configuration
+  const bool blurSides = install::valueFromConfig(install::userConfigFile(), "Borders").value_or("blur") != "black";
+  // A314 / A316: switch the screen size (at the start and when the graphics options choose another); 640x480 goes the
+  // same way (A317: blurred sides in a wider window or in full screen)
+  SDL_SetRenderLogicalPresentation(ren, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+  auto applyScreen = [&](const screen::Size& s) {
+    scrSize = s;
+    sceneFrame = false;
+    scr = std::make_unique<SdlScreen>(ren, win, s, blurSides);
+    if (!s.original() && !s.window && !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN)) {
+      // the window at the size, scaled down (aspect kept) when the desktop is smaller; the scene keeps its size
+      int ww = s.w, wh = s.h;
+      SDL_Rect ub;
+      if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(win), &ub) && ub.w > 0 && ub.h > 0) {
+        const screen::Rect r = screen::fit(ub.w, ub.h * 9 / 10, s.w, s.h);  // room for the title bar
+        if (r.w < ww) ww = r.w, wh = r.h;
+      }
+      SDL_SetWindowSize(win, ww, wh);
+    }
+  };
+  applyScreen(scrSize);
   SDL_SetRenderVSync(ren, 1);
-  SDL_Texture* tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, kW, kH);
-  SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
 
   // Audio: SDL3 stream pulls stereo s16 from the software mixer.
   Mixer mixer(*vfs, 44100);
@@ -1116,254 +1280,18 @@ int main(int argc, char** argv) {
   }
   Music music;
   front.onMusicVolume = [&](float v) { music.setVolume(v); };
-  // joystick: the first device (FUN_0048e3b0 joyGetDevCapsA(0)); axes X, Y, Z (throttle), R (rudder) in the winmm
-  // order and range 0..65535 (**assumption** A180: SDL axis 0..3 = X, Y, Z, R), POV = hat 0 in degrees
-  SDL_Joystick* joystick = nullptr;
-  SDL_Gamepad* gamepad = nullptr;  // a known gamepad: the XInput layout of joy::fromPad (A180)
+  // joystick / gamepad and force feedback (platform/joystick_sdl.h)
+  SdlJoystick joy;
   {
-    int n = 0;
-    if (SDL_JoystickID* ids = SDL_GetJoysticks(&n)) {
-      if (n > 0) {
-        if (SDL_IsGamepad(ids[0])) gamepad = SDL_OpenGamepad(ids[0]);
-        joystick = gamepad ? SDL_GetGamepadJoystick(gamepad) : SDL_OpenJoystick(ids[0]);
-      }
-      SDL_free(ids);
-    }
-    if (joystick) {
-      const int axes = gamepad ? 4 : SDL_GetNumJoystickAxes(joystick);
-      front.joyCaps.present = true;
-      front.joyCaps.throttle = axes >= 3;  // JOYCAPS_HASZ -> 0x100
-      front.joyCaps.rudder = axes >= 4;    // JOYCAPS_HASR -> 0x80
-    }
+    const SdlJoystick::Caps c = joy.open();
+    front.joyCaps.present = c.present;
+    front.joyCaps.throttle = c.throttle;
+    front.joyCaps.rudder = c.rudder;
+    front.joyCaps.ff = c.ff;
   }
-  // force feedback (docs/gameplay/17_input.md): the 14 DirectInput effects of the table 0x5C3A18 (FUN_0044cf70 periodic,
-  // 0x44c7c0.. custom forces) as SDL haptic effects - **approximation** A183: times us -> ms, levels 0..10000 ->
-  // 0..32767, polar directions kept; A184: missing wave forms become a sine, custom forces (SDL: unsigned samples)
-  // take the magnitudes with the direction turned by 180 degrees for negative samples, without custom support a
-  // constant force of the largest sample. DAT_0063a7d8 (device ready) = at least one effect created.
-  SDL_Haptic* haptic = joystick ? SDL_OpenHapticFromJoystick(joystick) : nullptr;
-  SDL_HapticEffect ffEff[14];
-  int ffIds[14];
-  Uint16 ffData[14][5];
-  uint32_t ffRunning = 0;  // DAT_0063a7dc: running continuous effects
-  bool ffReady = false;
-  std::fill(std::begin(ffIds), std::end(ffIds), -1);
-  if (haptic) {
-    const Uint32 feat = SDL_GetHapticFeatures(haptic);
-    auto level = [](int v) { return int(int64_t(std::clamp(v, -10000, 10000)) * 32767 / 10000); };
-    for (int i = 0; i < 14; ++i) {
-      const joy::FfEffect& f = joy::ffEffects()[i];
-      SDL_HapticEffect& e = ffEff[i];
-      SDL_zero(e);
-      SDL_HapticDirection dir;
-      SDL_zero(dir);
-      dir.type = SDL_HAPTIC_POLAR;
-      dir.dir[0] = f.direction;
-      const Uint32 len = f.durationUs < 0 ? SDL_HAPTIC_INFINITY : Uint32(f.durationUs / 1000);
-      if (f.kind != joy::FfEffect::Custom) {
-        Uint16 type = f.kind == joy::FfEffect::Sine ? SDL_HAPTIC_SINE
-                      : f.kind == joy::FfEffect::Square ? SDL_HAPTIC_SQUARE : SDL_HAPTIC_SAWTOOTHUP;
-        if (!(feat & type)) type = SDL_HAPTIC_SINE;
-        if (!(feat & type)) continue;
-        e.periodic.type = type;
-        e.periodic.direction = dir;
-        e.periodic.length = len;
-        e.periodic.period = Uint16(f.periodUs / 1000);
-        e.periodic.magnitude = Sint16(level(f.magnitude));
-        e.periodic.offset = Sint16(level(f.offset));
-        e.periodic.attack_length = Uint16(f.attackUs / 1000);
-        e.periodic.attack_level = Uint16(level(f.attackLevel));
-        e.periodic.fade_length = Uint16(f.fadeUs / 1000);
-        e.periodic.fade_level = Uint16(level(f.fadeLevel));
-      } else {
-        int peak = 0;
-        for (int k = 0; k < f.sampleCount; ++k)
-          if (std::abs(f.samples[k]) > std::abs(peak)) peak = f.samples[k];
-        if (peak < 0) dir.dir[0] = (f.direction + 18000) % 36000;
-        if (feat & SDL_HAPTIC_CUSTOM) {
-          for (int k = 0; k < f.sampleCount; ++k) ffData[i][k] = Uint16(std::abs(level(f.samples[k])));
-          e.custom.type = SDL_HAPTIC_CUSTOM;
-          e.custom.direction = dir;
-          e.custom.length = len;
-          e.custom.channels = 1;
-          e.custom.period = Uint16(f.periodUs / 1000);
-          e.custom.samples = Uint16(f.sampleCount);
-          e.custom.data = ffData[i];
-        } else if (feat & SDL_HAPTIC_CONSTANT) {
-          e.constant.type = SDL_HAPTIC_CONSTANT;
-          e.constant.direction = dir;
-          e.constant.length = len;
-          e.constant.level = Sint16(std::abs(level(peak)));
-        } else {
-          continue;
-        }
-      }
-      ffIds[i] = SDL_CreateHapticEffect(haptic, &e);
-      if (ffIds[i] >= 0) ffReady = true;
-    }
-  }
-  // FUN_0048d4b0 with force feedback: auto-centre off (DIPROP_AUTOCENTER = 0) and the spring of FUN_0044cb00 on X
-  // and Y (joy::kFfSpring); only if it is created is the device ready (else the effects are released, FUN_0048d700).
-  // It runs while the option is on (the original rebuilds the device on a change, A184)
-  int ffSpring = -1;
-  if (haptic && ffReady) {
-    ffReady = false;
-    if (SDL_GetHapticFeatures(haptic) & SDL_HAPTIC_SPRING) {
-      SDL_HapticEffect sp;
-      SDL_zero(sp);
-      sp.condition.type = SDL_HAPTIC_SPRING;
-      sp.condition.direction.type = SDL_HAPTIC_CARTESIAN;
-      sp.condition.length = SDL_HAPTIC_INFINITY;
-      for (int a = 0; a < 2; ++a) {  // DICONDITION: offset, +/- coefficient, +/- saturation, dead band
-        const Uint16 sat = Uint16(int64_t(joy::kFfSpring.saturation) * 65535 / 10000);
-        const Sint16 k = Sint16(int64_t(joy::kFfSpring.coefficient) * 32767 / 10000);
-        sp.condition.right_sat[a] = sp.condition.left_sat[a] = sat;
-        sp.condition.right_coeff[a] = sp.condition.left_coeff[a] = k;
-        sp.condition.deadband[a] = Uint16(joy::kFfSpring.deadBand);
-        sp.condition.center[a] = Sint16(joy::kFfSpring.offset);
-      }
-      ffSpring = SDL_CreateHapticEffect(haptic, &sp);
-      ffReady = ffSpring >= 0;
-    }
-    if (!ffReady) {
-      for (int& id : ffIds)
-        if (id >= 0) { SDL_DestroyHapticEffect(haptic, id); id = -1; }
-    }
-  }
-  bool springOn = false;
-  auto setSpring = [&](bool on) {  // option on: auto-centre off and the spring; off: the device's auto-centre again
-    if (ffSpring < 0 || on == springOn) return;
-    springOn = on;
-    if (SDL_GetHapticFeatures(haptic) & SDL_HAPTIC_AUTOCENTER) SDL_SetHapticAutocenter(haptic, on ? 0 : 100);
-    if (on) SDL_RunHapticEffect(haptic, ffSpring, SDL_HAPTIC_INFINITY);
-    else SDL_StopHapticEffect(haptic, ffSpring);
-  };
-  // own addition (A184): pads without haptic but with rumble motors get the effects mixed into two motor levels
-  const bool rumble = !ffReady && joystick &&
-                      SDL_GetBooleanProperty(SDL_GetJoystickProperties(joystick), SDL_PROP_JOYSTICK_CAP_RUMBLE_BOOLEAN, false);
-  joy::Rumble rumbleMix;
-  uint16_t rumbleLow = 0, rumbleHigh = 0;
-  uint64_t rumbleAt = 0;
-  if (rumble) ffReady = true;
-  front.joyCaps.ff = ffReady;  // FUN_0048d490: 0x40 (force feedback)
-  // FUN_0048df80 (ECX bit, EDX 1/2), FUN_0048e030 (direction first, FUN_0044cea0), FUN_0048e160 (mode 0: all off)
-  auto runForceFeedback = [&](const std::vector<World::FfCmd>& cmds) {
-    if (rumble) {  // FUN_0048df80 / FUN_0048e160 on the rumble mix
-      const int64_t now = int64_t(SDL_GetTicks());
-      for (const World::FfCmd& c : cmds) {
-        if (c.mode == 0) rumbleMix.stopAll();
-        else if (c.mode == 1) rumbleMix.start(c.bit, now);
-        else if (c.mode == 2) rumbleMix.stop(c.bit);
-      }
-      ffRunning = 0;
-      for (const joy::FfEffect* e = joy::ffEffects(); e != joy::ffEffects() + 14; ++e)
-        if (e->continuous && rumbleMix.running(e->bit)) ffRunning |= e->bit;
-      return;
-    }
-    for (const World::FfCmd& c : cmds) {
-      if (c.mode == 0) {
-        if (haptic) SDL_StopHapticEffects(haptic);
-        ffRunning = 0;
-        continue;
-      }
-      int i = 0;
-      while (i < 14 && joy::ffEffects()[i].bit != c.bit) ++i;
-      if (i == 14 || ffIds[i] < 0) continue;
-      if (joy::ffEffects()[i].continuous) {
-        if (c.mode == 1 && !(ffRunning & c.bit)) {
-          SDL_RunHapticEffect(haptic, ffIds[i], 1);
-          ffRunning |= c.bit;
-        } else if (c.mode == 2 && (ffRunning & c.bit)) {
-          SDL_StopHapticEffect(haptic, ffIds[i]);
-          ffRunning &= ~c.bit;
-        }
-      } else if (c.mode == 1) {
-        if (c.dir >= 0 && ffEff[i].type != SDL_HAPTIC_CUSTOM && ffEff[i].type != SDL_HAPTIC_CONSTANT) {
-          ffEff[i].periodic.direction.dir[0] = c.dir;
-          SDL_UpdateHapticEffect(haptic, ffIds[i], &ffEff[i]);
-        }
-        SDL_RunHapticEffect(haptic, ffIds[i], 1);
-      }
-    }
-  };
   std::vector<uint16_t> teleOld, teleNew;  // DAT_00643d08 / DAT_00643d0c
   int teleFade = 0;                        // DAT_00643d10
   uint64_t teleFadeAt = 0;                 // DAT_00643d14 + 100
-  joy::Raw joyRaw;
-  auto pollJoystick = [&] {  // FUN_0048d7c0 / joyGetPosEx (FUN_0048e200)
-    joy::Raw r;
-    if (gamepad && SDL_GamepadConnected(gamepad)) {
-      joy::Pad p;
-      p.lx = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX);
-      p.ly = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTY);
-      p.rx = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTX);
-      p.ry = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHTY);
-      p.lt = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
-      p.rt = SDL_GetGamepadAxis(gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
-      p.up = SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_UP);
-      p.down = SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-      p.left = SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
-      p.right = SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
-      static constexpr SDL_GamepadButton kButtons[10] = {
-          SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH,
-          SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_BACK,
-          SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_LEFT_STICK, SDL_GAMEPAD_BUTTON_RIGHT_STICK};
-      for (int i = 0; i < 10; ++i) p.button[i] = SDL_GetGamepadButton(gamepad, kButtons[i]);
-      r = joy::fromPad(p);
-    } else if (joystick && SDL_JoystickConnected(joystick)) {
-      r.ok = true;
-      const int axes = SDL_GetNumJoystickAxes(joystick);
-      auto ax = [&](int i) { return i < axes ? int(SDL_GetJoystickAxis(joystick, i)) + 32768 : 32767; };
-      r.x = ax(0); r.y = ax(1); r.z = ax(2); r.r = ax(3);
-      if (SDL_GetNumJoystickHats(joystick) > 0) {
-        switch (SDL_GetJoystickHat(joystick, 0)) {
-          case SDL_HAT_UP: r.pov = 0; break;
-          case SDL_HAT_RIGHTUP: r.pov = 45; break;
-          case SDL_HAT_RIGHT: r.pov = 90; break;
-          case SDL_HAT_RIGHTDOWN: r.pov = 135; break;
-          case SDL_HAT_DOWN: r.pov = 180; break;
-          case SDL_HAT_LEFTDOWN: r.pov = 225; break;
-          case SDL_HAT_LEFT: r.pov = 270; break;
-          case SDL_HAT_LEFTUP: r.pov = 315; break;
-          default: r.pov = -1; break;
-        }
-      }
-      const int buttons = std::min(10, SDL_GetNumJoystickButtons(joystick));
-      for (int i = 0; i < buttons; ++i)
-        if (SDL_GetJoystickButton(joystick, i)) r.buttons |= 1u << i;
-    }
-    // FUN_0048e200: a POV change (DAT_005c3a0c) keeps the old buttons and marks a button change of the same poll
-    // (DAT_0063a7c4 / a7c0); it stays ignored while the POV is held with these buttons (hats that also report buttons)
-    static int povLast = -1;
-    static bool pending = false;
-    static uint32_t pendingButtons = 0;
-    if (r.ok) {
-      const uint32_t now = r.buttons;
-      if (r.pov != povLast) {
-        r.buttons = joyRaw.buttons;
-        pending = now != joyRaw.buttons;
-        pendingButtons = now;
-        povLast = r.pov;
-      } else if (pending && r.pov != -1 && pendingButtons == now) {
-        r.buttons = joyRaw.buttons;
-      } else {
-        pending = false;
-      }
-    }
-    // a changed button bit i -> key event 100 + i (press type 0 / release type 1, DAT_0063a7e8 = the old bits)
-    for (int i = 0; i < 10; ++i)
-      if (((r.buttons ^ joyRaw.buttons) >> i) & 1) {
-        SDL_Event e{};
-        e.type = (r.buttons >> i & 1) ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-        e.key.timestamp = SDL_GetTicksNS();
-        e.key.scancode = SDL_Scancode(kJoyScancode + i);
-        e.key.key = SDLK_UNKNOWN;
-        e.key.mod = SDL_GetModState();
-        e.key.down = e.type == SDL_EVENT_KEY_DOWN;
-        SDL_PushEvent(&e);
-      }
-    joyRaw = r;
-  };
   front.loadOptions();  // <saveDir>/sarac.cfh (0x9B bytes of DAT_0060f288, FUN_00427390)
   auto musicFile = [&](const char* name) {  // loose files in the game directory (not in DATA.ALL)
     for (const auto& n : {std::string("SOUND/") + name, std::string("sound/") + name}) {
@@ -1392,1226 +1320,52 @@ int main(int argc, char** argv) {
   // key events still arrive as before (A188). With an on-screen keyboard (it would pop up) the key code of the layout.
   const bool composedChars = !SDL_HasScreenKeyboardSupport();
   // Multiplayer: client session next to the single-player flow; only at sea the own submarine is reported
-  // and the others are shown (docs/server.md)
-  std::unique_ptr<sarac::net::Transport> netT;
-  std::unique_ptr<sarac::net::Client> netC;
-  // the radio screen's link (FUN_004795e0 -> Chat_Handler FUN_004e8ad0): Strg+R at sea and, online, the agents' room
-  // of a city (A54)
-  auto fillRadioLink = [&](FrontEnd::RadioLink& l) {
-    l.radio = &world->radioMut();
-    l.combat = world->combat();
-    l.jammed = world->jammed();      // DAT_00603b64: own jammer or one of the others (FUN_0041f230)
-    l.ownJammer = world->jamming();  // DAT_00603b60
-    l.descrambler = world->descrambler();
-    l.ownCity = world->radio().ownCity();  // team in team combat
-    l.square = world->mapSquare(world->subPos().x, world->subPos().z);
-    l.say = [&](const std::string& t) { world->radioSay(t); };
-    const bool online = netC && netC->state() == sarac::net::Client::State::Online;
-    if (online) {  // private chat (FUN_004e4b00)
-      l.priv = &world->privateChat();
-      l.ownStation = netC->welcome().station;
-      l.invite = [&](int st) { world->privateChat().open(st, int64_t(SDL_GetTicks()), world->jammed()); };
-      l.report = [&](const sarac::PlayerReport::Out& o) {  // 0x93 / 0x94 (FUN_0041f720)
-        if (netC && netC->state() == sarac::net::Client::State::Online)
-          netC->send(sarac::net::encode(sarac::net::ReportPlayer{uint16_t(o.station), o.about, o.subject, o.lines}),
-                     sarac::net::Delivery::Reliable);
-      };
-      l.find = [&](const std::string& n) {  // DAT_005c6010: 0xB3 FUN_004ae0c0
-        if (netC && netC->state() == sarac::net::Client::State::Online)
-          netC->send(sarac::net::encode(sarac::net::ChatFind{n}), sarac::net::Delivery::Reliable);
-      };
-    }
+  // and the others are shown (docs/server.md). The session itself is SDL-free (online/session.h)
+  OnlineSession::Hooks netHooks;
+  netHooks.now = [] { return int64_t(SDL_GetTicks()); };
+  netHooks.notice = [&](const std::string& key) {
+    noticeKey = key;
+    noticeUntil = SDL_GetTicks() + 6000;
   };
-  // Agententreff in SEL_DEP: online the radio screen with CHAT_CIT / CHAT_PIR, offline (false) the AgentMeet
-  front.cityRadio = [&](FrontEnd::RadioLink& l) {
-    if (!world || !netC || netC->state() != sarac::net::Client::State::Online || world->combat()) return false;
-    fillRadioLink(l);
-    return true;
+  netHooks.showMsg = [&](const std::string& m, uint64_t ms, bool silent) { showMsg(m, ms, silent); };
+  netHooks.cockpitQuestion = [&](bool asked) {
+    if (!asked && worldMsgQuestion) { worldMsg.clear(); worldMsgQuestion = false; }
+    if (asked) worldMsgQuestion = true;
   };
-  RemoteSubs remotes;
-  bool netInit = false, netHasLast = false, netTransportsAsked = false;
-  Vec3 netLastPos;
-  bool netPlaced = false;  // put at a city gate since the last report: reported as a jump
-  int64_t netLastMs = 0;
-  auto netState = sarac::net::Client::State::Idle;
+  OnlineSession net(front, world, std::move(netHooks));
+  front.cityRadio = [&](FrontEnd::RadioLink& l) { return net.cityRadio(l); };
   if (!netAddr.empty() && !viewer) {  // the connection starts from the main menu (FrontEnd::State::NetEnter)
     front.netAddress = netAddr;
     front.arena = netArena >= 1 && netArena <= 10 ? netArena : 1;
-    if (!netName.empty()) front.playerName = netName;
   }
-  bool netEntered = false;  // FrontEnd::netOnline done for this session
-  const World* netCountersWorld = nullptr;  // the world that got the record's counters
-  // A266: leaving a city online waits for the SARACs at its gates (0x3D -> 0x3E / 0x3F, DAT_005c6014)
-  struct CityLeave { bool waiting = false; int city = -1, sel = 0; uint64_t since = 0; std::vector<sarac::Vec3> saracs; };
-  CityLeave cityLeave;
-  bool exitGateChosen = false;  // the 0x3F answer picked the exit gate (FUN_004c0e10)
-  uint64_t cityStaySince = 0;  // SDL ticks when the city was entered from the sea (transport ships fly on)
-  // **assumption** A266: the original waits for 0x3F without a limit (Main FUN_00471f70); OpenSARAC gives up after
-  // this long (the server may refuse a request) and then picks like offline: a random gate of all
-  constexpr uint64_t kCityLeaveWaitMs = 3000;
-  // the inventory is the server's - asked for once online, replaced by every CargoState of the server, own
-  // changes reported (at most every 250 ms)
-  bool netCargoReady = false;
-  int netPricesCity = 0;        // SEL_CITY of the last price request (0x1E)
-  int64_t netPricesAt = 0;      // its time (FUN_004426e0: again after 30000 ms)
-  // A245: key O set mode 0x20000002; FUN_004776d0 opens the refinery hub only with a valid price table and
-  // otherwise stays in the mode (returns 1) until *DAT_00642824 is set or the player is destroyed (+0x190 -> mode 1)
-  bool refineryKeyWait = false;
-  std::array<int, 6> netChatSlots{-1, -1, -1, -1, -1, -1};  // radio memories last sent (0x16; 4 private, 5 trade room)
-  sarac::inv::Items netCargoLast;
-  int netCreditsLast = 0, netClassLast = 0;
-  std::pair<int, std::string> netCamName{-1, {}};  // camera name sent as refinery name (0x7C), until 0xA3
-  sarac::inv::Ship netShipLast;  // the ship's parts last sent
-  uint32_t netHitsApplied = 0, netHitsSent = 0;  // A281: last HitsTaken::seq applied / reported
-  int64_t netCargoSentMs = 0;
-  // game types of the server (sgames): 1 team combat, 2 free for all, 10 full game
-  auto netGameCode = [](GameMode m) -> uint8_t {
-    return m == GameMode::TeamCombat ? 1 : m == GameMode::FreeForAll ? 2 : m == GameMode::Demo ? 0 : 10;
-  };
-  std::vector<sarac::net::ScoreEvent> netScoreEvents;  // points events for the server (0x90)
-  bool netWarsKnown = false;  // the first 0x26 belongs to the start information (DAT_006427f4 = 0)
-  // A303: the password of the last login, kept in memory only (a new combat game asks no second time)
-  std::string netPassword, netPasswordName;
-  bool netPasswordFromFile = false;
+  if (!netName.empty() && !viewer) front.playerName = netName;
+  // A309: the server line of CODENAME and its prompt
+  front.favorites = netFavorites;
+  if (!netAddr.empty() && std::find(front.favorites.begin(), front.favorites.end(), netAddr) == front.favorites.end()) {
+    front.favorites.insert(front.favorites.begin(), netAddr);
+    if (front.favorites.size() > FrontEnd::kMaxFavorites) front.favorites.resize(FrontEnd::kMaxFavorites);
+  }
+  front.validServer = [](const std::string& a) { return sarac::net::parseAddress(a).has_value(); };
+  std::string appliedScreen = front.graphics.screen;
+  // A313: the device key (DeviceKey = off in the user configuration: password logins only)
+  if (shotPath.empty() && install::valueFromConfig(install::userConfigFile(), "DeviceKey").value_or("on") != "off")
+    net.deviceKeyFile = install::userConfigDir() / "opensarac.key";
   if (!netPasswordFile.empty()) {
-    std::ifstream in(netPasswordFile);
-    if (!std::getline(in, netPassword)) {
-      std::fprintf(stderr, "--password-file: cannot read %s\n", netPasswordFile.c_str());
-      return 2;
-    }
-    if (!netPassword.empty() && netPassword.back() == '\r') netPassword.pop_back();
-    if (!sarac::net::auth::validPassword(netPassword)) {
-      std::fprintf(stderr, "--password-file: the password needs at least %zu characters\n",
-                   sarac::net::auth::kMinPasswordChars);
-      return 2;
-    }
-    netPasswordFromFile = true;
-  }
-  auto netStart = [&]() {  // NET_ENT.DLG opened: (re)connect with the name and game of CODENAME
-    using Step = FrontEnd::NetStep;
-    if (netC) netC->leave();
-    netC.reset();
-    remotes.clear();
-    netEntered = false;
-    netHasLast = false;
-    netCargoReady = false;
-    netHitsApplied = netHitsSent = 0;
-    netChatSlots = {-1, -1, -1, -1, -1, -1};
-    sarac::economy().valid = false;  // FUN_004aeb00 online: no prices until the server's 0x1F
-    sarac::resetMissions(false);     // online (DAT_005c6010 != 0): no start mission, the server's 0x72 fill the list
-    netPricesCity = 0;
-    refineryKeyWait = false;
-    netScoreEvents.clear();
-    netWarsKnown = false;
-    netState = sarac::net::Client::State::Idle;
     std::string err;
-    if (!netInit) {
-      if (!sarac::net::initNetworking(&err)) { front.netProgress(Step::ConnectFailed, err); return; }
-      netInit = true;
-      netT = sarac::net::createTransport();
+    if (!net.readPasswordFile(netPasswordFile, &err)) {
+      std::fprintf(stderr, "%s\n", err.c_str());
+      return 2;
     }
-    netC = std::make_unique<sarac::net::Client>(*netT);
-    if (netPasswordFromFile || netPasswordName == front.playerName) netC->setPassword(netPassword);
-    netC->createAccounts = netPasswordFromFile;
-    if (!netC->start(front.netAddress, front.playerName, netGameCode(front.mode), &err,
-                     uint8_t(std::clamp(front.arena, 1, 10)))) {
-      netC.reset();
-      front.netProgress(Step::ConnectFailed, err);
-    }
-  };
-  auto netFrame = [&]() {
-    using sarac::net::Client;
-    const int64_t now = int64_t(SDL_GetTicks());
-    netC->tick(now);
-    if (auto pw = front.takePassword()) {  // A303
-      if (netC->providePassword(*pw)) {
-        netPassword = *pw;
-        netPasswordName = front.playerName;
-      }
-      sarac::net::auth::wipe(*pw);
-    }
-    if (netC->state() == Client::State::NeedPassword && front.state() != FrontEnd::State::NetEnter) {  // Esc
-      netC->leave();
-      netC.reset();
-      netState = Client::State::Idle;
-      return;
-    }
-    if (netC->state() != netState) {
-      using Step = FrontEnd::NetStep;
-      const auto before = netState;
-      netState = netC->state();
-      // NET_ENT.DLG steps: connection (1 / 2), login (3 / 4)
-      if (netState == Client::State::LoggingIn) front.netProgress(Step::ConnectOk);
-      if (netState == Client::State::NeedPassword) {
-        front.netProgress(Step::ConnectOk);
-        front.askPassword(netC->newAccount());
-      }
-      if (netState == Client::State::Online) {
-        front.netProgress(Step::LoginOk);
-        netC->send(sarac::net::encodeCargoRequest(), sarac::net::Delivery::Reliable);  // original 0x05
-      }
-      if (netState == Client::State::Rejected) {
-        using R = sarac::net::RejectReason;
-        const R why = netC->rejection().reason;
-        front.netProgress(Step::LoginFailed, netC->rejection().text);
-        front.setLoginNote(why == R::BadPassword       ? "login.wrong"
-                           : why == R::TooManyAttempts ? "login.limit"
-                           : why == R::Version         ? "login.version"
-                           : why == R::NameInUse       ? "login.inuse"
-                                                       : "");
-        if (why == R::BadPassword && !netPasswordFromFile) {
-          sarac::net::auth::wipe(netPassword);
-          netPasswordName.clear();
-        }
-      }
-      if (netState == Client::State::Closed) {
-        if (before == Client::State::Connecting) {
-          front.netProgress(Step::ConnectFailed, netC->closeReason());
-          front.setLoginNote(netC->hostUnknown() ? "login.host" : "login.noanswer");
-        }
-        else if (before == Client::State::LoggingIn || before == Client::State::NeedPassword) front.netProgress(Step::LoginFailed, netC->closeReason());
-      }
-      static const char* kNames[] = {"idle", "connecting", "logging in", "online", "rejected", "closed", "waiting for the password"};
-      std::fprintf(stderr, "net: %s", kNames[int(netState)]);
-      if (netState == Client::State::Online) std::fprintf(stderr, " (station %u)", netC->welcome().station);
-      if (netState == Client::State::Rejected) std::fprintf(stderr, " (%s)", netC->rejection().text.c_str());
-      if (netState == Client::State::Closed) std::fprintf(stderr, " (%s)", netC->closeReason().c_str());
-      std::fprintf(stderr, "\n");
-    }
-    if (netState == Client::State::Online && !netEntered && netC->gameInfo().gameMode != 0 && netC->startInfoDone() &&
-        front.state() == FrontEnd::State::NetEnter) {  // 0x8C: Main 0x47602f waits for DAT_006427f4  // GameInfo follows the Welcome: start the game the server plays
-      const uint8_t gm = netC->gameInfo().gameMode;
-      netEntered = true;
-      front.netOnline(gm == 1 ? GameMode::TeamCombat : gm == 2 ? GameMode::FreeForAll : GameMode::Full);
-    }
-    // login answer -> FUN_004a2380: Player +0x3D2 / +0x3D0 / +0x3D4 from the record (known players, Welcome v40)
-    if (netState == Client::State::Online && netEntered && world && world.get() != netCountersWorld) {
-      const auto& wl = netC->welcome();
-      if (!wl.newPlayer) world->setOwnCounters(wl.kills, wl.downed, wl.crashes);
-      netCountersWorld = world.get();
-    }
-    const bool atSea = world && front.seaPlaced();
-    if (netState == Client::State::Online) {  // city prices: on entering a city (City_DepartmentHandler 0xD with reset)
-      int sel = front.currentCitySel();            // and every 30 s while +0x3C1 is set (FUN_004426e0 -> FUN_004aeb50)
-      // A245: docked at an outpost / a refinery while the table is not valid, the department waits for it
-      // (FUN_00477430 / FUN_00477610 / FUN_0047a280 / FUN_004789a0 poll *DAT_00642824 each frame); **assumption**:
-      // OpenSARAC asks for the prices of Player_CurrentCity (FUN_004bff40: outpost owner, at sea +0x3CE) meanwhile,
-      // as FUN_004cb180 / FUN_004f4cc0 do (FUN_004aeb50(0, -1)), so the wait cannot last
-      if (sel == 0 && atSea && !sarac::economy().valid) {
-        if (const int o = world->dockableOutpost(); o >= 0) sel = world->outpostOwner(o);
-        else if (world->dockableRefinery() >= 0 || refineryKeyWait)
-          sel = front.homeCity > 0 ? front.homeCity : front.player.lastHome > 0 ? front.player.lastHome : 1;
-      }
-      if (sel > 0 && (sel != netPricesCity || now - netPricesAt > 30000)) {
-        if (sel != netPricesCity) sarac::economy().valid = false;
-        netC->send(sarac::net::encode(sarac::net::CityPricesRequest{uint8_t(sel)}), sarac::net::Delivery::Reliable);
-        netPricesAt = now;
-      }
-      netPricesCity = sel;
-    }
-    // game messages of the server: damage from other players, destruction notices, team scores
-    const uint16_t me = netC->welcome().station;
-    for (const auto& msg : netC->takeInbox()) {
-      const auto type = sarac::net::peekType(msg);
-      if (type && *type == sarac::net::MsgType::CityPrices) {  // 0x1F -> FUN_004a45a0: table, refresh when changed
-        if (auto p = sarac::net::decodeCityPrices(msg); p && sarac::setEconomy(p->city, p->buy, p->sell))
-          front.pricesChanged();
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::RefineryState) {  // 0x4B / 0x54 -> FUN_004a62d0 / FUN_004a6ab0
-        if (auto m = sarac::net::decodeRefineryState(msg); m && world) {
-          std::vector<sarac::World::NetPlace> pl;
-          for (const auto& p : m->places) pl.push_back({p.level, int(p.damage), (long long)p.ageS});
-          world->applyRefinery(m->refinery, m->owner, m->city, m->name, pl, m->account, m->autoTransport != 0);
-          world->setRefineryName(m->refinery, m->refName);  // 0x7C (FUN_004a8070 -> FUN_00517b50)
-          if (m->owner == 3) front.refinerySold(m->refinery);  // 0x4E after the own 0x80
-          if (front.state() == FrontEnd::State::Refinery && front.refinery.index == m->refinery) front.refreshRefinery();
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::WarFlags) {  // 0x26 -> FUN_004a4b80
-        if (auto m = sarac::net::decodeWarFlags(msg); m && world) {
-          world->applyWarFlags(m->war, netWarsKnown);
-          netWarsKnown = true;
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::RefineryAccount) {  // 0x5B -> FUN_004a7280 / 0x5C -> FUN_004a72f0
-        if (auto m = sarac::net::decodeRefineryAccount(msg)) front.refineryAccountAnswer(m->refinery, m->kind == 1, m->amount);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::RefineryStock) {  // 0x4D / 0x48
-        if (auto m = sarac::net::decodeRefineryStock(msg); m && !m->request) {
-          front.stockReceived(m->refinery, {m->regulators[0], m->regulators[1], m->regulators[2], m->regulators[3]}, m->goods);
-          auto orders = [](const std::vector<sarac::net::FactoryEntry>& v) {
-            std::vector<sarac::RefineryOrder> o;
-            for (const auto& e : v) o.push_back({e.item, e.count, e.mask});
-            return o;
-          };
-          front.factoryReceived(m->refinery, m->autoProduction != 0, {m->points[0], m->points[1], m->points[2], m->points[3]},
-                                orders(m->queue), orders(m->produced));
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::RefinerySellInfo) {  // 0x5E
-        if (auto m = sarac::net::decodeRefinerySellInfo(msg)) {
-          front.sellInfoReceived(m->refinery, m->cityOwned != 0, m->account, m->total,
-                                 {m->regulators[0], m->regulators[1], m->regulators[2], m->regulators[3]});
-          std::vector<sarac::RefineryOrder> pieces;
-          for (const auto& e : m->produced) pieces.push_back({e.item, e.count, e.mask});
-          front.foreignProducedReceived(m->refinery, pieces);
-        }
-        continue;
-      }
-      // A264: animals
-      if (type && *type == sarac::net::MsgType::AnimalAttack) {  // 0x12 / 0x22 / 0x14 / 0x95
-        if (auto m = sarac::net::decodeAnimalAttack(msg); m && world)
-          world->applyAnimalAttack(m->kind, m->animal, m->station,
-                                   int(std::clamp<int64_t>(netC->clock().serverTime(now) - m->time, 0, 600000)));
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::AnimalKilled) {  // 0x13 -> FUN_004a4180
-        if (auto m = sarac::net::decodeAnimalKilled(msg); m && world && m->station != me)
-          world->applyAnimalKilled(m->animal, m->shredded,
-                                   int(std::clamp<int64_t>(netC->clock().serverTime(now) - m->time, 0, 600000)));
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::AnimalEvent) {  // 0x35 / 0x2C / 0xBB
-        if (auto m = sarac::net::decodeAnimalEvent(msg); m && world)
-          world->applyAnimalEvent(m->kind, m->animal, m->station, m->value,
-                                  int(std::clamp<int64_t>(netC->clock().serverTime(now) - m->time, 0, 600000)));
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::AnimalSquareInfo) {  // 0x38 -> FUN_004a5a50
-        if (auto m = sarac::net::decodeAnimalSquareInfo(msg); m && world)
-          world->applyAnimalSquare(m->first, m->ages.data(), int(m->ages.size()));
-        continue;
-      }
-      // A265: seabed objects of others, weapon effects, docking flights
-      if (type && *type == sarac::net::MsgType::TerrainCells) {  // 0x19 (and one just taken, A265)
-        if (auto m = sarac::net::decodeTerrainCells(msg); m && world)
-          world->applyTerrainCells(m->area, m->cx, m->cz, m->radius, std::vector<long long>(m->keys.begin(), m->keys.end()));
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::WeaponEffect) {  // 0x81 / 0x8A / 0xB0
-        if (auto m = sarac::net::decodeWeaponEffect(msg); m && world) world->applyWeaponEffect(m->kind, m->station, m->value);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::Deposit) {  // 0x18 +1 / 0x19
-        if (auto m = sarac::net::decodeDeposit(msg); m && world)
-          world->applyDeposit(m->kind, m->id, m->item, sarac::net::nearestImage({float(m->pos[0]), float(m->pos[1]), float(m->pos[2])}, world->ownReport().pos),
-                              m->points, m->home);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::LauncherShot) {  // 0xAE
-        if (auto m = sarac::net::decodeLauncherShot(msg); m && world)
-          world->launcherShotFrom(m->station, m->type, m->id, m->target == netC->welcome().station, m->stealth);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::CitySaracs) {  // 0x3E / 0x3F
-        if (auto m = sarac::net::decodeCitySaracs(msg); m && world && cityLeave.waiting && m->city == cityLeave.sel) {
-          for (const auto& p : m->pos)
-            cityLeave.saracs.push_back(sarac::net::nearestImage({float(p[0]), float(p[1]), float(p[2])}, world->sub().pos));
-          if (m->last) {  // FUN_004a5b10: count checked, FUN_004c0e10 picks the gate
-            if (m->total == cityLeave.saracs.size())
-              exitGateChosen = world->chooseExitGate(cityLeave.city, cityLeave.saracs);
-            cityLeave.waiting = false;
-          }
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::DockFlight) {  // 0x21
-        if (auto m = sarac::net::decodeDockFlight(msg); m && world) world->applyDockFlight(m->inst, m->gate);
-        continue;
-      }
-      // A263: police boats
-      if (type && *type == sarac::net::MsgType::PoliceBoatState) {  // 0x28 / 0x9B / 0x29 / 0x2A
-        if (auto m = sarac::net::decodePoliceBoatState(msg); m && world) {
-          const int age = int(std::clamp<int64_t>(netC->clock().serverTime(now) - m->time, 0, 600000));
-          auto v = [](int16_t a, int16_t b, int16_t c) { return sarac::Vec3{a / 1024.0f, b / 1024.0f, c / 1024.0f}; };
-          world->applyPoliceState(m->kind, m->city, m->boat, m->state, m->target,
-                                  sarac::net::nearestImage({float(m->pos[0]), float(m->pos[1]), float(m->pos[2])},
-                                                           world->ownReport().pos),
-                                  v(m->dir[0], m->dir[1], m->dir[2]), age);
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::PoliceDestroyed) {  // 0x3A -> FUN_004a5030
-        if (auto m = sarac::net::decodePoliceDestroyed(msg); m && world)
-          world->policeDestroyed(m->city, m->boat,
-                                 int(std::clamp<int64_t>(netC->clock().serverTime(now) - m->time, 0, 600000)));
-        continue;
-      }
-      // A262: outposts
-      if (type && *type == sarac::net::MsgType::OutpostInfo) {  // 0x41 -> FUN_004a5b70
-        if (auto m = sarac::net::decodeOutpostInfo(msg); m && !m->request && world) {
-          std::vector<std::array<int, 4>> boxes;
-          std::vector<std::string> names;
-          for (const auto& p : m->platforms) {
-            boxes.push_back({p.box, p.damage, p.playerCity, p.rank});
-            names.push_back(p.name);
-          }
-          world->applyOutpostInfo(m->outpost, m->home, boxes, names);
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::OutpostBox) {  // 0x42 / 0x43 / 0x44 / 0x45
-        if (auto m = sarac::net::decodeOutpostBox(msg); m && world) {
-          const bool own = m->station == me;
-          if (m->stage == 0) {
-            world->outpostLaunch(m->outpost, m->platform, m->city, own, m->refused,
-                                 sarac::Vec3{float(m->pos[0]), float(m->pos[1]), float(m->pos[2])},
-                                 {m->dir[0], m->dir[1], m->dir[2]});
-          } else if (!m->refused) {  // 0x45 FUN_004a6040: nothing (the box is lost)
-            world->applyOutpostBox(m->outpost, m->platform, m->city, m->damage, m->playerCity, m->rank, m->name);
-          }
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::OutpostDamage) {  // 0x70 -> FUN_004a7a20
-        if (auto m = sarac::net::decodeOutpostDamage(msg); m && world)
-          if (world->applyOutpostDamage(m->outpost, m->platform, m->damage, m->destroyed) &&
-              front.currentOutpost == m->outpost && front.state() == FrontEnd::State::Department)
-            front.leaveDepartment();  // docked there: the department closes (dialog +0x6C = 0)
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::OutpostMission) {  // 0x73 / 0x75
-        if (auto m = sarac::net::decodeOutpostMission(msg); m && world) world->outpostMission(m->outpost, m->city, m->start);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::OutpostAlarm) {  // 0x8F
-        if (auto m = sarac::net::decodeOutpostAlarm(msg); m && world) world->outpostAlarm(m->outpost);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::OutpostPlayer) {  // 0x7B
-        if (auto m = sarac::net::decodeOutpostPlayer(msg); m && world)
-          world->outpostPlayer(m->outpost, m->platform, m->city, m->rank);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::TowerFire) {  // 0x5F -> FUN_004a7340 (A261)
-        if (auto m = sarac::net::decodeTowerFire(msg); m && world && m->target == me)
-          world->towerFire(m->refinery, m->place, m->upgrades);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::PoliceFire) {  // own: the server's police shot
-        if (auto m = sarac::net::decodePoliceFire(msg); m && world && m->target == me) {
-          const sarac::Vec3 p = sarac::net::nearestImage({float(m->pos[0]), float(m->pos[1]), float(m->pos[2])},
-                                                         world->ownReport().pos);
-          world->policeFire(m->city, m->boat, p, sarac::Vec3{m->dir[0] / 1024.0f, m->dir[1] / 1024.0f, m->dir[2] / 1024.0f});
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::TowerKill) {  // 0x8D -> FUN_004a8890: kills + 1
-        if (auto m = sarac::net::decodeTowerKill(msg); m && world) world->towerKilledPlayer();
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::RefineryUpgradePrices) {  // 0x83 -> FUN_004a82e0
-        if (auto m = sarac::net::decodeRefineryUpgradePrices(msg)) {
-          const bool own = world && m->refinery < world->refineries().refineries.size() &&
-                           world->refineries().refineries[m->refinery].state == 1;
-          std::array<int, 6> p{};
-          for (int i = 0; i < 6; ++i) p[size_t(i)] = m->prices[size_t(i)];
-          front.upgradePricesReceived(m->refinery, p, own);
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::RefineryName) {  // 0xA3 -> FUN_004a8e30 -> camera dialog event 0x17
-        if (auto m = sarac::net::decodeRefineryName(msg); m && world && netCamName.first == m->refinery) {
-          if (m->result == 0) {  // FUN_004d7b30 0x17 param 0: the camera is made (the name came with RefineryState)
-            world->addCamera(netCamName.second);
-          } else if (m->result == 1) {  // FUN_004d96e0: the name is taken
-            char line[160];
-            std::snprintf(line, sizeof line, front.catalog().text(389).c_str(), netCamName.second.c_str());
-            world->showNetMessage(line);
-          } else {  // not the owner: DLG_G_OK with text 625
-            world->showNetMessage(front.catalog().text(625));
-          }
-          front.setCameras(front.player.cameras);
-          netCamName = {-1, {}};
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::MoneyTransfer) {  // 0x25 kind 1 FUN_004a49a0 / 0x24 FUN_004efb10
-        if (auto m = sarac::net::decodeMoneyTransfer(msg)) front.transferResult(m->result, m->amount, m->name);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::Camera) {  // 0x9E at the login
-        if (auto m = sarac::net::decodeCamera(msg); m && m->kind == 2) {
-          front.player.cameras.clear();  // online the server's list (A257)
-          for (const auto& e : m->cameras) front.player.cameras.push_back(sarac::net::fromCameraEntry(e));
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::UpgradeLicence) {  // 0x88 / login data -> FUN_00516560
-        if (auto m = sarac::net::decodeUpgradeLicence(msg)) front.setLicences(m->bits);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::RefineryMailbox) {  // 0x63 -> FUN_004a7500
-        if (auto m = sarac::net::decodeRefineryMailbox(msg); m && !m->request) {
-          std::vector<FrontEnd::MailLine> lines;
-          for (const auto& l : m->lines) lines.push_back({l.time, l.name, l.text});
-          front.mailboxReceived(m->refinery, lines);
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::RefineryAlarm) {  // 0x8E -> FUN_004a88a0
-        if (auto m = sarac::net::decodeRefineryAlarm(msg); m && world) world->refineryAttacked(m->refinery);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::RefineryRepair) continue;  // 0x64 echo / 0x65 / 0x67: the state follows
-      if (type && *type == sarac::net::MsgType::TransportInfo) {  // 0x6A / 0x69 / 0x6E / 0x9F / 0x6C / 0x78
-        auto m = sarac::net::decodeTransportInfo(msg);
-        if (!m || !world) continue;
-        if (m->kind <= 1) {  // FUN_004a76e0 / FUN_004a7660 -> FUN_00552960
-          const bool fresh = world->startTransportNet(m->id, m->refinery, m->city, m->ageMs, (m->flags & 0x40) != 0);
-          const auto& refs = world->refineries().refineries;
-          if (fresh && m->kind == 0 && m->refinery < refs.size()) {
-            const sarac::Refinery& rf = refs[m->refinery];
-            auto fmt = [](std::string f, const std::string& a) {
-              if (const auto p = f.find("%s"); p != std::string::npos) f.replace(p, 2, a);
-              return f;
-            };
-            // text 390 (map square) to the players of the target city or of the refinery's city (Refinery_OwnerCity
-            // FUN_00517520: own -> Player +0x3C1, other player / city -> +0x5C; asm 0x4a7727..0x4a7740)
-            const int refCity = rf.state == 1 ? front.homeCity : rf.state == 2 || rf.state == 3 ? rf.ownerCity : -1;
-            if (m->city == front.homeCity || refCity == front.homeCity) {
-              const std::string sq = world->mapSquare(float(rf.x), float(rf.z));
-              char buf[256];
-              std::snprintf(buf, sizeof buf, front.catalog().text(390).c_str(), world->cityNameBySel(m->city).c_str(),
-                            sq.size() > 0 ? sq[0] : ' ', sq.size() > 1 ? sq[1] - '0' : 0, sq.size() > 2 ? sq[2] - '0' : 0);
-              world->showNetMessage(buf);
-            }
-            if ((m->flags & 0x60) == 0x60)  // the owner's automatic transport: texts 342 / 343 for 5000 ms (afterwards)
-              world->showNetMessage(fmt(front.catalog().text(342), world->cityNameBySel(m->city)) + " " +
-                                    fmt(front.catalog().text(343), rf.name));
-          }
-        } else if (m->kind == 2) {  // 0x6E FUN_004a79f0 -> FUN_00552bd0: the way time back (0x6F)
-          if (const int ms = world->transportWayMs(m->id); ms > 0)
-            netC->send(sarac::net::encode(sarac::net::TransportReport{1, m->id, 0, 0, ms, 0}), sarac::net::Delivery::Reliable);
-        } else if (m->kind == 3) {
-          world->transportAttacked(m->id);
-        } else {
-          world->transportDestroyedNet(m->id, m->goods);
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::RefineryBox) {  // 0x50 / 0x52 -> FUN_004a6770 / FUN_004a6a10
-        if (auto m = sarac::net::decodeRefineryBox(msg); m && m->refused && world)
-          world->refineryBoxRefused(m->refinery, m->place, m->level);
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::Score) {  // 0x91: the server's score (Player +0x3C4)
-        if (auto m = sarac::net::decodeScore(msg)) front.player.points = m->score;
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::Money) {  // 0x25 FUN_004a49a0 / 0xA5 FUN_004a8e70
-        if (auto m = sarac::net::decodeMoney(msg)) {
-          front.moneyReceived(m->source, m->kind, m->amount, m->time, m->name);
-          // FUN_004a49a0 case 5: at sea (DAT_005dbd44 == 0) the salary box 669/670 for 3000 ms (FUN_0043a880)
-          if (m->source == 0x25 && m->kind == 5 && world && front.state() == sarac::FrontEnd::State::World)
-            world->showNetMessage(front.catalog().text(669) + "\n" + front.catalog().text(670));
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::CityMission) {  // 0x72 FUN_004a7ae0 / 0x74 FUN_004a7b50
-        if (auto m = sarac::net::decodeCityMission(msg)) {
-          if (m->done) sarac::removeMission(m->city, m->item);
-          else sarac::setMission({m->city, m->item, m->price, m->amount});
-          if (world) world->radioMut().refreshNews();  // Radio_RefreshNews FUN_0041f9f0: text 259 of the city news
-        }
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::CityInfo) {  // original 0x0E -> FUN_004a80e0 (city +0x160 / +0x164)
-        if (auto c = sarac::net::decodeCityInfo(msg))
-          for (int k = 1; k <= 4; ++k) front.cityMembers[k] = c->members[k];
-        continue;
-      }
-      if (type && *type == sarac::net::MsgType::CargoState) {  // original 0x04 -> FUN_004a47e0
-        if (auto c = sarac::net::decodeCargoState(msg)) {
-          if (int(c->shipClass) != front.player.shipClass) {
-            front.player.shipClass = c->shipClass;
-            front.loadShip();
-          }
-          const sarac::inv::Items items = sarac::net::fromCargo(*c);
-          if (sarac::inv::apply(front.player, front.catalog(), items)) {
-            front.player.credits = c->credits;
-            // the server's ship parts (none known yet: the own ones are reported with the next change)
-            if (c->hasShip && !sarac::inv::applyShip(front.player, front.catalog(), sarac::net::fromShipEntries(c->ship)))
-              std::fprintf(stderr, "net: server ship parts do not fit the ship\n");
-            netShipLast = c->hasShip ? sarac::inv::shipOf(front.player) : sarac::inv::Ship{};
-            netCargoLast = sarac::inv::itemsOf(front.player);
-            netCreditsLast = front.player.credits;
-            netClassLast = front.player.shipClass;
-            netCargoReady = true;
-          } else {
-            std::fprintf(stderr, "net: server inventory does not fit the cargo space\n");
-          }
-        }
-        continue;
-      }
-      if (!type || !world) continue;
-      if (*type == sarac::net::MsgType::HitsTaken) {
-        if (auto h = sarac::net::decodeHits(msg, true)) {
-          if (atSea)
-            for (const auto& e : h->entries) world->applyRemoteHit(h->station, netC->peerName(h->station), e.kind, e.value, e.amount);
-          netHitsApplied = std::max(netHitsApplied, h->seq);  // confirmed with the next cargo report
-        }
-      } else if (*type == sarac::net::MsgType::KillNotice) {
-        if (auto n = sarac::net::decodeKillNotice(msg)) {
-          // texts 40 "hat Dich zerstört", 41 "Du bist abgestürzt", 150 "Du tötetest"; third parties: own wording (A211)
-          std::string t;
-          if (n->victim == me) t = n->shooter ? n->shooterName + " " + world->text(40)
-                                              : n->cause == 0x0E || n->cause == 0x12 ? world->text(41) : std::string();
-          else if (n->shooter == me) t = world->text(150) + " " + n->victimName;
-          else if (n->shooter) t = n->shooterName + " hat " + n->victimName + " zerst\xF6rt";
-          else if (n->cause >= 0x0E) t = n->victimName + " wurde zerst\xF6rt";
-          if (!t.empty()) world->showNetMessage(t);
-          const auto peer = netC->peers().find(n->shooter);  // the shooter's team: his record +0x2BC (city)
-          if (n->victim == me && atSea) world->serverDestroyed();  // the server's damage book destroyed it
-          world->noteKillNotice(n->cause, n->shooter != 0, n->shooter == me, n->victim == me,
-                                peer == netC->peers().end() ? 0 : int(peer->second.city));
-        }
-      } else if (*type == sarac::net::MsgType::WeaponEnded) {
-        if (auto e = sarac::net::decodeWeaponEnded(msg); e && atSea)  // original 0x0F -> FUN_004a3290
-          world->remoteWeaponEnded(e->station, e->type, e->id,
-                                   sarac::net::nearestImage({float(e->pos[0]), float(e->pos[1]), float(e->pos[2])},
-                                                            world->ownReport().pos));
-      } else if (*type == sarac::net::MsgType::Mines) {  // the server's mines in sight (A216)
-        if (auto l = sarac::net::decodeMineList(msg)) {  // also in the city: the server does not repeat them
-          std::vector<World::ServerMine> ms;
-          for (const auto& e : l->mines)
-            ms.push_back({e.id, e.owner, e.kind,
-                          sarac::net::nearestImage({float(e.pos[0]), float(e.pos[1]), float(e.pos[2])},
-                                                   world->ownReport().pos),
-                          (e.flags & sarac::net::MineManual) != 0, (e.flags & sarac::net::MineStealth) != 0,
-                          (e.flags & sarac::net::MineFixed) != 0});
-          world->applyServerMines(ms);
-        }
-      } else if (*type == sarac::net::MsgType::MineGone) {
-        if (auto g = sarac::net::decodeMineGone(msg))
-          world->serverMineGone(g->id,
-                                sarac::net::nearestImage({float(g->pos[0]), float(g->pos[1]), float(g->pos[2])},
-                                                         world->ownReport().pos),
-                                g->exploded);
-      } else if (*type == sarac::net::MsgType::DockRequest) {  // 0x1C -> FUN_004c0130
-        if (auto d = sarac::net::decodeDockRequest(msg); d && atSea) {
-          const Vec3 p = sarac::net::nearestImage({float(d->pos[0]), float(d->pos[1]), float(d->pos[2])},
-                                                  world->ownReport().pos);
-          sarac::DockPose pose;
-          pose.pos[0] = int(p.x);
-          pose.pos[1] = int(p.y);
-          pose.pos[2] = int(p.z);
-          for (int k = 0; k < 3; ++k) {
-            pose.fwd[k] = d->fwd[k];
-            pose.up[k] = d->up[k];
-          }
-          world->dockRequestFrom(d->station, pose);
-        }
-      } else if (*type == sarac::net::MsgType::DockAccept) {  // 0x1D -> FUN_004c0610
-        if (auto d = sarac::net::decodeDockAccept(msg); d && atSea) world->dockAcceptFrom(d->station);
-      } else if (*type == sarac::net::MsgType::DockRelease) {  // 0xB8 -> FUN_004aa570
-        if (auto d = sarac::net::decodeDockRelease(msg); d && atSea) world->dockReleaseFrom(d->station);
-      } else if (*type == sarac::net::MsgType::TowRequest) {  // 0xA7 -> FUN_004a8ef0
-        if (auto d = sarac::net::decodeTowRequest(msg); d && atSea) world->towRequestFrom(d->station);
-      } else if (*type == sarac::net::MsgType::TowAnswer) {  // 0xA8 FUN_004a8f80 / 0xA9 FUN_004a8ff0
-        if (auto d = sarac::net::decodeTowAnswer(msg); d && atSea) world->towAnswerFrom(d->station, d->accept);
-      } else if (*type == sarac::net::MsgType::CityEntered) {  // 0x01 exit code 3 -> FUN_004a33c0
-        if (auto d = sarac::net::decodeCityEntered(msg); d && atSea) {
-          world->cityEnteredBy(d->station, d->city);
-          world->ownerLeft(d->station);  // A215: 0x01 -> his copies end (torpedo copies explode)
-        }
-      } else if (*type == sarac::net::MsgType::TowRelease) {  // 0x2D -> FUN_004a5120
-        if (auto d = sarac::net::decodeTowRelease(msg); d && atSea) world->towReleaseFrom(d->station);
-      } else if (*type == sarac::net::MsgType::ChatRelay) {  // 0x08 -> Chat_AddMessage FUN_0041c740 (sender station)
-        if (auto c = sarac::net::decodeChatRelay(msg); c && world) {
-          world->radioReceive(c->channel, c->name, c->text, c->station);
-          front.radioRefresh();  // radio screen open: FUN_004e7180 on every new message
-          front.tradeRefresh();  // trade dialog open: FUN_004ed820(1000, 1000) from Chat_AddMessage (0x41c9d3)
-        }
-      } else if (*type == sarac::net::MsgType::Trade) {  // 0x2F..0x34 -> FUN_004a58d0..FUN_004a59c0 (React6)
-        if (auto t = sarac::net::decodeTrade(msg); t && world && t->station == world->trade().partner()) {
-          const auto& e = t->item;
-          world->trade().receive(front.player, {t->kind, t->answer, t->amount,
-                                                {e.bay, e.id, e.state, e.fill, e.ammo, e.damage, e.upgrades, e.packed}},
-                                 int64_t(SDL_GetTicks()));
-        }
-      } else if (*type == sarac::net::MsgType::ChatPrivate) {  // 0x17 -> FUN_004a4260 -> FUN_0041ebb0
-        if (auto c = sarac::net::decodeChatPrivate(msg); c && world) {
-          // FUN_0041ebb0 (A237): "a dialog is open" = any front-end screen but the cockpit; at sea = not in a
-          // city (+0x3CC); at an outpost (+0x3CD) every invitation is refused with kind 2
-          front.setPrivateChat(&world->radioMut(), &world->privateChat());
-          world->privateChat().receive(c->station, c->kind, c->room, c->name, int64_t(SDL_GetTicks()),
-                                       front.privateDialogOpen(), world->jammed(), front.radioAtSea(),
-                                       front.radioAtOutpost());
-          front.radioRefresh();
-        }
-      } else if (*type == sarac::net::MsgType::ChatMember) {  // 0xB1 / 0xB2 -> FUN_004a9230 / FUN_004a92a0
-        if (auto c = sarac::net::decodeChatMember(msg); c && world) {
-          world->privateMember(c->station, c->name, c->joined != 0);
-          front.radioRefresh();
-        }
-      } else if (*type == sarac::net::MsgType::ChatFound) {  // 0xB4 -> FUN_004a9310 -> event 0x2A (station)
-        if (auto c = sarac::net::decodeChatFound(msg)) front.radioSearchAnswer(c->station, false);
-      } else if (*type == sarac::net::MsgType::ChatNotFound) {  // 0xB5 -> FUN_004a9360 -> event 0x2A (0)
-        if (auto c = sarac::net::decodeChatNotFound(msg)) front.radioSearchAnswer(0, c->busy != 0);
-      } else if (*type == sarac::net::MsgType::ScoreList) {  // 0x23 answer + 0x11 kind 0 -> FUN_004c4c10
-        if (auto l = sarac::net::decodeScoreList(msg)) {
-          std::vector<FrontEnd::ScoreEntry> e;
-          for (const auto& x : l->entries) e.push_back({x.name, x.rank, x.kills, x.downed, x.crashes, x.points});
-          front.scoresReceived(e);
-        }
-      } else if (*type == sarac::net::MsgType::TeamScores) {
-        if (auto s = sarac::net::decodeTeamScores(msg)) {  // 0x7E -> city +0x170/+0x174/+0x178 (Socrates mode 6)
-          std::array<std::array<int, 3>, 4> t{};
-          for (int k = 0; k < 4; ++k) t[size_t(k)] = {s->team[k].kills, s->team[k].losses, s->team[k].crashes};
-          world->setTeamScores(t);
-        }
-      }
-    }
-    if (world && netC->state() == Client::State::Online) {
-      // combat game (team combat 1 / free for all 2): arena from the server, start at a random free place in it
-      // (Game_StartMode FUN_00475350, FUN_004a8110 -> FUN_00422460, FUN_004c0f00); docs/gameplay/24_multiplayer.md
-      if (const auto& gi = netC->gameInfo(); (gi.gameMode == 1 || gi.gameMode == 2) && gi.dx > 0 && !world->combat()) {
-        world->setCombatArena(gi.x0, gi.z0, gi.dx, gi.dz);
-        world->setCombatWars(gi.gameMode, world->homeSelId());
-        world->placeInArena();
-      }
-      // Net_SendDestroyed FUN_004ab7e0: exit code from the shooter and the damage type of the destroying hit
-      uint16_t shooter = 0;
-      if (int type = 10; world->takeDestroyedReport(shooter, type))
-        netC->send(sarac::net::encode(sarac::net::destroyedReport(shooter == me ? 0 : shooter, type)),
-                   sarac::net::Delivery::Reliable);
-      // FUN_004ab7e0 case 0x11: 0x8D for a tower of another player's refinery (OpenSARAC after the destruction: the
-      // server checks it against that)
-      if (int tr = -1; world->takeTowerKill(tr) && tr >= 0 && tr < 256)
-        netC->send(sarac::net::encode(sarac::net::TowerKill{uint8_t(tr), 0}), sarac::net::Delivery::Reliable);
-      std::map<uint16_t, sarac::net::Hits> out;
-      for (const auto& h : world->takeRemoteHits()) {
-        auto& b = out[h.station];
-        b.station = h.station;
-        b.entries.push_back({uint8_t(h.kind), uint8_t(h.origin), uint8_t(h.zone), uint8_t(h.amount)});
-        if (b.entries.size() == sarac::net::kMaxHitEntries) {
-          netC->send(sarac::net::encode(b, false), sarac::net::Delivery::Reliable);
-          b.entries.clear();
-        }
-      }
-      for (auto& [st, b] : out)
-        if (!b.entries.empty()) netC->send(sarac::net::encode(b, false), sarac::net::Delivery::Reliable);
-      // environment damage the world dealt to the own SARAC, for the server's damage book - after
-      // the ram hits (an own ram damage follows the server's acceptance of the ram)
-      for (const auto& e : world->takeEnvHits())
-        netC->send(sarac::net::encode(sarac::net::EnvHit{uint8_t(e.source), uint8_t(e.ref), uint8_t(e.kind),
-                                                         uint8_t(e.zone), uint8_t(std::clamp(e.amount, 0, 255))}),
-                   sarac::net::Delivery::Reliable);
-      world->setNetMines(true);  // the server owns the mines while online (A216)
-      for (const World::MineLaunch& l : world->takeMinesLaid()) {
-        sarac::net::MineLay m;
-        m.kind = uint8_t(l.kind);
-        m.pos[0] = sarac::net::wrapWorld(l.pos.x);
-        m.pos[1] = int32_t(std::lround(l.pos.y));
-        m.pos[2] = sarac::net::wrapWorld(l.pos.z);
-        m.yaw = sarac::net::packAngle(l.yaw);
-        m.hspeed = uint16_t(std::clamp(l.hspeed, 0, 65535));
-        m.damage = uint8_t(std::clamp(l.damage, 0, 255));
-        m.flags = uint8_t((l.manual ? sarac::net::MineManual : 0) | (l.smart ? sarac::net::MineSmart : 0) |
-                          (l.stealth ? sarac::net::MineStealth : 0));
-        netC->send(sarac::net::encode(m), sarac::net::Delivery::Reliable);
-      }
-      if (world->takeMineIgnite()) netC->send(sarac::net::encodeMineIgnite(), sarac::net::Delivery::Reliable);
-      for (const World::DockMessage& d : world->takeDockMessages()) {  // 0x1C / 0x1D / 0xB8
-        if (d.kind == 0) {
-          sarac::net::DockRequest r;
-          r.station = d.station;
-          r.pos[0] = sarac::net::wrapWorld(float(d.pose.pos[0]));
-          r.pos[1] = d.pose.pos[1];
-          r.pos[2] = sarac::net::wrapWorld(float(d.pose.pos[2]));
-          for (int k = 0; k < 3; ++k) {
-            r.fwd[k] = int16_t(std::clamp(d.pose.fwd[k], -1024, 1024));
-            r.up[k] = int16_t(std::clamp(d.pose.up[k], -1024, 1024));
-          }
-          netC->send(sarac::net::encode(r), sarac::net::Delivery::Reliable);
-        } else if (d.kind == 1) {
-          netC->send(sarac::net::encode(sarac::net::DockAccept{d.station}), sarac::net::Delivery::Reliable);
-        } else {
-          netC->send(sarac::net::encode(sarac::net::DockRelease{d.station}), sarac::net::Delivery::Reliable);
-        }
-      }
-      for (const World::TowMessage& t : world->takeTowMessages()) {  // 0xA7 / 0xA8 / 0xA9 / 0x2D
-        if (t.kind == 0) netC->send(sarac::net::encode(sarac::net::TowRequest{t.station}), sarac::net::Delivery::Reliable);
-        else if (t.kind == 3) netC->send(sarac::net::encode(sarac::net::TowRelease{t.station}), sarac::net::Delivery::Reliable);
-        else netC->send(sarac::net::encode(sarac::net::TowAnswer{t.station, t.kind == 1}), sarac::net::Delivery::Reliable);
-      }
-      for (const auto& k : world->takePickups())  // before the cargo that holds the object
-        netC->send(sarac::net::encode(sarac::net::Pickup{k.key, int16_t(k.item)}), sarac::net::Delivery::Reliable);
-      for (const auto& r : world->takeTransportReports())  // 0x6B / 0x99 / 0x7A
-        netC->send(sarac::net::encode(sarac::net::TransportReport{uint8_t(r.kind), r.id, 0, 0, r.value, r.mine}),
-                   sarac::net::Delivery::Reliable);
-      if (!netTransportsAsked) {  // 0x68 FUN_004ad150: the ships in flight for this world
-        netTransportsAsked = true;
-        netC->send(sarac::net::encode(sarac::net::TransportReport{5, 0, 0, 0, 0, 0}), sarac::net::Delivery::Reliable);
-      }
-      for (const WeaponGone& g : world->takeWeaponsGone()) {  // original 0x0F (FUN_004ac130)
-        sarac::net::WeaponEnded e{0, g.type, g.id, {sarac::net::wrapWorld(g.pos.x), int32_t(std::lround(g.pos.y)),
-                                                    sarac::net::wrapWorld(g.pos.z)}};
-        netC->send(sarac::net::encode(e), sarac::net::Delivery::Reliable);
-      }
-      world->setNetChat(true);
-      world->setRadioInCity(!front.radioAtSea());  // DAT_005dbd44: the city screens incl. the agents' room
-      for (int k = 0; k < 6; ++k)  // FUN_0041c390 / FUN_0041e9a0 / FUN_0041ebb0 6/7 -> FUN_004ac2a0: 0x16 if changed
-        if (world->radio().slotChannel(k) != netChatSlots[size_t(k)]) {
-          netChatSlots[size_t(k)] = world->radio().slotChannel(k);
-          netC->send(sarac::net::encode(sarac::net::ChatChannel{uint8_t(k), uint16_t(netChatSlots[size_t(k)])}),
-                     sarac::net::Delivery::Reliable);
-        }
-      for (const auto& [ch, text] : world->takeRadioOut())  // FUN_004ac240: 0x08
-        netC->send(sarac::net::encode(sarac::net::ChatSay{uint16_t(ch), text}), sarac::net::Delivery::Reliable);
-      {  // trade with the docked partner: 0x2F..0x34 out (before the cargo report, so the server knows the answer first)
-        sarac::Trade& tr = world->trade();
-        tr.tick(int64_t(SDL_GetTicks()));
-        for (const auto& o : tr.takeOut())
-          netC->send(sarac::net::encode(sarac::net::Trade{uint16_t(tr.partner()), uint8_t(o.kind), uint8_t(o.answer),
-                                                         o.amount, sarac::net::toCargo(0, 0, {o.item}).items[0]}),
-                     sarac::net::Delivery::Reliable);
-        // mode 0x4002 (Player_DockRequested / the accepted request): the trade dialog opens; undocked: it closes
-        if (tr.isOpen() && !front.tradeScreen() && front.state() == FrontEnd::State::World) {
-          FrontEnd::TradeLink l;
-          l.trade = &tr;
-          if (const sarac::Radio::Person* p = world->radio().person(tr.partner())) l.partnerName = p->name;
-          l.lines = [&] { return world->tradeLines(); };
-          l.say = [&](const std::string& t) { world->tradeSay(t); };
-          l.undock = [&] { if (world->dockingDevice()) world->toggleDockingDevice(false); };
-          l.now = [] { return int64_t(SDL_GetTicks()); };
-          front.openTradeAtSea(l);
-        } else if (!tr.isOpen() && front.tradeScreen()) {
-          front.leaveSeaCargo();
-        } else if (front.tradeScreen() && tr.takeChanged()) {
-          front.tradeRefresh();
-        }
-      }
-      {  // private chat: timer (FUN_0041f010), 0x17 out (FUN_004ac2d0), cockpit messages (FUN_0043a880)
-        sarac::PrivateChat& pc = world->privateChat();
-        pc.tick(int64_t(SDL_GetTicks()));
-        for (const auto& o : pc.takeOut())
-          netC->send(sarac::net::encode(sarac::net::ChatPrivate{uint16_t(o.station), uint8_t(o.kind), uint16_t(o.room), {}}),
-                     sarac::net::Delivery::Reliable);
-        const auto n = pc.takeNotice();
-        if (!n.text.empty()) {
-          if (n.ms > 0) showMsg(n.text, uint64_t(n.ms), false);
-          else if (front.privateDialogOpen()) front.showOkBox(n.text);  // FUN_004797e0 over the open dialog
-        }
-        if (!pc.cockpitQuestion() && worldMsgQuestion) { worldMsg.clear(); worldMsgQuestion = false; }
-        if (pc.cockpitQuestion()) worldMsgQuestion = true;
-        front.radioPrivatePoll();
-      }
-      // persons of the radio: the original asks with 0x10 for a new one (FUN_0041c620 -> FUN_004ab6c0) and enters the
-      // answer 0x11 (bit 1) with FUN_0041c440; here the PlayerInfo of every station is known already (A234)
-      {
-        std::vector<std::tuple<int, std::string, int, int>> upd;
-        for (const auto& p : world->radio().persons()) {
-          if (p.id <= 0 || p.id >= Radio::kSavedId) continue;
-          auto it = netC->peers().find(uint16_t(p.id));
-          if (it == netC->peers().end()) continue;
-          if (p.name != it->second.name || p.city != it->second.city || p.rank != it->second.rank)
-            upd.emplace_back(p.id, it->second.name, it->second.city, it->second.rank);
-        }
-        for (const auto& [id, n, c, r] : upd) world->radioMut().setPersonInfo(id, n, c, r);
-        if (!upd.empty()) front.radioRefresh();
-      }
-    }
-    if (netC->state() == Client::State::Online) {  // city joined: exit code 3 before the cargo with the new credits
-      for (int c : front.cityJoins)
-        if (c >= 1 && c <= 4)
-          netC->send(sarac::net::encode(sarac::net::Destroyed{0, sarac::net::CauseJoinCity, uint8_t(c)}),
-                     sarac::net::Delivery::Reliable);
-      front.cityJoins.clear();
-      for (const auto& c : front.cityTrades) {  // original 0x20 right after the trade, before the cargo report
-        sarac::net::CityTrade m;
-        m.kind = uint8_t(c.t.kind);
-        m.city = uint8_t(c.city);
-        for (int k = 0; k < 4; ++k) m.parts[size_t(k)] = c.t.parts[size_t(k)];
-        m.item = int16_t(c.t.item);
-        m.slot = int16_t(c.t.slot);
-        m.ammo = int16_t(c.t.ammo);
-        m.fill = c.t.fill;
-        m.amount = c.t.amount;
-        m.price = c.t.price;
-        m.outpost = uint8_t(std::clamp(c.outpost, 0, 12));  // byte 3 bits 4..7
-        if (m.city >= 1 && m.city <= 6) netC->send(sarac::net::encode(m), sarac::net::Delivery::Reliable);
-      }
-      if (world)  // 0x4F / 0x51 / 0x53 (FUN_004acdd0 / FUN_004ace30 / FUN_004acea0), before the cargo report
-        for (const auto& q : world->takeRefineryNet()) {
-          if (q.refinery < 0 || q.refinery > 255 || q.place < 0 || q.place > 255) continue;
-          if (q.kind == 3)  // 0x64 / 0x66 (FUN_004ad0f0 / FUN_004ad120)
-            netC->send(sarac::net::encode(sarac::net::RefineryRepair{uint8_t(q.refinery), uint8_t(q.place), 0}),
-                       sarac::net::Delivery::Reliable);
-          else if (q.kind == 2)
-            netC->send(sarac::net::encode(sarac::net::RefineryDamage{uint8_t(q.refinery), uint8_t(q.place),
-                                                                      uint8_t(std::clamp(q.damage, 1, 255))}),
-                       sarac::net::Delivery::Reliable);
-          else
-            netC->send(sarac::net::encode(sarac::net::RefineryBox{uint8_t(q.refinery), uint8_t(q.place),
-                                                                   uint8_t(q.level), uint8_t(q.kind), false}),
-                       sarac::net::Delivery::Reliable);
-        }
-      for (const auto& [r, change] : front.refineryAccountOut)  // 0x5B FUN_004aced0 (OWNERBOR, FUN_004faa50 0x2E)
-        if (r >= 0 && r < 256)
-          netC->send(sarac::net::encode(sarac::net::RefineryAccount{uint8_t(r), 0, change}), sarac::net::Delivery::Reliable);
-      front.refineryAccountOut.clear();
-      for (const auto& [r, in] : front.refineryVisits)  // 0x79 FUN_004ad2b0
-        if (r >= 0 && r < 256)
-          netC->send(sarac::net::encode(sarac::net::RefineryVisit{uint8_t(r), uint8_t(in ? 1 : 0)}), sarac::net::Delivery::Reliable);
-      front.refineryVisits.clear();
-      for (int r : front.stockRequests)  // 0x4C
-        if (r >= 0 && r < 256) {
-          sarac::net::RefineryStock q;
-          q.refinery = uint8_t(r);
-          q.request = true;
-          netC->send(sarac::net::encode(q), sarac::net::Delivery::Reliable);
-        }
-      front.stockRequests.clear();
-      for (const auto& [r, v] : front.regulatorsOut)  // 0x5D FUN_004acf00
-        if (r >= 0 && r < 256) {
-          sarac::net::RefineryRegulators q;
-          q.refinery = uint8_t(r);
-          for (int i = 0; i < 4; ++i) q.regulators[i] = int16_t(std::clamp(v[size_t(i)], -100, 999));
-          netC->send(sarac::net::encode(q), sarac::net::Delivery::Reliable);
-        }
-      front.regulatorsOut.clear();
-      for (const auto& g : front.goodsOut) {  // 0x77 FUN_004ad220 / 0x76 FUN_004ad280
-        if (g.refinery < 0 || g.refinery >= 256 || g.op.bay < 0 || g.op.bay >= 256) continue;
-        if (g.op.before != netCargoLast || g.op.creditsBefore != netCreditsLast) {  // the cargo the action starts from
-          netC->send(sarac::net::encode(sarac::net::toCargo(g.op.creditsBefore, front.player.shipClass, g.op.before)),
-                     sarac::net::Delivery::Reliable);
-          netCargoLast = g.op.before;
-          netCreditsLast = g.op.creditsBefore;
-        }
-        netC->send(sarac::net::encode(sarac::net::RefineryGoods{uint8_t(g.refinery), uint8_t(g.op.op), uint8_t(g.op.bay),
-                                                                uint8_t(g.op.all ? 1 : 0), uint16_t(std::max(g.op.item, 0)),
-                                                                int16_t(g.op.field)}),
-                   sarac::net::Delivery::Reliable);
-        netCargoLast.clear();  // the result follows with the next cargo report
-        netCreditsLast = -1;
-      }
-      front.goodsOut.clear();
-      for (const auto& [r, q] : front.queueOut)  // 0x82 FUN_004ad530
-        if (r >= 0 && r < 256) {
-          sarac::net::RefineryQueue m;
-          m.refinery = uint8_t(r);
-          for (const auto& o : q) m.orders.push_back({o.itemId, o.count, o.mask});
-          netC->send(sarac::net::encode(m), sarac::net::Delivery::Reliable);
-        }
-      front.queueOut.clear();
-      if (world)
-        for (const auto& a : world->takeAnimalNet()) {  // 0x12 / 0x14 / 0x95 / 0x13 / 0x35 / 0xBB / 0x37
-          using namespace sarac::net;
-          const int64_t t = netC->clock().serverTime(now);
-          const uint16_t id = uint16_t(std::clamp(a.animal, 0, 65535));
-          if (a.kind == 0 || a.kind == 3 || a.kind == 4 || a.kind == 10) {
-            AnimalAttack m{uint8_t(a.kind == 10 ? 5 : a.kind), id, me, t - a.ageMs};
-            m.pos[0] = wrapWorld(a.pos.x);  // the animal's pose (ask / secondary / started), the collision (end)
-            m.pos[1] = int32_t(a.pos.y);
-            m.pos[2] = wrapWorld(a.pos.z);
-            m.dir[0] = int16_t(a.dir.x);
-            m.dir[1] = int16_t(a.dir.y);
-            m.dir[2] = int16_t(a.dir.z);
-            m.reason = a.kind == 3 && a.value == 1 ? 1 : 0;
-            netC->send(encode(m), Delivery::Reliable);
-          } else if (a.kind == 5) {
-            AnimalKilled k;
-            k.animal = id;
-            k.station = me;
-            k.time = t;
-            k.pos[0] = wrapWorld(a.pos.x);
-            k.pos[1] = int32_t(a.pos.y);
-            k.pos[2] = wrapWorld(a.pos.z);
-            auto row = [](const sarac::Vec3& v, int16_t o[3]) {
-              o[0] = int16_t(std::lround(v.x * 1024));
-              o[1] = int16_t(std::lround(v.y * 1024));
-              o[2] = int16_t(std::lround(v.z * 1024));
-            };
-            row(a.dir, k.dir);
-            row(a.up, k.up);
-            k.shredded = a.shredded;
-            netC->send(encode(k), Delivery::Reliable);
-          } else if (a.kind == 6 || a.kind == 7 || a.kind == 9) {  // 0x35 / 0xBB / 0x2C
-            netC->send(encode(AnimalEvent{uint8_t(a.kind == 6 ? 0 : a.kind == 9 ? 1 : 2), id, me, uint16_t(std::clamp(a.value, 0, 65535)), t}),
-                       Delivery::Reliable);
-          } else if (a.kind == 8) {
-            netC->send(encode(AnimalSquare{id}), Delivery::Reliable);
-          }
-        }
-        if (sarac::Vec3 at; world->takeTerrainAsk(at)) {  // 0x36
-          using namespace sarac::net;
-          sarac::net::TerrainCellsRequest r;
-          r.pos[0] = wrapWorld(at.x);
-          r.pos[1] = int32_t(at.y);
-          r.pos[2] = wrapWorld(at.z);
-          netC->send(encode(r), Delivery::Reliable);
-        }
-        for (const auto& e : world->takeEffectNet())  // 0x81 / 0x8A / 0xB0 (the value is the server's)
-          netC->send(encode(sarac::net::WeaponEffect{uint8_t(e.kind), me, 0}), sarac::net::Delivery::Reliable);
-        for (const auto& l : world->takeLauncherShots()) {  // 0xAE
-          sarac::net::LauncherShot o;
-          o.station = me;
-          o.target = l.target;
-          o.type = l.type;
-          o.id = l.id;
-          o.stealth = l.stealth;
-          o.pos = {sarac::net::wrapWorld(l.pos.x), int32_t(l.pos.y), sarac::net::wrapWorld(l.pos.z)};
-          for (int k = 0; k < 3; ++k) o.dir[size_t(k)] = int16_t(std::lround((&l.dir.x)[k] * 1024));
-          netC->send(encode(o), sarac::net::Delivery::Reliable);
-        }
-        for (const auto& [inst, gate] : world->takeDockNet())  // 0x21
-          netC->send(encode(sarac::net::DockFlight{me, uint16_t(inst), uint8_t(gate)}), sarac::net::Delivery::Reliable);
-        for (const auto& p : world->takePoliceNet()) {  // 0x27 / 0x9A, 0x2B, 0x29, 0x2A, 0x39, 0x98
-          using namespace sarac::net;
-          const uint8_t c = uint8_t(p.city), b = uint8_t(p.boat);
-          if (p.kind == 0) {
-            netC->send(encode(PoliceRequest{c, uint8_t(p.mask)}), Delivery::Reliable);
-          } else if (p.kind == 1) {
-            netC->send(encode(PoliceLeave{c, b}), Delivery::Reliable);
-          } else if (p.kind <= 3) {
-            PoliceBoatState m;
-            m.kind = uint8_t(p.kind == 2 ? 1 : 2);
-            m.city = c;
-            m.boat = b;
-            m.state = uint8_t(p.kind == 2 ? 2 : 3);
-            m.target = me;
-            m.pos[0] = wrapWorld(p.pos.x);
-            m.pos[1] = int32_t(p.pos.y);
-            m.pos[2] = wrapWorld(p.pos.z);
-            m.dir[0] = int16_t(std::lround(p.dir.x * 1024));
-            m.dir[1] = int16_t(std::lround(p.dir.y * 1024));
-            m.dir[2] = int16_t(std::lround(p.dir.z * 1024));
-            m.time = netC->clock().serverTime(now);
-            netC->send(encode(m), Delivery::Reliable);
-          } else {
-            netC->send(encode(PoliceDamage{c, b, uint8_t(std::clamp(p.damage, 0, 255)), p.kind == 5, uint8_t(p.band),
-                                           p.mineId}),
-                       Delivery::Reliable);
-          }
-        }
-        for (const auto& o : world->takeOutpostNet()) {  // 0x42 / 0x44 / 0x46
-          if (o.kind == 2) {
-            netC->send(sarac::net::encode(sarac::net::OutpostDamage{uint8_t(o.outpost), uint8_t(o.platform),
-                                                                    uint8_t(std::clamp(o.damage, 0, 255)), false, 0}),
-                       sarac::net::Delivery::Reliable);
-            continue;
-          }
-          sarac::net::OutpostBox m;
-          m.outpost = uint8_t(o.outpost);
-          m.platform = uint8_t(o.platform);
-          m.city = uint8_t(o.city);
-          m.stage = uint8_t(o.kind);
-          m.damage = uint8_t(std::clamp(o.damage, 0, 255));
-          m.pos = {int32_t(o.pos.x), int32_t(o.pos.y), int32_t(o.pos.z)};
-          m.dir = {int16_t(o.dir[0]), int16_t(o.dir[1]), int16_t(o.dir[2])};
-          netC->send(sarac::net::encode(m), sarac::net::Delivery::Reliable);
-        }
-      for (const auto& [r, p] : front.upgradePricesOut)  // 0x83 FUN_004ad600
-        if (r >= 0 && r < 256) {
-          sarac::net::RefineryUpgradePrices m;
-          m.refinery = uint8_t(r);
-          for (int i = 0; i < 6; ++i) m.prices[size_t(i)] = std::clamp(p[size_t(i)], 0, sarac::net::kMaxUpgradePrice);
-          netC->send(sarac::net::encode(m), sarac::net::Delivery::Reliable);
-        }
-      front.upgradePricesOut.clear();
-      if (world)
-        for (const auto& [set, cam] : world->takeCameraNet()) {  // 0x9C / 0x9D
-          sarac::net::Camera m;
-          m.kind = set ? 0 : 1;
-          m.cameras = {sarac::net::toCameraEntry(cam)};
-          netC->send(sarac::net::encode(m), sarac::net::Delivery::Reliable);
-        }
-      for (const auto& [bits, city] : front.licenceOut)  // 0x88 with the city
-        netC->send(sarac::net::encode(sarac::net::UpgradeLicence{uint8_t(bits & 0x3F), uint8_t(std::clamp(city, 0, 6))}),
-                   sarac::net::Delivery::Reliable);
-      front.licenceOut.clear();
-      for (const auto& o : front.purchaseOut) {  // the state before the purchase, then the purchase
-        if (o.items != netCargoLast || o.ship != netShipLast || o.credits != netCreditsLast || o.shipClass != netClassLast) {
-          auto cs = sarac::net::toCargo(o.credits, o.shipClass, o.items, o.ship);
-          cs.hitsApplied = netHitsApplied;
-          netHitsSent = netHitsApplied;
-          netC->send(sarac::net::encode(cs), sarac::net::Delivery::Reliable);
-          netCargoLast = o.items;
-          netShipLast = o.ship;
-          netCreditsLast = o.credits;
-          netClassLast = o.shipClass;
-        }
-        netC->send(sarac::net::encode(sarac::net::Purchase{uint8_t(o.kind), uint8_t(std::clamp(o.city, 0, 6)),
-                                                           int16_t(o.slot), o.level, o.x, o.z}),
-                   sarac::net::Delivery::Reliable);
-      }
-      front.purchaseOut.clear();
-      for (const auto& [amount, name] : front.transferOut)  // 0x25 kind 1 FUN_004ac6e0
-        netC->send(sarac::net::encode(sarac::net::MoneyTransfer{0, amount, name.substr(0, 32)}),
-                   sarac::net::Delivery::Reliable);
-      front.transferOut.clear();
-      for (const auto& [r, city] : front.transportCalls)  // 0x6D FUN_004ad1a0
-        if (r >= 0 && r < 256 && city >= 1 && city <= 4)
-          netC->send(sarac::net::encode(sarac::net::TransportReport{0, 0, uint8_t(r), uint8_t(city), 0, 0}),
-                     sarac::net::Delivery::Reliable);
-      front.transportCalls.clear();
-      for (const auto& a : front.refineryActions)  // 0x80 FUN_004ad4e0 / 0x7D FUN_004ad4b0
-        if (a.refinery >= 0 && a.refinery < 256)
-          netC->send(sarac::net::encode(sarac::net::RefineryOwnerAction{uint8_t(a.refinery), uint8_t(a.action),
-                                                                         uint8_t(a.value ? 1 : 0)}),
-                     sarac::net::Delivery::Reliable);
-      front.refineryActions.clear();
-      for (int r : front.mailboxRequests)  // 0x62 FUN_004ad0b0
-        if (r >= 0 && r < 256) {
-          sarac::net::RefineryMailbox q;
-          q.refinery = uint8_t(r);
-          q.request = true;
-          netC->send(sarac::net::encode(q), sarac::net::Delivery::Reliable);
-        }
-      front.mailboxRequests.clear();
-      for (const auto& [r, text] : front.mailboxPosts)  // 0x61 FUN_004ad060
-        if (r >= 0 && r < 256)
-          netC->send(sarac::net::encode(sarac::net::RefineryPost{uint8_t(r), text.substr(0, 255)}), sarac::net::Delivery::Reliable);
-      front.mailboxPosts.clear();
-      for (const auto& rep : front.mailboxReports)  // 0x97 FUN_004adb20 + 0x96 FUN_004adac0
-        if (rep.refinery >= 0 && rep.refinery < 256)
-          netC->send(sarac::net::encode(sarac::net::RefineryReport{uint8_t(rep.refinery), rep.subject.substr(0, 64), rep.times}),
-                     sarac::net::Delivery::Reliable);
-      front.mailboxReports.clear();
-      for (const auto& e : netScoreEvents) netC->send(sarac::net::encode(e), sarac::net::Delivery::Reliable);
-      netScoreEvents.clear();
-      for (uint32_t h : front.salaryRequests)  // original 0x92 FUN_004ad900 (Salary_Pay FUN_004c4590)
-        if (h > 0) netC->send(sarac::net::encode(sarac::net::SalaryRequest{h}), sarac::net::Delivery::Reliable);
-    }
-    front.cityTrades.clear();
-    front.salaryRequests.clear();
-    front.online = netC->state() == Client::State::Online;
-    if (world && world->netRefineries() != front.online) world->setNetRefineries(front.online);
-    if (world && world->netDepth() != front.online) world->setNetDepth(front.online);
-    if (front.online && !sarac::pointsSink())
-      sarac::pointsSink() = [&netScoreEvents](int e, int i, bool x) {  // FUN_004ad8c0 (0x90) instead of the own sum
-        netScoreEvents.push_back(sarac::net::ScoreEvent{uint8_t(e), x, uint16_t(std::clamp(i, 0, 0xFFFF))});
-      };
-    else if (!front.online && sarac::pointsSink())
-      sarac::pointsSink() = nullptr;
-    if (netC->state() == Client::State::Online && netCargoReady && now - netCargoSentMs >= 250) {
-      // own changes go to the server (original Net_SendCargoSpace FUN_004ac4d0 at the city / exit points)
-      sarac::inv::Items items = sarac::inv::itemsOf(front.player);
-      sarac::inv::Ship ship = sarac::inv::shipOf(front.player);
-      if (items != netCargoLast || ship != netShipLast || front.player.credits != netCreditsLast ||
-          front.player.shipClass != netClassLast || netHitsApplied != netHitsSent) {
-        if (world) for (const auto& k : world->takePickups())
-          netC->send(sarac::net::encode(sarac::net::Pickup{k.key, int16_t(k.item)}), sarac::net::Delivery::Reliable);
-        auto cs = sarac::net::toCargo(front.player.credits, front.player.shipClass, items, ship);
-        cs.hitsApplied = netHitsApplied;
-        netHitsSent = netHitsApplied;
-        netC->send(sarac::net::encode(cs), sarac::net::Delivery::Reliable);
-        netCargoLast = std::move(items);
-        netShipLast = std::move(ship);
-        netCreditsLast = front.player.credits;
-        netClassLast = front.player.shipClass;
-        netCargoSentMs = now;
-      }
-    }
-    if (netC->state() != Client::State::Online || !atSea) {
-      netC->clearOwnState();
-      netHasLast = false;
-      if (world) {
-        world->setRemoteSubs({});
-        world->clearRemoteWeapons();  // only cleared: no owner left the game (0x01)
-        world->takeWeaponsGone();
-        world->setNetMines(netC->state() == Client::State::Online);
-        // online the radio stays with the server off the sea as well: the radio screen and the agents' room of a city
-        // (A54) send their lines with the next frame (0x08 FUN_004ac240)
-        if (netC->state() != Client::State::Online) {
-          world->setNetChat(false);
-          world->takeRadioOut();
-        }
-        if (netC->state() != Client::State::Online) world->clearServerMines();
-        world->takeMinesLaid();
-        world->takeMineIgnite();
-        world->takeDockMessages();
-        world->takeTowMessages();
-        if (netC->state() != Client::State::Online) world->takePickups();
-        world->takeTransportReports();
-      }
-      netTransportsAsked = false;
-      return;
-    }
-    RemoteReport own = world->ownReport();
-    // a jump (teleporter, dock exit, respawn) is reported as such; the server accepts it without the speed check (A208)
-    const Vec3 d = own.pos - netLastPos;
-    if (netPlaced ||
-        (netHasLast && std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) > 5000.0f * float(now - netLastMs) / 1000.0f + 2000.0f))
-      own.teleported = true;
-    netPlaced = false;
-    netLastPos = own.pos;
-    netLastMs = now;
-    netHasLast = true;
-    {
-      sarac::net::SubState ss = sarac::net::toSubState(own);
-      const int64_t t = netC->clock().serverTime(now);
-      for (const auto& e : world->policeEscorts()) {  // stepInfo 0x40 (FUN_00470ba0)
-        sarac::net::PoliceEscort pe;
-        pe.city = uint8_t(e.city);
-        pe.boat = uint8_t(e.boat);
-        pe.pos[0] = sarac::net::wrapWorld(e.pos.x);
-        pe.pos[1] = int32_t(e.pos.y);
-        pe.pos[2] = sarac::net::wrapWorld(e.pos.z);
-        pe.dir[0] = int16_t(std::lround(e.dir.x * 1024));
-        pe.dir[1] = int16_t(std::lround(e.dir.y * 1024));
-        pe.dir[2] = int16_t(std::lround(e.dir.z * 1024));
-        pe.time = t;
-        ss.escorts.push_back(pe);
-      }
-      netC->setOwnState(ss);
-    }
-    if (auto c = netC->takeCorrection())  // the server has the last word: back to the last accepted state
-      world->setSubWorldPose(float(c->pos[0]), float(c->pos[1]), float(c->pos[2]), sarac::net::unpackAngle(c->yaw));
-    netC->pruneOthers(now);
-    const int64_t netNow = netC->clock().serverTime(now);
-    for (const auto& [st, o] : netC->others()) remotes.report(sarac::net::toReport(st, o.state), netNow);
-    // FUN_00526660: each 20 ms step corrected by the ground / ceiling where the previous one left the proxy (A209)
-    for (const World::ProxyLift& l : world->takeProxyLifts()) remotes.lift(l.station, float(l.dy));  // A223
-    remotes.update(netNow, RemoteSubs::kDropMs, [&](const sarac::RemoteReport& r, const sarac::Vec3& p) {
-      return world->remoteGroundStep(r.shipClass, r.yaw, r.pitch, r.roll, p);
-    });
-    std::vector<RemoteSubs::View> views = remotes.views();
-    for (auto& v : views) {
-      v.pos = sarac::net::nearestImage(v.pos, own.pos);
-      if (auto p = netC->peers().find(v.station); p != netC->peers().end())
-        sarac::setProxyInfo(v, p->second.name, p->second.city, p->second.rank, p->second.cityFlags,
-                            p->second.beaconFlags);
-    }
-    world->setRemoteSubs(views);
-    world->setOwnStation(netC->welcome().station);
-    std::vector<World::RemoteWeapons> weapons;  // stepInfo copies of the stations still reporting
-    for (const auto& [st, o] : netC->others()) {
-      World::RemoteWeapons w{st, o.state.netTime, int(std::clamp<int64_t>(netNow - o.state.netTime, 0, 3000)), {}};
-      for (const auto& e : o.state.weapons) {
-        WeaponStep step = sarac::net::toStep(e);
-        step.pos = sarac::net::nearestImage(step.pos, own.pos);
-        w.steps.push_back(step);
-      }
-      w.kingpin = sarac::net::toReport(st, o.state).kingpin;  // entry 0xFF: hangs at the owner, no position
-      weapons.push_back(std::move(w));
-      for (const auto& e : o.state.escorts) {  // stepInfo 0x40 -> FUN_00470b50
-        const sarac::Vec3 p = sarac::net::nearestImage({float(e.pos[0]), float(e.pos[1]), float(e.pos[2])}, own.pos);
-        world->policeEscort(st, e.city, e.boat, p, {e.dir[0] / 1024.0f, e.dir[1] / 1024.0f, e.dir[2] / 1024.0f},
-                            int(std::clamp<int64_t>(netNow - e.time, 0, 600000)));
-      }
-    }
-    world->syncRemoteWeapons(weapons);
-    // A215: 0x01 for a station that left the game (PlayerInfo without a name): its copies end, the torpedo
-    // copies with their explosion (FUN_004a33c0); a station only out of sight keeps its copies flying
-    std::vector<uint16_t> left;
-    for (const auto& c : world->weaponCopies())
-      if (!netC->peers().count(c.station) && std::find(left.begin(), left.end(), c.station) == left.end())
-        left.push_back(c.station);
-    for (uint16_t st : left) world->ownerLeft(st);
-  };
+  }
   bool running = true;
   while (running) {
+    if (front.graphics.screen != appliedScreen) {  // A316: chosen in the graphics options (Abbrechen takes it back)
+      appliedScreen = front.graphics.screen;
+      if (const auto s = screen::parse(appliedScreen.empty() ? "640x480" : appliedScreen)) applyScreen(*s);
+    }
     SDL_Event ev;
-    pollJoystick();
-    front.joyRaw = joyRaw;
+    joy.poll();
+    front.joyRaw = joy.raw();
     front.calibFrame();
     while (SDL_PollEvent(&ev)) {
       if (ev.type == SDL_EVENT_QUIT) running = false;
@@ -2623,7 +1377,12 @@ int main(int argc, char** argv) {
       if (ev.type == SDL_EVENT_TEXT_INPUT && world && !viewer && composedChars)  // Windows-1252 like WM_CHAR (ANSI)
         for (const char ch : sarac::utf8ToLatin(ev.text.text))
           if (ch) for (int id : cheats.feed(ch, uint32_t(SDL_GetTicks()))) world->cheat(id);
-      if (ev.type == SDL_EVENT_KEY_DOWN && ev.key.key == SDLK_F && front.state() != FrontEnd::State::World) {
+      // F outside the sea and not while a text field takes input (a name with "f" switched the screen); Alt+Enter
+      // everywhere
+      if (ev.type == SDL_EVENT_KEY_DOWN && !ev.key.repeat &&
+          ((ev.key.key == SDLK_F && front.state() != FrontEnd::State::World && !front.wantsTextInput() &&
+            !(ev.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI))) ||
+           ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && (ev.key.mod & SDL_KMOD_ALT)))) {
         SDL_SetWindowFullscreen(win, !(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN));
         continue;
       }
@@ -2859,7 +1618,7 @@ int main(int argc, char** argv) {
               case kCmdCockpitPrev: world->cycleCockpitMode(-1); break;  // FUN_00460310
               case kCmdDocking: if (view != World::View::Seraphim) world->toggleDockingDevice(); break;  // FUN_00460270
               case kCmdTow: world->toggleWinch(); break;  // FUN_004604a0 (K): winch mode
-              case kCmdBeam: world->toggleBeam(); if (int mx, my; world->takeMouseWarp(mx, my)) { float wx = 0, wy = 0; if (SDL_RenderCoordinatesToWindow(ren, float(mx), float(my), &wx, &wy)) SDL_WarpMouseInWindow(win, wx, wy); } break;                 // FUN_00460440
+              case kCmdBeam: world->toggleBeam(); if (int mx, my; world->takeMouseWarp(mx, my)) { float wx = 0, wy = 0; if (scr->toWindow(mx, my, wx, wy)) SDL_WarpMouseInWindow(win, wx, wy); } break;                 // FUN_00460440
               case kCmdHarvestAll: msg(world->harvest(true)); break;     // FUN_00460460
               case kCmdCapsule: world->releaseCapsule(); break;          // FUN_00460280
               case kCmdAutopilot: world->toggleAutopilot(); break;       // FUN_00460470 -> FUN_004c3f90
@@ -2928,7 +1687,7 @@ int main(int argc, char** argv) {
               case kCmdMapScreen: if (view != World::View::Seraphim) openMap(false); break;    // FUN_00460390
               case kCmdCameraScreen: if (view != World::View::Seraphim) openMap(true); break;  // FUN_00460410
               case kCmdShrink: case kCmdEnlarge:  // FUN_0045fa40 / FUN_0045fa70: screen size (only at 640x480)
-                if (front.graphics.resolution == 1)
+                if (front.graphics.resolution == 1 && front.graphics.screen.empty())  // (A316: not at other sizes)
                   front.graphics.size = std::clamp(front.graphics.size + (cmd == kCmdShrink ? -1 : 1), 1, 5);
                 break;
               case kCmdGroundTex: front.graphics.ground = !front.graphics.ground; break;    // FUN_00460780
@@ -2959,7 +1718,7 @@ int main(int argc, char** argv) {
                     front.openRefineryRemote(own);
                   } else if (!own.empty()) {
                     world->stopSounds();  // the sea frame stops (A245): no sound poll FUN_00459830
-                    refineryKeyWait = true;
+                    net.refineryKeyWait = true;
                   }
                 }
                 break;
@@ -2968,7 +1727,7 @@ int main(int argc, char** argv) {
                 world->stopSounds();
                 world->radioMut().cancel();  // the cockpit input ends with the screen (FUN_0041fb20)
                 FrontEnd::RadioLink l;
-                fillRadioLink(l);
+                net.fillRadioLink(l);
                 front.openRadioScreen(l);
                 break;
               }
@@ -3017,13 +1776,13 @@ int main(int argc, char** argv) {
       int lx, ly;
       switch (ev.type) {
         case SDL_EVENT_MOUSE_MOTION:
-          if (toLogical(ren, ev.motion.x, ev.motion.y, lx, ly)) {
+          if (toLogical(ren, ev.motion.x, ev.motion.y, lx, ly, scr.get())) {
             front.mouseMove(lx, ly);
             if (world && front.state() == FrontEnd::State::World && !front.helpOpen()) world->setMouse(lx, ly);  // beam point
           }
           break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
-          if (ev.button.button == SDL_BUTTON_LEFT && toLogical(ren, ev.button.x, ev.button.y, lx, ly)) {
+          if (ev.button.button == SDL_BUTTON_LEFT && toLogical(ren, ev.button.x, ev.button.y, lx, ly, scr.get())) {
             const bool sea = front.state() == FrontEnd::State::World && world && !front.helpOpen() && !keyHelp.open;
             if (!(sea && world->cockpitClick(lx, ly))) {
               if (sea) world->beamClick();  // event type 1 (FUN_00536850)
@@ -3035,7 +1794,7 @@ int main(int argc, char** argv) {
             front.rightClick();
           break;
         case SDL_EVENT_MOUSE_BUTTON_UP:  // drag and drop in the cargo space (event 0x2D)
-          if (ev.button.button == SDL_BUTTON_LEFT && toLogical(ren, ev.button.x, ev.button.y, lx, ly)) front.release(lx, ly);
+          if (ev.button.button == SDL_BUTTON_LEFT && toLogical(ren, ev.button.x, ev.button.y, lx, ly, scr.get())) front.release(lx, ly);
           break;
         case SDL_EVENT_KEY_DOWN:
           if (front.capturingKey()) {  // KEY_SET: the next key becomes the binding (taken on its release)
@@ -3097,25 +1856,26 @@ int main(int argc, char** argv) {
         for (const DryDock::Dropped& d : front.takeOverboard()) world->dropOverboard(d.itemId, d.count, d.damage);
       music.update();
       front.update(uint32_t(SDL_GetTicks()));
-      if (front.takeNetRequest()) netStart();
+      if (auto c = front.takeServerChoice(); c && storeChoices) {  // A309
+        std::string err;
+        if (!install::setConfigValue(install::userConfigFile(), "Server", *c, &err)) std::fprintf(stderr, "%s\n", err.c_str());
+      }
+      if (front.takeFavoritesChanged() && storeChoices) {
+        std::string all, err;
+        for (const std::string& a : front.favorites) all += (all.empty() ? "" : ";") + a;
+        if (!install::setConfigValue(install::userConfigFile(), "Favorites", all, &err)) std::fprintf(stderr, "%s\n", err.c_str());
+      }
+      if (front.takeNetRequest()) {
+        if (storeChoices && sarac::net::validPlayerName(front.playerName))  // A309: the name of the last login
+          install::setConfigValue(install::userConfigFile(), "Name", front.playerName);
+        net.start();
+      }
       if (front.takeScoresRequest()) {  // FUN_00479e40 -> FUN_004ac6c0: 0x23 to the server
-        if (netC) netC->send(sarac::net::encodeScoresRequest(), sarac::net::Delivery::Reliable);
+        if (net.active()) net.send(sarac::net::encodeScoresRequest());
         else front.scoresReceived({});
       }
-      if (netC && front.state() == FrontEnd::State::CodeName) {  // back at the login: leave the server
-        netC->leave();
-        netC.reset();
-        remotes.clear();
-        if (world) world->setRemoteSubs({});
-        sarac::resetEconomy();  // single player table again
-        sarac::resetMissions(true);
-        sarac::pointsSink() = nullptr;  // single player: the own sum again
-        netScoreEvents.clear();
-        front.online = false;
-        front.cityTrades.clear();
-        front.salaryRequests.clear();
-      }
-      if (netC) netFrame();
+      if (net.active() && front.state() == FrontEnd::State::CodeName) net.leave();  // back at the login: leave the server
+      if (net.active()) net.frame();
       {  // FUN_0041bd30 from the front-end states (main menu, login, city choice ...): the jammer goes off
         const FrontEnd::State st = front.state();
         if (world && (st == FrontEnd::State::Intro || st == FrontEnd::State::CodeName || st == FrontEnd::State::MainMenu ||
@@ -3137,15 +1897,14 @@ int main(int argc, char** argv) {
         front.cameraAddRequested = false;
         // FUN_004d7b30 case 0x14 online: at the own refinery the name goes to the server first (0x7C); the camera is
         // made with its answer 0xA3
-        const int own = netC && netC->state() == sarac::net::Client::State::Online ? world->ownRefineryNear() : -1;
+        const int own = net.online() ? world->ownRefineryNear() : -1;
         std::string nm = front.cameraAddName;
         while (!nm.empty() && (nm.front() == ' ' || nm.front() == '\t')) nm.erase(nm.begin());
         bool exists = false;
         for (const auto& c : front.player.cameras) exists = exists || c.name == nm;
-        if (own >= 0 && !nm.empty() && !exists && netCamName.first < 0) {
-          netCamName = {own, nm};
-          netC->send(sarac::net::encode(sarac::net::RefineryName{uint8_t(own), 0, nm.substr(0, 31)}),
-                     sarac::net::Delivery::Reliable);
+        if (own >= 0 && !nm.empty() && !exists && net.netCamName.first < 0) {
+          net.netCamName = {own, nm};
+          net.send(sarac::net::encode(sarac::net::RefineryName{uint8_t(own), 0, nm.substr(0, 31)}));
           front.cameraAddName.clear();
         } else if (world->addCamera(front.cameraAddName)) {
           front.cameraAddName.clear();
@@ -3194,26 +1953,7 @@ int main(int argc, char** argv) {
           world->setHomeCity(front.homeCity >= 1 && front.homeCity <= 4 ? front.cityNameBySel(front.homeCity) : "",
                              front.homeCity);
         }
-        if (front.leaveCityRequested && netC && netState == sarac::net::Client::State::Online && !cityLeave.waiting &&
-            front.currentCitySel() > 0 && !world->combat()) {  // 0x3D FUN_004acc40 (Main 0x47248a)
-          cityLeave = {true, front.currentCity, front.currentCitySel(), SDL_GetTicks(), {}};
-          netC->send(sarac::net::encode(sarac::net::CitySaracsRequest{uint8_t(cityLeave.sel)}),
-                     sarac::net::Delivery::Reliable);
-        }
-        if (front.leaveCityRequested && cityLeave.waiting && SDL_GetTicks() - cityLeave.since > kCityLeaveWaitMs)
-          cityLeave.waiting = false;  // no answer: a random gate (below)
-        if (front.leaveCityRequested && !cityLeave.waiting) {  // clicked the dock in the city screen
-          front.leaveCityRequested = false;
-          // without the server's answer (offline, combat, timeout) a random gate of all (asm 0x53228c:
-          // FUN_0047b1f0(0, FUN_00422270() - 1)); online the answer already chose one (exitGateChosen)
-          if (!exitGateChosen) world->chooseExitGate(front.currentCity, {});
-          exitGateChosen = false;
-          if (world->inCapsule() && !front.player.capsule) world->recoverFromCapsule();  // new SARAC bought
-          world->undock(front.currentCity);
-          netPlaced = true;
-          // the transport ships flew on during the city stay (FUN_0041f8a0 -> FUN_00552ac0 with the city clock)
-          if (cityStaySince) world->advanceTransports(int(SDL_GetTicks() - cityStaySince));
-          cityStaySince = 0;
+        if (net.leaveCity() == OnlineSession::CityExit::Undocked) {  // clicked the dock in the city screen
         } else if (front.leaveCityRequested) {  // waiting for the gate: nothing else, the finished docking least of all
         } else if (front.resumeAtSea) {  // dormant save: continue at sea ("Verlasse Ruhemodus", text 38)
           front.resumeAtSea = false;
@@ -3232,7 +1972,7 @@ int main(int argc, char** argv) {
           std::array<std::array<int, 3>, 4> teams{};
           for (int t = 0; t < 4 && size_t(t + 1) < rows.size(); ++t)
             teams[size_t(t)] = {rows[size_t(t + 1)].kills, rows[size_t(t + 1)].downed, rows[size_t(t + 1)].crashes};
-          front.openScores(netC && netEntered, {rows[0].kills, rows[0].downed, rows[0].crashes}, teams);
+          front.openScores(net.active() && net.entered(), {rows[0].kills, rows[0].downed, rows[0].crashes}, teams);
         } else if (front.dormantConfirmed) {  // GO_DORM.DLG "Ok": countdown
           front.dormantConfirmed = false;
           world->startDormant();
@@ -3242,10 +1982,10 @@ int main(int argc, char** argv) {
           world->stopSounds();
           world->forceFeedbackOff();  // FUN_00472530 -> FUN_004c4720
           world->cancelDormant();
-        } else if (refineryKeyWait && (front.player.capsule || world->destroyed())) {  // FUN_004776d0: +0x190 -> mode 1
-          refineryKeyWait = false;
-        } else if (refineryKeyWait && pricesReady()) {  // A245: the table arrived - FUN_00435070(FUN_00501220)
-          refineryKeyWait = false;
+        } else if (net.refineryKeyWait && (front.player.capsule || world->destroyed())) {  // FUN_004776d0: +0x190 -> mode 1
+          net.refineryKeyWait = false;
+        } else if (net.refineryKeyWait && pricesReady()) {  // A245: the table arrived - FUN_00435070(FUN_00501220)
+          net.refineryKeyWait = false;
           std::vector<int> own;
           const auto& rs = world->refineries().refineries;
           for (size_t r = 0; r < rs.size(); ++r)
@@ -3283,18 +2023,13 @@ int main(int argc, char** argv) {
           world->stopSounds();
           world->forceFeedbackOff();
           front.enterCity(kWorldOf[tc]);
-          cityStaySince = SDL_GetTicks();
-          if (netC && netState == sarac::net::Client::State::Online && !world->combat())  // own 0x01 code 3 as well
-            netC->send(sarac::net::encode(sarac::net::CityEntered{0, uint8_t(tc)}), sarac::net::Delivery::Reliable);
+          net.enteredCity(tc);  // own 0x01 code 3 as well
         } else if (const int c = world->dockableCity(); c >= 0) {  // docking sequence finished (DAT_006439c0 = 2)
           world->stopSounds();
           world->forceFeedbackOff();  // FUN_00472530 -> FUN_004c4720
           front.enterCity(c);
-          cityStaySince = SDL_GetTicks();
           // A276: Game_ExitWorld FUN_00472530 -> 0x01 exit code 3 with the city (+0x3CC); a towed one follows
-          if (const int sel = front.currentCitySel();
-              netC && netState == sarac::net::Client::State::Online && !world->combat() && sel >= 1 && sel <= 6)
-            netC->send(sarac::net::encode(sarac::net::CityEntered{0, uint8_t(sel)}), sarac::net::Delivery::Reliable);
+          net.enteredCity(front.currentCitySel());
         } else if (world->startDockingIfPossible()) {  // gate reached: door opens, the SARAC glides in
         } else if (const int r = world->dockableRefinery(); r >= 0 && pricesReady()) {  // docked at a refinery
           // online at another owner's refinery the customer screen waits for the server's answer to 0x79
@@ -3342,7 +2077,7 @@ int main(int argc, char** argv) {
           }
           fb.px = helpFrame;
           front.drawSub(fb);
-        } else if (refineryKeyWait) {  // A245: mode 0x20000002 - the frame FUN_004776d0 runs only the timers
+        } else if (net.refineryKeyWait) {  // A245: mode 0x20000002 - the frame FUN_004776d0 runs only the timers
           // (FUN_00499a00) and the network check (FUN_00474060); the sea frame stands, the last picture stays and the
           // world goes on with the 200-ms timer of FUN_005339c0 (FUN_00531580 calls it before every mode switch)
           world->releaseInputs();
@@ -3377,12 +2112,12 @@ int main(int argc, char** argv) {
           frameTimes[frameTimeIdx] = uint32_t(nowT - last);  // DAT_005dbd58[DAT_00643d20] = DAT_00640e70
           frameTimeIdx = (frameTimeIdx + 1) & 15;
           simStart = SDL_GetTicks();
-          world->joystickFrame(joyRaw, front.joyCalib,
+          world->joystickFrame(joy.raw(), front.joyCalib,
                                {front.joyOpts.stick, front.joyOpts.rudder, front.joyOpts.throttle}, false);
           world->update(std::min(0.1f, float(nowT - last) / 1000.0f));
           if (int mx, my; world->takeMouseWarp(mx, my)) {  // FUN_00492070 SetMousePosition (beam on)
             float wx = 0, wy = 0;
-            if (SDL_RenderCoordinatesToWindow(ren, float(mx), float(my), &wx, &wy)) SDL_WarpMouseInWindow(win, wx, wy);
+            if (scr->toWindow(mx, my, wx, wy)) SDL_WarpMouseInWindow(win, wx, wy);
           }
           showWorldMsg();
           last = nowT;
@@ -3402,6 +2137,7 @@ int main(int argc, char** argv) {
         // dialogs at sea: PROXI lamp 398 (FUN_00445120: steady in states 3/6, else the 500-ms blink) and the second
         // sonar view in widget 399 (FUN_004447f0) - live, the world goes on with the 200-ms timer
         if (world && front.seaWidgets()) front.setProxiLamp(world->warningLampOn());
+        prepareBackdrop(SDL_GetTicks());  // A319 / A320
         front.draw(fb);
         drawLogin();
         if (int sx, sy, sw, sh; world && front.seaWidgets() && !front.helpOpen() && front.sonarWidget(sx, sy, sw, sh))
@@ -3409,42 +2145,24 @@ int main(int argc, char** argv) {
       }
     }
     if (world) {
-      world->setForceFeedback(front.joyOpts.ff, ffReady);  // DAT_0060f2d1 / DAT_0063a7d8
-      runForceFeedback(world->takeFfCmds());
+      world->setForceFeedback(front.joyOpts.ff, joy.ffReady());  // DAT_0060f2d1 / DAT_0063a7d8
+      joy.runForceFeedback(world->takeFfCmds());
     }
-    if (!front.joyOpts.ff && ffRunning) runForceFeedback({World::FfCmd{}});  // option switched off
-    setSpring(front.joyOpts.ff);  // FUN_0048d4b0 EDX: the spring belongs to the force-feedback device
-    if (rumble) {  // own addition A184: the mixed motor levels, refreshed before the 200-ms rumble runs out
-      const uint64_t now = SDL_GetTicks();
-      uint16_t lo = 0, hi = 0;
-      if (front.joyOpts.ff) rumbleMix.levels(int64_t(now), lo, hi);
-      else rumbleMix.stopAll();
-      if (lo != rumbleLow || hi != rumbleHigh || ((lo || hi) && now - rumbleAt >= 100)) {
-        SDL_RumbleJoystick(joystick, lo, hi, 200);
-        rumbleLow = lo;
-        rumbleHigh = hi;
-        rumbleAt = now;
-      }
-    }
+    if (!front.joyOpts.ff && joy.ffRunning()) joy.runForceFeedback({World::FfCmd{}});  // option switched off
+    joy.setSpring(front.joyOpts.ff);  // FUN_0048d4b0 EDX: the spring belongs to the force-feedback device
+    joy.rumbleTick(front.joyOpts.ff);  // own addition A184
     const uint64_t presentStart = SDL_GetTicks();  // DAT_00643d1c: FUN_00530780 (A173)
-    SDL_UpdateTexture(tex, nullptr, fb.data(), kW * 2);
-    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-    SDL_RenderClear(ren);
-    SDL_RenderTexture(ren, tex, nullptr, nullptr);
-    SDL_RenderPresent(ren);
+    scr->present(fb.px, sceneFrame ? sceneBuf.data() : nullptr, sceneW, sceneH, sceneBase);  // A314 / A317
+    sceneFrame = false;
     if (seaFramePresent) drawMs = int(SDL_GetTicks() - presentStart);
     seaFramePresent = false;
   }
   front.save();
-  if (netC) netC->leave();
-  netC.reset();
-  netT.reset();
-  if (netInit) sarac::net::shutdownNetworking();
-  if (haptic) SDL_CloseHaptic(haptic);
-  if (gamepad) SDL_CloseGamepad(gamepad);
-  else if (joystick) SDL_CloseJoystick(joystick);
+  net.shutdown();
+  joy.close();
+  music.stop();  // its SDL stream (Linux synth) before SDL_Quit: the destructor would free it after SDL_Quit
   if (audio) SDL_DestroyAudioStream(audio);
-  SDL_DestroyTexture(tex);
+  scr.reset();
   SDL_DestroyRenderer(ren);
   SDL_DestroyWindow(win);
   SDL_Quit();

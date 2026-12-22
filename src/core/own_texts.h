@@ -10,6 +10,7 @@
 #include <initializer_list>
 #include <map>
 #include <string>
+#include <vector>
 #include <string_view>
 
 namespace sarac {
@@ -23,6 +24,7 @@ class OwnTexts {
 
   // the text of key with {1}.. replaced by args
   std::string get(std::string_view key, std::initializer_list<std::string> args = {}) const;
+  std::string get(std::string_view key, const std::vector<std::string>& args) const;
   bool has(std::string_view key) const { return texts_.count(std::string(key)) != 0; }
   const std::string& language() const { return language_; }
   size_t size() const { return texts_.size(); }

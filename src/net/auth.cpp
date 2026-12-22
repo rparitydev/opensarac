@@ -6,6 +6,7 @@
 #include <openssl/rand.h>
 #include <openssl/sha.h>
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace sarac::net::auth {
@@ -98,9 +99,57 @@ Key clientProof(const ClientKeys& k, const Exchange& x) {
 Key serverProof(const Key& serverKey, const Exchange& x) { return sign(serverKey, x); }
 
 bool checkClientProof(const Verifier& v, const Exchange& x, const Key& proof) {
-  Key clientKey = sign(v.storedKey, x);
+  Key clientKey{};
+  const bool ok = checkClientProof(v, x, proof, clientKey);
+  OPENSSL_cleanse(clientKey.data(), clientKey.size());
+  return ok;
+}
+
+bool checkClientProof(const Verifier& v, const Exchange& x, const Key& proof, Key& clientKey) {
+  clientKey = sign(v.storedKey, x);
   for (size_t i = 0; i < clientKey.size(); ++i) clientKey[i] ^= proof[i];
-  return equal(sha256(clientKey), v.storedKey);
+  if (equal(sha256(clientKey), v.storedKey)) return true;
+  OPENSSL_cleanse(clientKey.data(), clientKey.size());
+  return false;
+}
+
+namespace {
+Key sessionSecret(const Key& secret, const Exchange& x) {
+  static constexpr std::string_view kLabel = "OpenSARAC session 1";
+  std::vector<uint8_t> t(kLabel.begin(), kLabel.end());
+  const auto tr = transcript(x);
+  t.insert(t.end(), tr.begin(), tr.end());
+  return hmac(secret, t.data(), t.size());
+}
+}  // namespace
+
+SessionKeys sessionKeys(const Key& secret, const Exchange& x, bool client) {
+  Key k = sessionSecret(secret, x);
+  const Key c2s = hmac(k, "client to server"), s2c = hmac(k, "server to client");
+  OPENSSL_cleanse(k.data(), k.size());
+  return client ? SessionKeys{c2s, s2c} : SessionKeys{s2c, c2s};
+}
+
+Key sessionMask(const Key& secret, const Exchange& x, std::string_view label) {
+  Key k = sessionSecret(secret, x);
+  const Key m = hmac(k, std::string("mask ") + std::string(label));
+  OPENSSL_cleanse(k.data(), k.size());
+  return m;
+}
+
+void xorInto(Key& value, const Key& mask) {
+  for (size_t i = 0; i < value.size(); ++i) value[i] ^= mask[i];
+}
+
+std::array<uint8_t, 16> tag(const Key& key, const uint8_t* data, size_t size) {
+  const Key full = hmac(key, data, size);
+  std::array<uint8_t, 16> t{};
+  std::copy_n(full.begin(), t.size(), t.begin());
+  return t;
+}
+
+bool equalTag(const std::array<uint8_t, 16>& a, const std::array<uint8_t, 16>& b) {
+  return CRYPTO_memcmp(a.data(), b.data(), a.size()) == 0;
 }
 
 bool equal(const Key& a, const Key& b) { return CRYPTO_memcmp(a.data(), b.data(), a.size()) == 0; }

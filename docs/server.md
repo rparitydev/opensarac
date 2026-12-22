@@ -17,8 +17,9 @@ sarac_server [--config <file>] [--data <game dir>] [--port <n>] [--db <url>] [--
   directory does not exist, the server looks next to its executable (`../share/opensarac/config/server`,
   `config/server`, `../config/server`). A missing file or key stops the start with a message.
 - Ctrl+C / SIGTERM saves every player and every changed state, then quits.
-- Clients connect with `opensarac --connect <host[:port]> --name <agent> [--arena <n>]` (default port 27100) or with the
-  lines `Server = <host[:port]>` and `Name = <agent>` in their `opensarac.cfg`.
+- Clients connect with `opensarac --connect <host[:port]> --name <agent> [--arena <n>]` (default port 27100), with the
+  lines `Server = <host[:port]>` and `Name = <agent>` in their `opensarac.cfg`, or by choosing the server on the code
+  name screen (F2).
 
 ## Accounts
 Every player name has a password, the same for all game types of the database (table `Accounts`).
@@ -27,8 +28,16 @@ Every player name has a password, the same for all game types of the database (t
 - The password never leaves the client: both sides prove that they know it (salted challenge-response after RFC 5802,
   PBKDF2-HMAC-SHA-256). The server stores only values to check the proof; keep the database private all the same, a weak
   password can be guessed from them.
+- Players change their password themselves at the login (F3 after the old password); the change is stored only with a
+  valid proof of the old one.
+- After the login every message is sealed with keys from the login (protocol 55): a relay on the network path can
+  neither add, change nor repeat messages. The first login of a name is the exception (its keys travel in the open), so
+  players should make it over a network path they trust.
+- Device keys: after a password login the game registers the key of the device (at most `MaxDeviceKeys` per account);
+  later logins from that device need no password. The key file can be copied to other devices.
 - Forgotten password: `sarac_server [--config <file>] [--db <url>] --reset-password <agent>`, also while the server
-  runs. The next login with the name sets a new one, so tell the player first.
+  runs. The next login with the name sets a new one, so tell the player first. The account's device keys are removed
+  with it (a lost or stolen device).
 - Wrong passwords, new accounts and unfinished logins are limited per address (IPv6: per /64 network). Players behind
   one shared address share these limits.
 - An account is deleted together with its last agent (`PlayerOfflineLifeDays`).
@@ -55,11 +64,13 @@ number. All keys are optional.
 | LoginTimeoutMs | 10000 | a connection without a login is closed after this time |
 | AuthTimeoutMs | 120000 | time to type the password |
 | PasswordIterations | 600000 | PBKDF2 rounds of new accounts (100000..5000000; computed by the client) |
+| MaxDeviceKeys | 8 | device keys per account (0..64; 0: no logins with a device key) |
 | AuthFailuresPerAddress / NewAccountsPerAddress | 10 / 20 | wrong passwords / new accounts per address within the window (0 = no limit) |
 | AuthWindowMs | 600000 | length of that window |
 | MaxPendingPerAddress | 20 | connections of one address that are not logged in yet (0 = no limit) |
 | BandwidthBytesPerSec | 1800 | sighting budget per player and direction |
 | ReportDir | `SARAC` | directory of player reports (`*.rep`, index `sarac.rep`) |
+| DownloadUrl | the project's release page | named to clients of another version when their login is refused (empty: none; only `https://` addresses are shown) |
 | EconomySaveSeconds / MineSaveSeconds | 60 / 60 | changed city stocks / mines are written at least this often (also on every price calculation and at the end) |
 
 ### Checks (anti-manipulation)
@@ -70,7 +81,8 @@ Every check can be tuned; the tolerances were measured with honest clients (self
 |---|---|
 | MaxSpeedCmPerS (5000), FutureSlackMs (1000) | hard speed limit of a position report; reports from the future are corrected |
 | CheckMoves (1), MoveWindowMs (4000), MoveTolerancePercent (10), MoveSlackCm (300), MovePushCm (1500), GroundSlackCm (300) | movement with the ship's own speeds (class, upgrades, damage) over a window; not under the seabed, not above the surface, not inside solid objects |
-| CheckJumps (1), JumpReachCm (5000) | a jump only after a destruction, to a paid teleporter's target, or at the exit of the city/refinery the ship was in |
+| CheckJumps (1), JumpReachCm (5000) | a jump only after a destruction, to a paid teleporter's target, or at the exit of the city/refinery the ship was in (a city: the exit of the gate the server chose, without a choice of any of its gates; A307) |
+| CheckStartPlace (1) | the first report of a session lies at the exit of the gate the server chose in the start city (the home city; without one Gabriel or Demeter), else it is not taken and the ship is sent there (A307) |
 | TowSpeedPercent (25), TowReportSlackMs (500) | speed of a tow pair; reports around the start/end of a tow |
 | HitAckMs (3000), HitKillGraceMs (3000), HitKlpPad (4) | damage book: delivered hits must show up in the victim's cargo report, otherwise the server books them; a ship destroyed by booked damage must report its destruction, otherwise the server destroys it |
 | CheckLife (1), LifeSlackUnits (1), LifeGapMs (10000) | oxygen and energy with the client's life-support model |
@@ -125,8 +137,8 @@ sanitizer finding, accounts ≥ 0, valid inventories, a database that loads agai
 
 | Area | Messages | Checked by the server | On violation |
 |---|---|---|---|
-| Login | Hello, AuthReply, anything before the login | version, game type, arena, name valid and not playing, free place; proof of the password, each challenge good for one answer, limits per address; before the login only Hello/AuthReply/time | refused, disconnected |
-| Movement | SubState | rate, time, speed and path (ship model, upgrades, damage), seabed/surface/objects, jumps, tow pairs, docking position; state bits (silent running, relief sonar, artefacts, jammer, engine) only when possible; noise, throttle, outpost gun bits recomputed | `Correction` with the last accepted state, bits removed or overwritten |
+| Login | Hello, AuthReply, KeyAdd, anything before the login | version, game type, arena, name valid and not playing, free place; proof of the password, each challenge good for one answer, limits per address; a password change only for a known name, with keys and the proof of the old password; after the login only sealed messages (`refusedUnsealed`); a device key login only for an offered, registered key with a valid signature, a KeyAdd only after the login, with a valid key, up to MaxDeviceKeys (`refusedKeys`); before the login only Hello/AuthReply/time | refused, disconnected |
+| Movement | SubState | first report at the chosen gate of the start city, rate, time, speed and path (ship model, upgrades, damage), seabed/surface/objects, jumps, tow pairs, docking position; state bits (silent running, relief sonar, artefacts, jammer, engine) only when possible; noise, throttle, outpost gun bits recomputed | `Correction` with the last accepted state, bits removed or overwritten |
 | Combat | Hits, Destroyed, WeaponEnded, LauncherShot, MineLay/MineIgnite | both at sea and in sight, value ranges, launcher installed in the server's inventory, ram zone and amount, weapon end inside its possible flight, mine position at the own ship and rate, own mines only | refused or shortened, no credit for the shooter |
 | Damage book | HitsTaken/CargoState, EnvHit | every delivered hit must appear in the victim's cargo; environment damage (towers, collisions, own ram, police torpedoes) is proven by the server and booked as a lower bound | server copy sent back, damage booked, destruction forced |
 | Inventory and money | CargoState, Pickup, Purchase, UpgradeLicence, MoneyTransfer, Trade, CityTrade | credits and ship class only from the server; items, contents, upgrades and damage against the server's copy plus what it handed out (purchases, finds, trades, salvage); oxygen/energy and artefact time with the server's models; prices computed by the server; trades only in a docked pair | server copy sent back, refused |
@@ -135,7 +147,7 @@ sanitizer finding, accounts ≥ 0, valid inventories, a database that loads agai
 | Transports | TransportReport | owner, war state, stock, price, flight time, hits and mines near the route, arrival by the server's clock | refused |
 | Outposts | OutpostInfo, OutpostBox, OutpostDamage | control box from the server inventory, free place, reach, own launch, hit limits; mine damage computed by the server | refused |
 | Police | PoliceRequest, PoliceBoatState, PoliceDamage, SubState escorts, EnvHit 5 | the server runs attacking boats, starts attacks the client hides and refuses stops while the attack rule holds; hit and mine limits; escort paths | refused, attack forced, hit delivered |
-| Animals and seabed | AnimalAttack, AnimalKilled, AnimalEvent, AnimalSquare, Pickup, TerrainCellsRequest, WeaponEffect, DockFlight, CitySaracsRequest | sender is the actor, reach, own shot before a kill, nets for schools, global taking of seabed objects until regrowth, device installed, rates | refused, hit forced |
+| Animals and seabed | AnimalAttack, AnimalKilled, AnimalEvent, AnimalSquare, Pickup, TerrainCellsRequest, WeaponEffect, DockFlight, CitySaracsRequest | sender is the actor, reach, own shot before a kill, nets for schools, global taking of seabed objects until regrowth, device installed, rates; the exit gate of a city is chosen by the server | refused, hit forced |
 | Radio | ChatChannel, ChatSay, ChatPrivate, ChatFind, ReportPlayer | channel rules of the client (`Radio::maySend`, `Radio::reaches` with the server's inventory), rooms only for members, jammers, flood limit, reports only with lines the server heard | refused |
 | Cameras | Camera | printable name, at the own SARAC, limit | refused |
 | Read-only | CargoRequest, ScoresRequest, MissionsRequest | – | – |

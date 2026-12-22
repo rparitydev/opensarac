@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)  # FetchContent EXCLUDE_FROM_ALL
-project(OpenSARAC VERSION 1.0.1 LANGUAGES C CXX)  # C: GameNetworkingSockets
+project(OpenSARAC VERSION 1.0.2 LANGUAGES C CXX)  # C: GameNetworkingSockets
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -100,6 +100,7 @@ add_library(sarac_game STATIC
   src/game/itemhelp.cpp
   src/game/midi.cpp
   src/render/raster.cpp
+  src/render/compose.cpp
 )
 target_link_libraries(sarac_game PUBLIC sarac_core)
 # Hot decoders / rasterizer stay optimized in Debug builds too (texture LZW decoding dominated the self test at -O0)
@@ -109,7 +110,9 @@ if(NOT MSVC)
                               PROPERTIES COMPILE_OPTIONS "-O2")
 endif()
 target_include_directories(sarac_core PUBLIC src)
-# the program version from project(VERSION ...) for --version and the server's login answer
+# the program version from project(VERSION ...) for --version and the server's login answer; the release page named
+# when a login is refused for another version (I27; the server's DownloadUrl defaults to it)
+set(OPENSARAC_RELEASES_URL "https://github.com/RParityDev/OpenSARAC/releases" CACHE STRING "Download page of OpenSARAC")
 configure_file(src/version.h.in "${CMAKE_BINARY_DIR}/generated/opensarac_version.h" @ONLY)
 target_include_directories(sarac_core PUBLIC "${CMAKE_BINARY_DIR}/generated")
 # the own on-screen texts per language (core/own_texts.h): the repository's config/lang for development builds
@@ -129,6 +132,16 @@ add_library(sarac_server STATIC
   src/server/players.cpp
   src/server/config.cpp
   src/server/server.cpp
+  src/server/server_moves.cpp
+  src/server/server_combat.cpp
+  src/server/server_contact.cpp
+  src/server/server_cargo.cpp
+  src/server/server_economy.cpp
+  src/server/server_environment.cpp
+  src/server/server_refineries.cpp
+  src/server/server_transports.cpp
+  src/server/server_outposts.cpp
+  src/server/server_world.cpp
   src/server/reports.cpp
   src/server/visibility.cpp
   src/server/combat.cpp
@@ -201,6 +214,8 @@ add_library(sarac_net STATIC
   src/net/protocol.cpp
   src/net/clock.cpp
   src/net/auth.cpp
+  src/net/seal.cpp
+  src/net/device_key.cpp
   src/net/address.cpp
   src/net/client.cpp
 )
@@ -223,6 +238,14 @@ else()
 endif()
 
 target_link_libraries(sarac_server PUBLIC sarac_net)
+# the client's online session (SDL-free: the program and the self test drive the same code)
+add_library(sarac_online STATIC src/online/session.cpp)
+target_link_libraries(sarac_online PUBLIC sarac_game sarac_net)
+if(MSVC)
+  target_compile_options(sarac_online PRIVATE /W4)
+else()
+  target_compile_options(sarac_online PRIVATE -Wall -Wextra -Wpedantic)
+endif()
 add_executable(sarac_server_bin src/server/main.cpp)
 set_target_properties(sarac_server_bin PROPERTIES OUTPUT_NAME sarac_server)
 target_link_libraries(sarac_server_bin PRIVATE sarac_server)
@@ -231,11 +254,15 @@ target_link_libraries(sarac_server_bin PRIVATE sarac_server)
 add_executable(opensarac
   src/platform/main.cpp
   src/platform/music.cpp
+  src/platform/keys_sdl.cpp
+  src/platform/joystick_sdl.cpp
+  src/platform/setup_sdl.cpp
+  src/platform/screen_sdl.cpp
 )
 if(APPLE)
   target_link_libraries(opensarac PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
 endif()
-target_link_libraries(opensarac PRIVATE sarac_game sarac_net SDL3::SDL3)
+target_link_libraries(opensarac PRIVATE sarac_game sarac_net sarac_online SDL3::SDL3)
 if(WIN32)
   target_link_libraries(opensarac PRIVATE winmm)
 endif()
@@ -246,8 +273,14 @@ endif()
 
 # Self test: decodes every asset and checks the game systems against the user's original game data; without it only
 # the data-free sections run (tests/selftest_nodata.inc).
-add_executable(sarac_selftest tests/selftest.cpp)
-target_link_libraries(sarac_selftest PRIVATE sarac_server sarac_net)  # sarac_game via sarac_server
+add_executable(sarac_selftest
+  tests/selftest/main.cpp tests/selftest/assets.cpp tests/selftest/ship_city.cpp tests/selftest/sea.cpp
+  tests/selftest/refineries.cpp tests/selftest/sea_features.cpp tests/selftest/sea_more.cpp
+  tests/selftest/server_rules.cpp tests/selftest/front_end.cpp tests/selftest/server_basics.cpp
+  tests/selftest/net_game.cpp tests/selftest/net_world.cpp tests/selftest/load.cpp tests/selftest/server_books.cpp
+  tests/selftest/radio_install.cpp)
+target_include_directories(sarac_selftest PRIVATE tests)
+target_link_libraries(sarac_selftest PRIVATE sarac_server sarac_net sarac_online)  # sarac_game via sarac_server
 
 enable_testing()
 # The game directory of the full test: -DSARAC_DATA_DIR=<dir>, else OPENSARAC_DATA at configure time, else the
@@ -278,12 +311,12 @@ endif()
 # MSVC mangles "class X" and "struct X" differently: a forward declaration with the other keyword links on clang/gcc
 # and fails on Windows (unresolved external), so clang treats a mismatch as an error everywhere
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  foreach(t sarac_core sarac_game sarac_server sarac_net sarac_server_bin opensarac sarac_selftest)
+  foreach(t sarac_core sarac_game sarac_server sarac_net sarac_online sarac_server_bin opensarac sarac_selftest)
     target_compile_options(${t} PRIVATE -Werror=mismatched-tags)
   endforeach()
 endif()
 if(SARAC_SANITIZE)
-  foreach(t sarac_core sarac_game sarac_server sarac_net sarac_server_bin opensarac sarac_selftest)
+  foreach(t sarac_core sarac_game sarac_server sarac_net sarac_online sarac_server_bin opensarac sarac_selftest)
     target_compile_options(${t} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(${t} PRIVATE -fsanitize=address,undefined)
   endforeach()

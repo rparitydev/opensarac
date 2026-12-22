@@ -6,7 +6,10 @@
 #include <optional>
 #include <string>
 
+#include <vector>
+
 #include "net/auth.h"
+#include "net/device_key.h"
 #include "server/db/database.h"
 
 namespace sarac::server {
@@ -16,7 +19,12 @@ public:
   explicit AccountStore(db::Connection& c) : c_(c) {}
   std::optional<net::auth::Verifier> find(const std::string& name);
   void create(const std::string& name, const net::auth::Verifier& v, int64_t wallSeconds);  // throws if it exists
-  bool remove(const std::string& name);  // the next login with the name sets a new password
+  bool update(const std::string& name, const net::auth::Verifier& v);  // A310: a new password; false: no such account
+  bool remove(const std::string& name);  // the next login with the name sets a new password (device keys go too)
+  // A313: the device keys of a name; add: false when it is already there
+  std::vector<net::auth::PublicKey> keys(const std::string& name);
+  bool addKey(const std::string& name, const net::auth::PublicKey& k, int64_t wallSeconds);
+  int removeKeys(const std::string& name);
   int removeOrphans();                   // accounts whose player records are all gone
 
 private:

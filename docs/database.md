@@ -28,6 +28,7 @@ a database newer than the server is refused. Steps are only ever appended – ne
 | 16 | `Deposits`: objects lost or dropped by players (goods, carcasses, beacons) |
 | 17 | `SalvagePools`: meat and goods a player may salvage from his own kills/losses |
 | 18 | `Accounts`: per player name salt, rounds, stored key and server key of the password login (hex text), time of creation |
+| 19 | `AccountKeys`: device keys of an account (Ed25519 public key as hex text), time added; several per name |
 
 The exact columns are in `src/server/db/schema.cpp`. Cargo columns hold OpenSARAC's own text format of the inventory
 (`src/game/inventory.*`).
