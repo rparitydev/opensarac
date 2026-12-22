@@ -3,6 +3,51 @@
 All notable changes to OpenSARAC. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.2] – 2026-12-22
+
+**Clients and servers of 1.0.1 and 1.0.2 do not work together** (network protocol 56). Update both; a client of the wrong
+version is now told so, with the server's version and download page.
+
+### Added
+- Choose the server in the game: a line on the code name screen names it; F2 or a click opens a prompt with the last
+  eight servers (Up/Down to pick, Del to forget one, empty for single player).
+- Change your password at the login: F3 after the old password.
+- Device keys: after the first login with the password, a key of this computer (`opensarac.key`) logs you in from then
+  on; the password stays the way back and to other computers. `DeviceKey = off` in `opensarac.cfg` switches it off;
+  servers keep at most `MaxDeviceKeys` per agent, `sarac_server --reset-password` removes them.
+- Every message after the login is sealed: a relay on the network path can neither change nor repeat messages.
+- First start: when no game folder is found, the game asks for it in the system's folder dialog. A folder above the
+  game or the CD is enough; the game is searched up to three levels below.
+- Screen size: Options → Graphics → screen resolution offers 854×480, 1280×720, 1600×900, 1920×1080 and "Window" after the
+  original's sizes (also `--res 1280x720`, or `Resolution` in `opensarac.cfg`). The 3D view is drawn at that size, wider
+  screens see more to the sides; the cockpit, its displays and the dialogs stay 4:3 in the middle.
+  640×480 stays the default. The 3D view is drawn in software: large sizes need a fast computer.
+- The main menu and the other login screens show a live scene of a SARAC over the sea floor instead of the still, at
+  every screen size.
+- Wider screens: the city screens show the city across the whole width; beside other menus and dialogs the picture
+  fills the sides blurred and darkened (`Borders = black` in `opensarac.cfg` keeps them black), in the cockpit the cabin
+  goes on to the screen's edges.
+- Alt+Enter switches between window and full screen everywhere.
+- Server: `DownloadUrl` names the page an outdated client is sent to.
+
+### Changed
+- The server chooses the gate a submarine leaves a city through; the first position report after the login must lie
+  there. A jump out of a city is accepted only at a gate.
+- When the connection breaks while playing, the game shows the original "connection lost" screen and returns to the
+  login, where "Spiel" connects again (the original ended the game).
+- Code structure: the client's online session (`src/online/`), keyboard and joystick (`platform/keys_sdl`,
+  `platform/joystick_sdl`), the server's message handlers (`server/server_*.cpp`) and the self test (one file per area)
+  are split out. The rest of `platform/main.cpp` (world picture, HUD and event loop) follows in 1.0.3.
+
+### Fixed
+- At other screen sizes than 640×480, entering a city after the sea drew the city view and the shipyard preview with
+  the wrong size and projection.
+- Linux: the game crashed on every exit.
+- Typing an "f" in the agent name switched to full screen.
+- Leaving a city online asked the server for the gate twice and waited three seconds.
+- Linux: the folder dialog of the first start needs `xdg-desktop-portal` or `zenity`; without them the game now says so
+  and names the other ways.
+
 ## [1.0.1] – 2026-12-20
 
 **Clients and servers of 1.0.0 and 1.0.1 do not work together** (network protocol 52). Update both.

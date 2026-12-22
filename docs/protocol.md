@@ -21,7 +21,7 @@ strict decoders). This document describes the layers and the rules around them.
   bytes (each field has a maximum length); blobs = `u32` length + bytes; `f32` as the IEEE bit pattern.
 - The `Reader` never reads past the end. Any violation (too short, string too long, bytes left over) makes the whole
   message invalid (`complete()`); the server rejects invalid messages as a whole.
-- `kProtocolVersion` (currently **52**) is raised on every incompatible change; Hello carries it together with the
+- `kProtocolVersion` (currently **56**) is raised on every incompatible change; Hello carries it together with the
   magic `kProtocolMagic` = "OSAR", and the server refuses other versions. The comment at `kProtocolVersion` lists what
   each version added.
 
@@ -29,10 +29,12 @@ strict decoders). This document describes the layers and the rules around them.
 | Type | Direction | Fields | Purpose |
 |---|---|---|---|
 | 1 Hello | C → S | magic, version, player name (1..31 bytes), game type, arena 1..10 | login |
-| 2 Welcome | S → C | station (1-based), server time, new player, kills/downed/crashes of the record, server proof (32 bytes) | accepted |
-| 3 Reject | S → C | reason, text | refused: 2 version, 3 database, 4 full, 16 invalid message, 17 name in use, 18 invalid name, 19 wrong password, 20 too many attempts |
-| 108 AuthChallenge | S → C | new account (0/1), salt (16 bytes), rounds (u32), server nonce (32 bytes) | answer to an accepted Hello |
-| 109 AuthReply | C → S | new account (0/1), client nonce, proof or stored key, server key (32 bytes each; server key zero for a known name) | password |
+| 2 Welcome | S → C | station (1-based), server time, new player, kills/downed/crashes of the record, server proof (32 bytes), password changed (0/1, v54) | accepted |
+| 3 Reject | S → C | reason, text | refused: 2 version, 3 database, 4 full, 16 invalid message, 17 name in use, 18 invalid name, 19 wrong password, 20 too many attempts; for 2 the text is `protocol version N (OpenSARAC x.y.z)`, since 1.0.2 followed by `; download: <url>` (A306) |
+| 108 AuthChallenge | S → C | new account (0/1), salt (16 bytes), rounds (u32), server nonce (32 bytes), rounds of a new password (u32, v54), key login offered (0/1, v56), server X25519 value (32 bytes, v56) | answer to an accepted Hello |
+| 109 AuthReply | C → S | kind (0 password, 1 new account, 2 device key, v56), client nonce, proof or stored key, server key (32 bytes each; server key zero for a known name); v54: change (0/1), new salt (16 bytes), new stored key, new server key; v56: client X25519 value, device key (32 bytes each), signature (64 bytes) | password |
+| 111 KeyAdd | C → S | device key (32 bytes) | register the device key after a login (v56, A313) |
+| 110 Sealed | both | sequence (u64), the inner message, tag (16 bytes) | every message after the login (v55, A312) |
 | 4 TimeRequest | C → S | client send time | clock sync |
 | 5 TimeReply | S → C | echoed client time, server time | clock sync |
 | 6 Bye | both | – | orderly leave |
@@ -51,8 +53,35 @@ length (u8), name, client nonce, server nonce, salt, rounds (u32).
 - New name: the client sends the stored key and the server key; the server keeps them with the salt and the rounds.
 - Welcome carries `HMAC(server key, T)`. The client closes the connection if it is wrong. It also refuses fewer than
   100000 rounds, which would make guessing cheap.
-- A challenge is good for one answer. The exchange is not bound to the transport's encryption, so a relaying attacker on
-  the network path is not detected.
+- Changing the password (v54, A310): with the proof of the old password, a known name may send `change` = 1 and the
+  stored key and server key of the new one, derived with a fresh salt and the rounds of AuthChallenge. The server stores
+  them only after the proof is valid and answers with `password changed` in Welcome; a change for a new name or with an
+  empty salt or key is refused as an invalid message.
+- A challenge is good for one answer.
+- **Sealed messages** (v55, A312): the transport encrypts every connection, but authenticates no one, so whoever sits
+  on the network path can end the encryption on both sides and relay the login. After the login, both sides therefore
+  seal every message with keys only they hold: `K = HMAC(secret, "OpenSARAC session 1" ‖ T)`, client → server key
+  `HMAC(K, "client to server")`, the other direction `HMAC(K, "server to client")`. The secret is the client key for a
+  known name (the server recovers it from the proof; it is never sent) and the server key for a new account. A sealed
+  frame is u16 type 110, u64 sequence (1, 2, … per direction), the inner message and the first 16 bytes of
+  `HMAC-SHA-256(key, sequence ‖ inner message)`. Each sequence is taken once, out of order only within the last 64.
+  The server seals from Welcome on, the client right after its AuthReply (it still takes a plain Reject). Anything
+  else is dropped and counted; a client that gets an unsealed answer to its login closes the connection.
+- A new password (v54) travels masked: stored key and server key XOR `HMAC(K, "mask new stored key")` and
+  `HMAC(K, "mask new server key")`.
+- **Device keys** (v56, A313): a device may hold an Ed25519 key (`opensarac.key` in the user configuration directory:
+  the line `OpenSARAC device key 1` and the private key as 64 hex digits, readable by its owner only). After a login
+  the client sends KeyAdd with the public key; the server stores it with the account (at most `MaxDeviceKeys`). When
+  the name has keys, AuthChallenge offers a key login and carries a fresh X25519 value of the server. The client then
+  answers with kind 2: its own X25519 value, the device key and the Ed25519 signature of `T_k` = the ASCII text
+  `OpenSARAC key login 1`, name length (u8), name, client nonce, server nonce, server X25519 value, client X25519
+  value, device key. The server takes it only for a registered key and a valid signature; the session's secret is
+  `HMAC(X25519 secret, T_k)`. A relay that changes the server's value breaks the signature, so it learns nothing. Welcome then carries
+  no server proof; its seal shows that the server took the signature. A key the server does not know is answered
+  with a new password challenge (once). `--reset-password` removes the keys of the name.
+- Limits: the first login of a name sends its keys in the open, and so does the first login after
+  `--reset-password`. Whoever records that login can later pose as the server for this account, or recover the client
+  key from a later login. Make the first login over a network path you trust.
 - Hello has not changed since version 51, so old and new programs still tell each other their version.
 
 ## 4. Network time (`src/net/clock.h`)
@@ -96,6 +125,13 @@ message and forwards it.
 | Cameras | 70 Camera |
 
 Which checks the server applies to each message is summarised in `docs/server.md` ("Checks per message").
+
+Leaving a city: the client asks with CitySaracsRequest (the city's selection id 1..6) and waits up to 3 s. The answer is
+one or more CitySaracs with the other SARACs at the city (35 per message); the last one carries the total and, since
+version 53, the gate the server chose (world instance `inst`, `gate`; 0xFFFF: none) with the client's rule (a gate whose
+exit has another SARAC within three times the own radius is busy; a random free one, none free: any). The client
+leaves through that gate; without an answer it draws one itself. The first report of a session must lie at that gate's
+exit (A307).
 
 ## 7. Tests
 The self-test `protocol` encodes and decodes every message, rejects every truncation and one byte too many, wrong

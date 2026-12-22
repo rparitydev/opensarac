@@ -11,6 +11,7 @@
 #include <set>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "core/catalog.h"
 #include "game/radio.h"
@@ -44,7 +45,7 @@ long msvcAtol(const std::string& t);
 
 class FrontEnd {
  public:
-  enum class State { Intro, CodeName, MainMenu, Credits, Titles, SelectCity, Briefing, World, City, Department, Refinery, Navigation, Options, AskPay, AskJoin, NetEnter, CombatSarac, Scores, RadioScreen, Quit };
+  enum class State { Intro, CodeName, MainMenu, Credits, Titles, SelectCity, Briefing, World, City, Department, Refinery, Navigation, Options, AskPay, AskJoin, NetEnter, CombatSarac, Scores, RadioScreen, NetLost, Quit };
 
   explicit FrontEnd(const Vfs& vfs);  // language: vfs.edition() (core/edition.h)
 
@@ -58,7 +59,9 @@ class FrontEnd {
   void release(int x, int y);         // left button up: drop a dragged cargo item (event 0x2D)  // shift: select all bays of one kind (original modifier flag 4)
   void key(int sdlKeycode);           // ESC, RETURN, BACKSPACE handled
   void text(const std::string& utf8);  // typed characters
-  bool wantsTextInput() const { return pw_.active || (sub_ && sub_->kind == 1) || (view_ && view_->focusInput >= 0); }
+  bool wantsTextInput() const {
+    return pw_.active || sp_.active || (sub_ && sub_->kind == 1) || (view_ && view_->focusInput >= 0);
+  }
   bool quit() const { return state_ == State::Quit; }
   // FUN_00472180 loading screen on the way to the sea (city / outpost / dormant); the world is neither run nor drawn
   bool seaLoading() const { return state_ == State::World && seaLoad_.active; }
@@ -80,19 +83,51 @@ class FrontEnd {
   bool takeNetRequest() { const bool r = netRequest_; netRequest_ = false; return r; }
   void netProgress(NetStep s, const std::string& reason = {});
   void netOnline(GameMode serverMode);
+  // Net_StatusScreen FUN_00474200 with the "connection lost" bit (DAT_0064efdc & 2, VCNSERVCMD_FATALLOSTCONNECTION):
+  // DLG\LOGIN\NET_EX.DLG, texts 183 / 184 centred in font 21 (FUN_00474600); "Exit" or Return close it
+  // (FUN_004c5bd0 0x1D / 0x16 Return). The original then ends the game (FUN_00474130 returns 0); OpenSARAC goes back
+  // to the login, where "Spiel" connects again. **own addition** A308
+  void netLost();
   bool netFailed() const { return netFailed_; }
   // A303 (own): the password of the login, typed on NET_ENT.DLG while the server waits for it. The platform opens the
   // prompt, draws it (own texts) and fetches the typed password once.
   struct PasswordPrompt {
     bool active = false, newAccount = false, repeat = false;
+    bool change = false;  // A310: the old password is typed (F3), now the new one (and its repeat)
     std::string note;  // key of an own text: why it has to be typed again
     size_t chars = 0;  // typed characters
   };
   void askPassword(bool newAccount);
   const PasswordPrompt& passwordPrompt() const { return pw_; }
   std::optional<std::string> takePassword() { auto p = std::move(pwDone_); pwDone_.reset(); return p; }
-  void setLoginNote(const std::string& key) { loginNote_ = key; }  // own text shown after a failed login
-  const std::string& loginNote() const { return loginNote_; }
+  // A310: the new password when F3 asked for a change (taken together with takePassword)
+  std::optional<std::string> takeNewPassword() { auto p = std::move(pwNewDone_); pwNewDone_.reset(); return p; }
+  // own texts shown after a failed login (config/lang keys with their {1}.. arguments), one per line
+  struct NoteLine { std::string key; std::vector<std::string> args; };
+  void setLoginNote(const std::string& key) {
+    loginNote_.clear();
+    if (!key.empty()) loginNote_.push_back({key, {}});
+  }
+  void setLoginNote(std::vector<NoteLine> lines) { loginNote_ = std::move(lines); }
+  // I1 / A309 (own): the server of online play, chosen on CODENAME. A line at the bottom (drawn by the platform with
+  // own texts) names it; F2 or a click on the line opens a prompt: type host[:port], Up / Down step through the saved
+  // servers, Delete removes the one shown, Return takes it (empty: single player), Esc cancels. The platform keeps
+  // the choice and the saved servers in opensarac.cfg (takeServerChoice, takeFavoritesChanged).
+  struct ServerPrompt {
+    bool active = false;
+    std::string text;  // typed or chosen address
+    int fav = -1;      // index of the saved server shown, -1: typed
+    std::string note;  // key of an own text: why it was not taken
+  };
+  static constexpr size_t kMaxFavorites = 8, kMaxServerChars = 100;
+  static constexpr int kServerLineY = 438, kServerLineH = 24;
+  std::vector<std::string> favorites;                    // the saved servers, the last used first
+  std::function<bool(const std::string&)> validServer;  // the platform's address check (net::parseAddress)
+  void openServerPrompt();
+  const ServerPrompt& serverPrompt() const { return sp_; }
+  std::optional<std::string> takeServerChoice() { auto c = std::move(spDone_); spDone_.reset(); return c; }
+  bool takeFavoritesChanged() { return std::exchange(favoritesChanged_, false); }
+  const std::vector<NoteLine>& loginNote() const { return loginNote_; }
   // Leaving a combat game (Sea_ScreenReturn FUN_00479d10 case 6 -> FUN_00479e40 -> Game_ExitWorld FUN_00472530):
   // DLG\LOGIN\SCORES.DLG (handler FUN_004c9d50) with the own entry, online the best ten of the server (original 0x23)
   // and in team combat the four teams; "Exit" -> FUN_00479f90 -> FUN_00471f50 -> CODENAME
@@ -304,6 +339,15 @@ class FrontEnd {
   // dialogs at sea with the mini sonar 399 and the PROXI lamp 398 (FUN_004447f0 / event 0x13 DAT_00620154): the
   // navigation screens, the cargo and money screens and the refinery screens
   // FUN_004e8ad0 0xD at sea also puts up the mini sonar 399 (FUN_004447f0) and the proximity lamp 398
+  // A319: the dialog's background is the rendered city (the platform shows it at the screen's size); its picture
+  // (640x480, as drawn under the dialog) and a new rendering after a size change
+  bool cityBackdrop() const { return view_ && !cityBg_.empty() && view_->externalBackground == &cityBg_; }
+  const std::vector<uint16_t>& cityBackground() const { return cityBg_; }
+  void refreshCityBg();
+  // A320: a login screen with the still DLG\podlo; setLoginScene puts a 640x480 picture in its place (null: the
+  // still again) - the platform's live scene at other screen sizes
+  bool loginBackdrop() const;
+  void setLoginScene(const std::vector<uint16_t>* px);
   bool seaWidgets() const {
     return state_ == State::Refinery || state_ == State::Navigation ||
            (state_ == State::RadioScreen && !radioLink_.inCity) || seaCargo_;
@@ -365,8 +409,14 @@ class FrontEnd {
     int detail = 1;
     bool ground = true, objects = true, lights = true, visual = true, explosions = true;
     int mapping = 0, resolution = 1, size = 5;
+    std::string screen;  // A316: other screen size ("WxH" or "window"; empty = 640x480 and the stages above)
   };
   GraphicOptions graphics;
+  // A316: the other screen sizes, offered in the list "Bildschirmauflösung" after the three original stages (value for
+  // graphics.screen, line of the list); Ok on the graphics page hands graphics.screen to the platform to keep it
+  struct ScreenChoice { std::string value, line; };
+  std::vector<ScreenChoice> screenChoices;
+  std::function<void(const std::string&)> onScreenSaved;
   Keymap keymap;  // key commands (DAT_005b50c8 + GAME.KBD; schemes <saveDir>/<name>.kbdv, name at sarac.cfh +0x65)
   float soundGain() const;   // sound effects: sound x master
   float musicGain() const;   // MIDI: music x master
@@ -682,7 +732,13 @@ class FrontEnd {
   void startCombat();     // combat games (FUN_00476000): team combat -> SEL_CITY (team), free for all -> CSARAC
   void combatToSea();     // after CSARAC: State_EnterWorldLoading FUN_00472180 with a new SARAC
   PasswordPrompt pw_;
-  std::string pwText_, pwFirst_, loginNote_;
+  std::string pwText_, pwFirst_, pwOld_;
+  std::optional<std::string> pwNewDone_;
+  ServerPrompt sp_;
+  std::optional<std::string> spDone_;
+  bool favoritesChanged_ = false;
+  void serverKey(int k);
+  std::vector<NoteLine> loginNote_;
   std::optional<std::string> pwDone_;
   void closePassword();
   void passwordEntered();
@@ -722,6 +778,9 @@ class FrontEnd {
   Mixer* mixer_ = nullptr;
   std::vector<uint16_t> cityBg_;
   std::vector<uint8_t> cityIds_;
+  int cityBgCity_ = -1;                                   // the city cityBg_ shows
+  const std::vector<uint16_t>* loginScene_ = nullptr;     // A320
+  void renderCityBg(int c);                               // renderCity into cityBg_ / cityIds_
   std::string departmentDlg_;
   Catalog catalog_;
   std::vector<ShipClass> classes_;
@@ -942,6 +1001,7 @@ class FrontEnd {
   void periphSetButton(int id, bool on);  // calibration text button: enabled + (16,252,220), else grey (150,150,150)
   void periphCheck(int id, bool on);       // check box state
   void drawCalib(Framebuffer& fb);
+  void drawNetLost(Framebuffer& fb);  // FUN_00474600 lines (A308)
   struct CalibState { int kind = 0, step = 0; bool pressed = false; };  // DAT_006030d8 = pressed
   CalibState calib_;
   JoyOptions joyBackup_;

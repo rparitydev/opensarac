@@ -83,6 +83,16 @@ bool GameData::gateCentre(int inst, int gate, float out[3]) const {
   return true;
 }
 
+std::vector<GameData::ExitGate> GameData::exitGates(int cls, int sel, const std::vector<Vec3>& saracs) const {
+  std::vector<ExitGate> v;
+  const int c = World::cityIndexOfSel(sel);
+  if (!world_ || c < 0 || cls < 0 || cls >= int(classes_.size())) return v;
+  const float reach = classes_[size_t(cls)].dockingReach;
+  for (const auto& [inst, gate] : world_->exitGateChoices(c, saracs, world_->classRadius(cls), reach))
+    v.push_back({inst, gate, world_->gateExitPoint(inst, gate, reach)});
+  return v;
+}
+
 const Animals* GameData::animals() const {
   return world_ && !world_->animalData().animals().empty() ? &world_->animalData() : nullptr;
 }

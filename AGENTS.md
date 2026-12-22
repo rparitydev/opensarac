@@ -37,9 +37,12 @@ build-rel/sarac_selftest --no-data                             # only the sectio
 cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSARAC_SANITIZE=ON   # ASan + UBSan
 python3 -I tools/check_public.py src tests config CMakeLists.txt docs           # no original files
 ```
+- The self test lives in `tests/selftest/`: one file per area with a function `run…()` (called in order from `main.cpp`);
+  switches, helpers and all result variables are in `common.h`.
 - Every test block is `if (section({"name"})) { … }`; conditions as `x = CK(a) && CK(b)` (a failing part is logged with
-  its line). A new section needs a result variable and an entry in `results[]`; sections without game data are listed
-  in `tests/selftest_nodata.inc`; heavy sections can be assigned to a shard in `kShardOf` (selftest.cpp).
+  its file and line). A new section needs a result variable (`common.h`) and an entry in `results[]` (`main.cpp`);
+  sections without game data are listed in `tests/selftest_nodata.inc`; heavy sections can be assigned to a shard in
+  `kShardOf` (`common.h`).
 - Only commit after a green build and test.
 
 ## Layout
@@ -49,9 +52,10 @@ python3 -I tools/check_public.py src tests config CMakeLists.txt docs           
 | `src/game/` | game logic and front end without SDL (world, submarine, departments, refineries, outposts, UI) |
 | `src/render/` | software rasterizer |
 | `src/net/` | network transport (GameNetworkingSockets) and protocol messages |
+| `src/online/` | the client's online session without SDL (login, server messages, own reports, city exit) |
 | `src/server/` | multiplayer server (database abstraction `db/`, checks, economy) |
 | `src/platform/` | SDL3 front end (`opensarac`) |
-| `tests/` | `selftest.cpp` (all game systems; 8 shards via ctest) |
+| `tests/` | `selftest/` (all game systems, one file per area; 8 shards via ctest) |
 | `config/server/` | server rule files |
 | `config/lang/` | OpenSARAC's own on-screen texts per language (`docs/formats/own_texts.md`) |
 | `tools/` | Python helpers (standard library only, run with `python3 -I`) |

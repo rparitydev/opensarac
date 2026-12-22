@@ -47,6 +47,22 @@ ClientKeys deriveKeys(std::string_view password, const Salt& salt, uint32_t iter
 Key clientProof(const ClientKeys& k, const Exchange& x);
 Key serverProof(const Key& serverKey, const Exchange& x);
 bool checkClientProof(const Verifier& v, const Exchange& x, const Key& proof);
+// the same; on success the client key it recovers (the secret of the session keys)
+bool checkClientProof(const Verifier& v, const Exchange& x, const Key& proof, Key& clientKey);
+
+// A312: the keys of the sealed messages after the login (net/seal.h), from a secret both sides hold and the exchange.
+// Secret: the client key for a known name (never sent, the relay of a login cannot compute it); the server key for a new
+// account (sent in the open with it - that first session is not protected).
+struct SessionKeys {
+  Key send{}, receive{};
+};
+SessionKeys sessionKeys(const Key& secret, const Exchange& x, bool client);
+// a mask for a value sent in a sealed login (the new keys of a password change): value XOR mask, with its own label
+Key sessionMask(const Key& secret, const Exchange& x, std::string_view label);
+void xorInto(Key& value, const Key& mask);
+// the tag of a sealed message: HMAC-SHA-256(key, data) truncated to 16 bytes
+std::array<uint8_t, 16> tag(const Key& key, const uint8_t* data, size_t size);
+bool equalTag(const std::array<uint8_t, 16>& a, const std::array<uint8_t, 16>& b);
 bool equal(const Key& a, const Key& b);  // time does not depend on the content
 void wipe(std::string& secret);          // overwrites and clears
 

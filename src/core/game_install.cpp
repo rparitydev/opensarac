@@ -1,5 +1,7 @@
 #include "core/game_install.h"
 
+#include "core/edition.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -114,8 +116,10 @@ bool setConfigValue(const fs::path& cfgFile, const std::string& key, const std::
     const auto l = parseLine(text);
     return l && l->value == value;
   };
-  if (!kept()) text = key + " = \"" + value + "\"";
-  if (value.empty() || value.find_first_of("\r\n") != std::string::npos || !kept()) return fail("cannot store " + key);
+  const bool remove = value.empty();  // an empty value takes the key out of the file
+  if (!remove && !kept()) text = key + " = \"" + value + "\"";
+  if (!remove && (value.find_first_of("\r\n") != std::string::npos || !kept())) return fail("cannot store " + key);
+  if (remove && !fs::exists(cfgFile)) return true;
 
   std::error_code ec;
   fs::path target = cfgFile;
@@ -136,16 +140,16 @@ bool setConfigValue(const fs::path& cfgFile, const std::string& key, const std::
     const size_t e = all.find('\n', p);
     const size_t next = e == std::string::npos ? all.size() : e + 1;
     const std::string line = all.substr(p, (e == std::string::npos ? all.size() : e) - p);
-    const auto l = done ? std::nullopt : parseLine(line);
+    const auto l = done && !remove ? std::nullopt : parseLine(line);
     if (l && lower(l->key) == lower(key)) {
-      out += text + (l->comment.empty() ? "" : "  " + l->comment) + nl;
+      if (!remove) out += text + (l->comment.empty() ? "" : "  " + l->comment) + nl;
       done = true;
     } else {
       out.append(all, p, next - p);
     }
     p = next;
   }
-  if (!done) {
+  if (!done && !remove) {
     if (!out.empty() && out.back() != '\n') out += nl;
     out += text + nl;
   }
@@ -260,6 +264,49 @@ Check check(const fs::path& dir) {
     }
   }
   return c;
+}
+
+std::optional<fs::path> findGameIn(const fs::path& picked, int maxDepth, int maxDirs) {
+  std::error_code ec;
+  if (picked.empty() || !fs::is_directory(picked, ec)) return std::nullopt;
+  std::vector<std::pair<fs::path, int>> queue{{picked, 0}};
+  for (size_t i = 0; i < queue.size() && int(i) < maxDirs; ++i) {
+    const auto [dir, depth] = queue[i];
+    if (holdsGame(dir)) return dir;
+    if (depth >= maxDepth) continue;
+    std::vector<fs::path> subs;
+    for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end;
+         it.increment(ec)) {
+      const std::string n = it->path().filename().string();
+      std::error_code ec2;
+      if (!n.empty() && n[0] != '.' && it->is_directory(ec2) && !it->is_symlink(ec2)) subs.push_back(it->path());
+    }
+    std::sort(subs.begin(), subs.end());  // the same answer on every system
+    for (auto& s : subs) queue.emplace_back(std::move(s), depth + 1);
+  }
+  return std::nullopt;
+}
+
+std::optional<fs::path> adoptGameDir(const fs::path& picked, const fs::path& cfgFile, std::string* err) {
+  auto found = findGameIn(picked);
+  if (!found) {
+    if (err) *err = "no SARAC.EXE with DATA.ALL in " + picked.string() + " or its subfolders";
+    return std::nullopt;
+  }
+  std::error_code ec;
+  const fs::path abs = fs::absolute(*found, ec);
+  if (!ec) found = abs.lexically_normal();
+  if (!setConfigValue(cfgFile, "GameDir", found->string(), err)) return std::nullopt;
+  return found;
+}
+
+std::string setupLanguage(const std::string& configured, const std::vector<std::string>& preferred) {
+  if (const auto e = parseEdition(configured)) return *e == Edition::German ? "de" : "en";  // ja: English texts
+  for (const std::string& p : preferred) {
+    const std::string l = lower(p.substr(0, 2));
+    if (l == "de" || l == "en") return l;
+  }
+  return "en";
 }
 
 std::string howTo(const Located& where, const Check& c) {

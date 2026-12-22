@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "net/protocol.h"
+#include "net/seal.h"
 #include "net/transport.h"
 #include "server/city_economy.h"
 #include "server/score_table.h"
@@ -58,6 +59,10 @@ public:
       net::auth::Verifier verifier;  // known name: the record; new name: salt and iterations of the challenge
       net::auth::Key serverNonce{};
       int64_t sinceMs = 0;
+      // A313: the name's device keys - offered in the challenge, with the server's X25519 value of this login
+      std::vector<net::auth::PublicKey> keys;
+      net::auth::Ephemeral eph;
+      bool keyOffered = false, retried = false;
     };
     std::optional<Login> login;
     bool closing = false;     // rejected / leaving: further messages are ignored
@@ -131,6 +136,10 @@ public:
     int64_t terrainAskMs = -1000000, dockFlightMs = -1000000;
     int64_t effectMs[3] = {-1000000, -1000000, -1000000};
     int64_t citySaracsMs = -1000000;  // the last answer to 0x3D
+    // I23: the gate the server chose in its last 0x3F (city selection id, world instance / gate) and the place after
+    // undocking there (net coordinates); exitSel 0 = none
+    int exitSel = 0, exitInst = -1, exitGate = -1;
+    int32_t exitAt[3]{};
     std::map<int, int64_t> netted;     // schools reported in this player's net (0x2C) -> server time
     std::vector<int64_t> launcherShots;  // times of the accepted 0xAE within LauncherReloadMs
     int64_t outpostHitShotMs = -1;  // the shot the last outpost hits were counted for ...
@@ -294,12 +303,23 @@ public:
   int refusedCityEntries() const { return refusedCityEntries_; }  // CityEntered refused (not at that city)
   int towedIntoCity() const { return towedIntoCity_; }        // towed ones taken into a city (0x01 code 3)
   int refusedJumps() const { return refusedJumps_; }          // jump reports without a known jump (A259)
+  int refusedStarts() const { return refusedStarts_; }        // first reports away from the start gate (I23)
+  int refusedPasswordChanges() const { return refusedPasswordChanges_; }  // malformed password changes (A310)
+  int refusedUnsealed() const { return t_.refused(); }  // A312: messages without a valid seal of the session
+  int passwordChanges() const { return passwordChanges_; }
+  int keyLogins() const { return keyLogins_; }      // A313: logins with a device key
+  int keysAdded() const { return keysAdded_; }      // device keys registered
+  int refusedKeys() const { return refusedKeys_; }  // unknown or invalid device keys, keys over the limit
+  // I23: pos is the exit place of the gate chosen for city sel (none chosen: of any gate of it), within JumpReachCm;
+  // `to` gets the place to correct to
+  bool atCityExit(const Session& s, int sel, const int32_t pos[3], int32_t to[3]) const;
   int refusedPasswords() const { return refusedPasswords_; }  // wrong password (A303)
   int refusedAuthLimit() const { return refusedAuthLimit_; }  // refused by a limit per address (A303)
   int refusedArena() const { return refusedArena_; }          // logins for another arena / game instance (A213)
   int refineryMineHits() const { return refineryMineHits_; }  // units / towers hit by a server mine (0xA0 / 0xA1)
   const MineField& mines() const { return mines_; }
   void setCheckJumps(bool on) { cfg_.checkJumps = on; }       // Config::checkJumps at run time
+  void setCheckStartPlace(bool on) { cfg_.checkStartPlace = on; }
   int refusedPurchases() const { return refusedPurchases_; }  // dock / shipyard / teleporter / licence refused
   int purchases() const { return purchases_; }
   int refusedTransfers() const { return refusedTransfers_; }
@@ -394,6 +414,8 @@ private:
   void onMessage(Session& s, const std::vector<uint8_t>& data, int64_t nowMs, int64_t wallSeconds);
   void login(Session& s, const std::vector<uint8_t>& data, int64_t nowMs);
   void authReply(Session& s, const std::vector<uint8_t>& data, int64_t nowMs);
+  void sendChallenge(Session& s, Session::Login&& l);  // A303 / A313
+  void onKeyAdd(Session& s, const std::vector<uint8_t>& data);
   bool nameBusy(const std::string& name);
   void reject(Session& s, int reason, const std::string& text);
   void logout(Session& s, int64_t wallSeconds);
@@ -521,9 +543,12 @@ private:
   int refusedItems_ = 0;  // cargo reports with items the server did not hand out
   int beaconsDropped_ = 0, beaconScores_ = 0, towScores_ = 0;  // A275
   int refineryScores_ = 0, refusedCityEntries_ = 0, towedIntoCity_ = 0;  // A276
-  int refusedJumps_ = 0;
+  int refusedJumps_ = 0, refusedStarts_ = 0, refusedPasswordChanges_ = 0, passwordChanges_ = 0;
+  int keyLogins_ = 0, keysAdded_ = 0, refusedKeys_ = 0;  // A313
+  uint32_t exitDraw_ = 0;  // the gate draw (I23): seeded from the clock at the start
   int refusedArena_ = 0;
   bool jumpAllowed(Session& s, const net::SubState& to);
+  bool startPlaceOk(Session& s, const net::SubState& m, int32_t to[3]) const;
   bool nearCityAt(const int32_t pos[3], int city) const;
   void noteLost(Session& s, const inv::Items& known, const inv::Ship& knownShip, const inv::Items& incoming,
                 const inv::Ship& incomingShip, int64_t nowMs);
@@ -734,7 +759,7 @@ private:
 
   Config cfg_;
   db::Connection& db_;
-  net::Transport& t_;
+  net::SealedTransport t_;  // A312: sealed after the login
   PlayerStore players_;
   AccountStore accounts_;
   AddressLimit authFailures_, newAccounts_;

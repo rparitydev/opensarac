@@ -1,6 +1,7 @@
 #include "net/protocol.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace sarac::net {
@@ -10,16 +11,19 @@ std::vector<uint8_t> encode(const Hello& m) {
 }
 std::vector<uint8_t> encode(const Welcome& m) {
   return Writer(MsgType::Welcome).u16(m.station).i64(m.serverTime).u8(m.newPlayer ? 1 : 0).u16(m.kills).u16(m.downed).u16(m.crashes)
-      .raw(m.serverProof).data();
+      .raw(m.serverProof).u8(m.passwordChanged ? 1 : 0).data();
 }
 std::vector<uint8_t> encode(const Reject& m) {
   return Writer(MsgType::Reject).u8(static_cast<uint8_t>(m.reason)).str(m.text).data();
 }
 std::vector<uint8_t> encode(const AuthChallenge& m) {
-  return Writer(MsgType::AuthChallenge).u8(m.newAccount ? 1 : 0).raw(m.salt).u32(m.iterations).raw(m.serverNonce).data();
+  return Writer(MsgType::AuthChallenge).u8(m.newAccount ? 1 : 0).raw(m.salt).u32(m.iterations).raw(m.serverNonce)
+      .u32(m.newIterations).u8(m.keyLogin ? 1 : 0).raw(m.serverEph).data();
 }
 std::vector<uint8_t> encode(const AuthReply& m) {
-  return Writer(MsgType::AuthReply).u8(m.newAccount ? 1 : 0).raw(m.clientNonce).raw(m.proof).raw(m.serverKey).data();
+  return Writer(MsgType::AuthReply).u8(m.keyLogin ? 2 : m.newAccount ? 1 : 0).raw(m.clientNonce).raw(m.proof).raw(m.serverKey)
+      .u8(m.change ? 1 : 0).raw(m.newSalt).raw(m.newStoredKey).raw(m.newServerKey).raw(m.clientEph).raw(m.device)
+      .raw(m.signature).data();
 }
 std::vector<uint8_t> encode(const TimeRequest& m) { return Writer(MsgType::TimeRequest).i64(m.clientTime).data(); }
 std::vector<uint8_t> encode(const TimeReply& m) {
@@ -54,8 +58,40 @@ std::optional<Welcome> decodeWelcome(const std::vector<uint8_t>& d) {
   m.downed = r.u16();
   m.crashes = r.u16();
   r.raw(m.serverProof);
-  if (r.type() != MsgType::Welcome || !r.complete()) return std::nullopt;
+  const uint8_t changed = r.u8();
+  m.passwordChanged = changed == 1;
+  if (r.type() != MsgType::Welcome || !r.complete() || changed > 1) return std::nullopt;
   return m;
+}
+
+std::string versionRejectText(int protocol, const std::string& program, const std::string& downloadUrl) {
+  std::string t = "protocol version " + std::to_string(protocol) + " (OpenSARAC " + program + ")";
+  if (!downloadUrl.empty()) t += "; download: " + downloadUrl;
+  return t;
+}
+
+std::optional<VersionReject> parseVersionReject(const std::string& text) {
+  static const std::string kProto = "protocol version ", kProgram = "(OpenSARAC ", kDownload = "; download: ";
+  const size_t p = text.find(kProto);
+  if (p == std::string::npos) return std::nullopt;
+  VersionReject v;
+  size_t i = p + kProto.size();
+  if (i >= text.size() || text[i] < '0' || text[i] > '9') return std::nullopt;
+  while (i < text.size() && text[i] >= '0' && text[i] <= '9' && v.protocol < 100000) v.protocol = v.protocol * 10 + (text[i++] - '0');
+  if (const size_t a = text.find(kProgram, i); a != std::string::npos) {
+    const size_t b = text.find(')', a);
+    if (b != std::string::npos) v.program = text.substr(a + kProgram.size(), std::min<size_t>(b - a - kProgram.size(), 32));
+  }
+  for (char c : v.program)  // a version number only: digits, dots, letters, '-' / '+'
+    if (!std::isalnum(static_cast<unsigned char>(c)) && c != '.' && c != '-' && c != '+') return std::nullopt;
+  if (const size_t d = text.find(kDownload, i); d != std::string::npos) {
+    std::string u = text.substr(d + kDownload.size());
+    // shown to the player as it is: only a plain https address of reasonable length, printable ASCII without spaces
+    bool plain = u.rfind("https://", 0) == 0 && u.size() <= 120;
+    for (char c : u) plain = plain && c > ' ' && c < 0x7F;
+    if (plain) v.download = u;
+  }
+  return v;
 }
 
 std::optional<Reject> decodeReject(const std::vector<uint8_t>& d) {
@@ -75,7 +111,11 @@ std::optional<AuthChallenge> decodeAuthChallenge(const std::vector<uint8_t>& d) 
   r.raw(m.salt);
   m.iterations = r.u32();
   r.raw(m.serverNonce);
-  if (r.type() != MsgType::AuthChallenge || !r.complete() || kind > 1) return std::nullopt;
+  m.newIterations = r.u32();
+  const uint8_t keys = r.u8();
+  m.keyLogin = keys == 1;
+  r.raw(m.serverEph);
+  if (r.type() != MsgType::AuthChallenge || !r.complete() || kind > 1 || keys > 1) return std::nullopt;
   return m;
 }
 
@@ -84,10 +124,20 @@ std::optional<AuthReply> decodeAuthReply(const std::vector<uint8_t>& d) {
   AuthReply m;
   const uint8_t kind = r.u8();
   m.newAccount = kind == 1;
+  m.keyLogin = kind == 2;
   r.raw(m.clientNonce);
   r.raw(m.proof);
   r.raw(m.serverKey);
-  if (r.type() != MsgType::AuthReply || !r.complete() || kind > 1) return std::nullopt;
+  const uint8_t change = r.u8();
+  m.change = change == 1;
+  r.raw(m.newSalt);
+  r.raw(m.newStoredKey);
+  r.raw(m.newServerKey);
+  r.raw(m.clientEph);
+  r.raw(m.device);
+  r.raw(m.signature);
+  if (r.type() != MsgType::AuthReply || !r.complete() || kind > 2 || change > 1 || (m.keyLogin && m.change))
+    return std::nullopt;
   return m;
 }
 
@@ -994,6 +1044,14 @@ std::optional<Money> decodeMoney(const std::vector<uint8_t>& d) {
   return m;
 }
 std::vector<uint8_t> encodeCargoRequest() { return Writer(MsgType::CargoRequest).data(); }
+std::vector<uint8_t> encode(const KeyAdd& m) { return Writer(MsgType::KeyAdd).raw(m.device).data(); }
+std::optional<KeyAdd> decodeKeyAdd(const std::vector<uint8_t>& d) {
+  Reader r(d);
+  KeyAdd m;
+  r.raw(m.device);
+  if (r.type() != MsgType::KeyAdd || !r.complete()) return std::nullopt;
+  return m;
+}
 std::vector<uint8_t> encodeScoresRequest() { return Writer(MsgType::ScoresRequest).data(); }
 std::vector<uint8_t> encodeMissionsRequest() { return Writer(MsgType::MissionsRequest).data(); }
 
@@ -1750,7 +1808,7 @@ std::optional<CitySaracsRequest> decodeCitySaracsRequest(const std::vector<uint8
 std::vector<uint8_t> encode(const CitySaracs& m) {
   Writer w(MsgType::CitySaracs);
   const size_t n = std::min(m.pos.size(), kMaxCitySaracs);
-  w.u8(m.city).u8(m.last ? 1 : 0).u16(m.total).u8(static_cast<uint8_t>(n));
+  w.u8(m.city).u8(m.last ? 1 : 0).u16(m.total).u16(m.inst).u8(m.gate).u8(static_cast<uint8_t>(n));
   for (size_t i = 0; i < n; ++i) w.i32(m.pos[i][0]).i32(m.pos[i][1]).i32(m.pos[i][2]);
   return w.data();
 }
@@ -1761,6 +1819,8 @@ std::optional<CitySaracs> decodeCitySaracs(const std::vector<uint8_t>& d) {
   const uint8_t last = r.u8();
   m.last = last == 1;
   m.total = r.u16();
+  m.inst = r.u16();
+  m.gate = r.u8();
   const uint8_t n = r.u8();
   if (n > kMaxCitySaracs || last > 1) return std::nullopt;
   for (uint8_t i = 0; i < n; ++i) m.pos.push_back({r.i32(), r.i32(), r.i32()});

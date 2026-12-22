@@ -214,8 +214,10 @@ void Rasterizer::rasterize(const SV& a, const SV& b, const SV& c, const Image* t
           const float iz = rowIz_[size_t(x - minx)];
           float f = fogLevel(iz > 0 ? 1.0f / iz : 1e9f);
           if (mask_ && !lit_ && blend_ == Blend::Opaque) {
-            const int mx = (x - maskX_) >> 1, my = (y - maskY_) >> 1;
-            if (mx >= 0 && my >= 0 && mx < maskW_ && my < maskH_)
+            // A314: left and right of the mask its edge columns (a screen wider than the mask; at 640x480 the mask
+            // covers the 3D window)
+            const int mx = std::clamp((x - maskX_) >> 1, 0, maskW_ - 1), my = (y - maskY_) >> 1;
+            if (my >= 0 && my < maskH_)
               f = std::min(1.0f, f + float((*mask_)[size_t(my) * maskW_ + mx]) / 256.0f);
           }
           return lightMask_ ? std::max(0.0f, f - lightAt(x, y)) : f;

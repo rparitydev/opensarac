@@ -46,10 +46,42 @@ void AccountStore::create(const std::string& name, const net::auth::Verifier& v,
          {name, toHex(v.salt), int64_t{v.iterations}, toHex(v.storedKey), toHex(v.serverKey), wallSeconds});
 }
 
-bool AccountStore::remove(const std::string& name) { return c_.run("DELETE FROM Accounts WHERE Name=?", {name}) > 0; }
+bool AccountStore::update(const std::string& name, const net::auth::Verifier& v) {
+  return c_.run("UPDATE Accounts SET Salt=?,Iterations=?,StoredKey=?,ServerKey=? WHERE Name=?",
+                {toHex(v.salt), int64_t{v.iterations}, toHex(v.storedKey), toHex(v.serverKey), name}) > 0;
+}
+
+bool AccountStore::remove(const std::string& name) {
+  removeKeys(name);
+  return c_.run("DELETE FROM Accounts WHERE Name=?", {name}) > 0;
+}
 
 int AccountStore::removeOrphans() {
+  c_.run("DELETE FROM AccountKeys WHERE Name NOT IN (SELECT Name FROM Players)");
   return static_cast<int>(c_.run("DELETE FROM Accounts WHERE Name NOT IN (SELECT Name FROM Players)"));
+}
+
+std::vector<net::auth::PublicKey> AccountStore::keys(const std::string& name) {
+  auto s = c_.prepare("SELECT PublicKey FROM AccountKeys WHERE Name=? ORDER BY AddedAt");
+  s->bind(1, name);
+  std::vector<net::auth::PublicKey> out;
+  while (s->step()) {
+    net::auth::PublicKey k{};
+    fromHex(s->text(0), k);
+    out.push_back(k);
+  }
+  return out;
+}
+
+bool AccountStore::addKey(const std::string& name, const net::auth::PublicKey& k, int64_t wallSeconds) {
+  for (const auto& have : keys(name))
+    if (have == k) return false;
+  c_.run("INSERT INTO AccountKeys (Name,PublicKey,AddedAt) VALUES (?,?,?)", {name, toHex(k), wallSeconds});
+  return true;
+}
+
+int AccountStore::removeKeys(const std::string& name) {
+  return static_cast<int>(c_.run("DELETE FROM AccountKeys WHERE Name=?", {name}));
 }
 
 bool AddressLimit::reached(const std::string& address, int64_t nowMs, int limit, int64_t windowMs) const {

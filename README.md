@@ -5,7 +5,7 @@
 > strengths and the blind spots of that approach; bug reports and reviews are very welcome (see `CONTRIBUTING.md`).
 >
 > **The architecture is not good yet.** The first aim was to reach a working result quickly, not a clean design: expect
-> very large source files (`src/game/world.cpp`, `src/server/server.cpp`, `tests/selftest.cpp`), systems that know
+> very large source files (`src/game/world.cpp`, `src/game/flow.cpp`), systems that know
 > too much about each other and logic that is duplicated instead of shared. Cleaning this up is the next step, and
 > help with restructuring is welcome.
 
@@ -17,7 +17,7 @@ OpenSARAC is an engine only: **it ships no original game files.** You need your 
 programs read its data (terrain, models, textures, sounds, texts, dialogs) at run time, the same way OpenMW uses the data
 of an installed Morrowind.
 
-Version 1.0.1 · protocol 52 · licence GPLv3 or later (see `LICENSE` and `NOTICE.md`).
+Version 1.0.2 · protocol 56 · licence GPLv3 or later (see `LICENSE` and `NOTICE.md`).
 
 ## Screenshots
 Rendered by OpenSARAC from the German release of the original game (`tools/readme_screenshots.py`). The artwork in
@@ -52,12 +52,16 @@ OpenSARAC looks for the directory of the original game (the one with `SARAC.EXE`
    - Windows: `%APPDATA%\OpenSARAC\opensarac.cfg`
    - Linux: `$XDG_CONFIG_HOME/opensarac/opensarac.cfg` (default `~/.config/opensarac/opensarac.cfg`)
 
-If the files are missing or incomplete, the programs say which files they miss and how to point them at the game. The
-known releases are recognised by the checksum of their `SARAC.EXE`; other versions are tried with a note.
+At the first start nothing of this is needed: when the game finds no usable directory (and none was given with
+`--data` or `OPENSARAC_DATA`), it asks you to choose the folder in a dialog. The folder you pick may also be one above
+the game or the CD; the game is searched up to three levels below it and stored as `GameDir` (on Linux the folder
+dialog needs `xdg-desktop-portal` or `zenity`; without them the game names the other ways). The server and the
+self test do not ask: if the files are missing or incomplete, they say which files they miss and how to point them at
+the game. The known releases are recognised by the checksum of their `SARAC.EXE`; other versions are tried with a note.
 
 **Editions.** The game was released in language editions (English, German, Japanese); the language decides which text,
 dialog and item list files are read. OpenSARAC detects the edition from your files and shows it on the console and in
-the window title (e.g. `OpenSARAC 1.0.1 - German edition`); `opensarac --lang en|de|ja` or the line `Language = de` in
+the window title (e.g. `OpenSARAC 1.0.2 - German edition`); `opensarac --lang en|de|ja` or the line `Language = de` in
 `opensarac.cfg` choose it explicitly. Tested with the German release (build 5.7.2000, version 78). The English edition
 is supported after the original's naming rules but untested; the Japanese edition loads, but its own layouts and
 double-byte input are not implemented. Details: `docs/gameplay/01_game_flow.md` ("Editions").
@@ -111,7 +115,23 @@ Name = Nemo
 ```
 `--offline` starts the single player game and leaves these lines alone; delete `Server` to make that permanent.
 
+In the game, the code name screen shows the server at the bottom: press F2 or click the line to type another address,
+step through the saved servers with Up/Down (Del forgets one) or leave it empty for single player. The choice, the
+last eight servers (`Favorites`) and the name of the last login are stored in `opensarac.cfg`.
+
 Keys follow the original (F1 shows the main commands in game); they can be changed in Options → Peripherals → Setup.
+Alt+Enter switches between window and full screen everywhere, F as well outside the sea when no text field is open.
+
+**Screen size.** The game shows 640×480 like the original. Options → Graphics → screen resolution offers larger sizes
+after the original's three: 854×480, 1280×720, 1600×900, 1920×1080 and "Window" to follow the window (the list scrolls). The 3D
+view is drawn at that size in pixels, wider screens see more to the sides; the cockpit, its displays and all dialogs
+stay 4:3 in the middle, and a window larger than the desktop is scaled down. The city screens show the city across the
+whole width, the main menu and the other login screens (at every size) a live scene of a SARAC over the sea floor. Beside other menus
+and dialogs the picture itself fills the sides, blurred and darkened (`Borders = black` in `opensarac.cfg` keeps them
+black); in the cockpit the cabin goes on to the edges. Ok stores the choice as `Resolution` in
+`opensarac.cfg`; `--res 1280x720` chooses a size for one start, `Resolutions = 1280x720, 2560x1440` in `opensarac.cfg`
+changes the offered sizes. The 3D view is drawn in software: 1280×720 costs about three times, 1920×1080 about six
+times the time of 640×480. The original's options for a smaller 3D window and lower resolution apply at 640×480 only.
 
 ## Running a server
 ```bash
@@ -122,8 +142,11 @@ The server needs the game data for its checks and its rule files (`config/server
 `docs/database.md`.
 
 **Accounts:** every agent is protected by a password. The first login with a name sets it; the game asks for it, or reads
-it from a file with `--password-file`. The password itself is never sent or stored. `sarac_server --db <url>
---reset-password <agent>` lets a player choose a new one. Agents from a 1.0.0 server have no password yet: they belong
+it from a file with `--password-file`. The password itself is never sent or stored. After a login with the password,
+the game registers a key of your device (`opensarac.key` next to `opensarac.cfg`), and later logins from this device
+need no password; copy the file to use another device the same way, or write `DeviceKey = off` in `opensarac.cfg` to
+always use the password. To change the password, type the old one at the login and press F3 instead of Enter. A forgotten password: `sarac_server --db <url> --reset-password <agent>` lets a
+player choose a new one. Agents from a 1.0.0 server have no password yet: they belong
 to whoever logs in with the name first, so let their owners log in before you open the server to others.
 
 ## Documentation

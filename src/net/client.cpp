@@ -32,6 +32,7 @@ bool Client::start(const std::string& address, const std::string& name, uint8_t 
   arena_ = arena;
   state_ = State::Connecting;
   challenge_.reset();
+  keyLogin_ = keyRefused_ = false;
   if (password_.empty() && !defaultPassword.empty()) {
     password_ = defaultPassword;
     createAccounts = true;
@@ -51,11 +52,18 @@ bool Client::connectNext(std::string* err) {
   return conn_ != 0;
 }
 
-bool Client::providePassword(const std::string& p) {
+bool Client::providePassword(const std::string& p) { return providePassword(p, std::string()); }
+
+bool Client::providePassword(const std::string& p, const std::string& newPassword) {
   if (state_ != State::NeedPassword || !challenge_ || p.empty() ||
       (challenge_->newAccount && !auth::validPassword(p)))
     return false;
+  if (!newPassword.empty() && (challenge_->newAccount || !auth::validPassword(newPassword) ||
+                               challenge_->newIterations < auth::kMinIterations ||
+                               challenge_->newIterations > auth::kMaxIterations))
+    return false;
   password_ = p;
+  newPassword_ = newPassword;
   state_ = State::LoggingIn;
   answerChallenge();
   return true;
@@ -71,7 +79,46 @@ void Client::answerChallenge() {
   r.clientNonce = exchange_.clientNonce;
   r.proof = c.newAccount ? keys.storedKey : auth::clientProof(keys, exchange_);
   if (c.newAccount) r.serverKey = keys.serverKey;
+  // A312: the session's secret - the client key of a known name, the (sent) server key of a new account
+  const auth::Key& secret = c.newAccount ? keys.serverKey : keys.clientKey;
+  if (!c.newAccount && !newPassword_.empty()) {  // A310: the new password's keys with a fresh salt, masked (A312)
+    r.change = true;
+    r.newSalt = auth::randomSalt();
+    const auth::ClientKeys nk = auth::deriveKeys(newPassword_, r.newSalt, c.newIterations);
+    r.newStoredKey = nk.storedKey;
+    r.newServerKey = nk.serverKey;
+    auth::xorInto(r.newStoredKey, auth::sessionMask(secret, exchange_, "new stored key"));
+    auth::xorInto(r.newServerKey, auth::sessionMask(secret, exchange_, "new server key"));
+    auth::wipe(newPassword_);
+  }
   t_.send(conn_, encode(r), Delivery::Reliable);
+  t_.seal(conn_, auth::sessionKeys(secret, exchange_, true), {MsgType::Reject});
+}
+
+// A313: sign the exchange with the device key; the session's secret from X25519 with the server's value
+void Client::answerWithKey() {
+  const AuthChallenge& c = *challenge_;
+  const auth::Ephemeral eph = auth::ephemeral();
+  exchange_ = {name_, auth::randomKey(), c.serverNonce, c.salt, c.iterations};
+  const auto t = auth::keyTranscript(exchange_, c.serverEph, eph.pub, deviceKey_->pub);
+  const auto shared = auth::agree(eph.priv, c.serverEph);
+  if (!shared) {
+    t_.close(conn_, "bad login challenge");
+    conn_ = 0;
+    closeReason_ = "bad login challenge";
+    state_ = State::Closed;
+    return;
+  }
+  AuthReply r;
+  r.keyLogin = true;
+  r.clientNonce = exchange_.clientNonce;
+  r.clientEph = eph.pub;
+  r.device = deviceKey_->pub;
+  r.signature = auth::signWith(*deviceKey_, t);
+  t_.send(conn_, encode(r), Delivery::Reliable);
+  keyLogin_ = true;
+  // a server that does not know the key asks again, for the password (plain: it has not sealed yet)
+  t_.seal(conn_, auth::sessionKeys(auth::keySecret(*shared, t), exchange_, true), {MsgType::Reject, MsgType::AuthChallenge});
 }
 
 void Client::tick(int64_t nowMs) {
@@ -88,6 +135,16 @@ void Client::tick(int64_t nowMs) {
   t_.poll(ev);
   for (auto& e : ev) {
     if (e.conn != conn_) continue;
+    if (!t_.open(e)) {  // A312: not sealed with the session keys
+      if (state_ == State::LoggingIn) {  // a server that does not know the account cannot seal its answer
+        t_.close(conn_, "server proof wrong");
+        conn_ = 0;
+        closeReason_ = "the server could not prove that it knows this account";
+        state_ = State::Closed;
+        return;
+      }
+      continue;
+    }
     switch (e.type) {
       case Event::Type::Connected: {
         Hello h;
@@ -107,6 +164,13 @@ void Client::tick(int64_t nowMs) {
       case Event::Type::Message: {
         const auto type = peekType(e.data);
         if (!type) break;
+        const bool again = *type == MsgType::AuthChallenge && keyLogin_ && !keyRefused_ && state_ == State::LoggingIn;
+        if (again) {  // A313: the device key is not registered - the password, without the seal of the key login
+          t_.unseal(conn_);
+          keyLogin_ = false;
+          keyRefused_ = true;
+          challenge_.reset();
+        }
         if (*type == MsgType::AuthChallenge && state_ == State::LoggingIn && !challenge_) {
           challenge_ = decodeAuthChallenge(e.data);
           if (!challenge_ || challenge_->iterations < auth::kMinIterations || challenge_->iterations > auth::kMaxIterations) {
@@ -116,12 +180,14 @@ void Client::tick(int64_t nowMs) {
             state_ = State::Closed;
             return;
           }
-          if (!password_.empty() && (!challenge_->newAccount || createAccounts)) answerChallenge();
+          if (challenge_->keyLogin && deviceKey_ && !keyRefused_) answerWithKey();
+          else if (!password_.empty() && (!challenge_->newAccount || createAccounts)) answerChallenge();
           else state_ = State::NeedPassword;
         } else if (*type == MsgType::Welcome && state_ == State::LoggingIn) {
           if (auto w = decodeWelcome(e.data)) {
             // the server must know the account as well (RFC 5802 server signature), else it only pretends to
-            if (!challenge_ || !auth::equal(w->serverProof, auth::serverProof(serverKey_, exchange_))) {
+            // a key login: the sealed answer shows the server took the signature (it proves no account knowledge)
+            if (!challenge_ || (!keyLogin_ && !auth::equal(w->serverProof, auth::serverProof(serverKey_, exchange_)))) {
               t_.close(conn_, "server proof wrong");
               conn_ = 0;
               closeReason_ = "the server could not prove that it knows this account";
@@ -130,6 +196,7 @@ void Client::tick(int64_t nowMs) {
             }
             welcome_ = *w;
             state_ = State::Online;
+            if (deviceKey_ && !keyLogin_) t_.send(conn_, encode(KeyAdd{deviceKey_->pub}), Delivery::Reliable);  // A313
             timeSent_ = 0;
             nextTime_ = nowMs;
           }

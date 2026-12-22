@@ -207,9 +207,18 @@ void v18(Connection& c) {
          " NOT NULL, StoredKey " + T + " NOT NULL, ServerKey " + T + " NOT NULL, CreatedAt " + B + " NOT NULL)");
 }
 
+// A313: device keys of the accounts (Ed25519 public keys as hex text), several per name
+void v19(Connection& c) {
+  const std::string B = c.typeName(ColumnType::BigInt), T = c.typeName(ColumnType::Text),
+                    T32 = c.typeName(ColumnType::Text, 32), T64 = c.typeName(ColumnType::Text, 64);
+  c.exec("CREATE TABLE AccountKeys (Name " + T32 + " NOT NULL, PublicKey " + T64 + " NOT NULL, AddedAt " + B +
+         " NOT NULL)");
+  c.exec("CREATE INDEX AccountKeysByName ON AccountKeys (Name)");
+}
+
 const std::vector<std::function<void(Connection&)>>& steps() {
   static const std::vector<std::function<void(Connection&)>> s = {v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13,
-                                                                  v14, v15, v16, v17, v18};
+                                                                  v14, v15, v16, v17, v18, v19};
   return s;
 }
 

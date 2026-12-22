@@ -45,6 +45,28 @@ y = c (full size) or `(view height·c + 240)/480`; c = 180 in the cabin (F2), ot
 1 full, 2 half height (lines doubled), 3 half size (2×2). Window size 1..5 (Ctrl Num ±). View directions and eye points
 F2..F11: chapter 16.1 and the table below.
 
+**Other screen sizes** (own addition, A314; chosen as further lines of the graphics options' screen resolution list,
+A316): at W×H the focal length is H and the centre (W/2, c·H/480), so every
+height shows the vertical view of 640×480 and wider screens see more to the sides. The window size and the resolution
+stage do not apply. The headlight mask keeps its 4:3 shape in the middle; its edge columns continue to the sides.
+Particles and the target bracket scale with H/480. The cabin picture, the displays, the HUD and every dialog are drawn
+at 640×480 on top, scaled to the screen height in the 4:3 middle. In the cabin view (F2) the cabin goes on to the
+sides (A318): every row continues the mean of the picture's outermost 4 columns, smoothed over ±5 rows and darkening to
+96/256 at the screen's edge; rows whose edge is a window keep the scene. Without a scene (menus, dialogs) the sides show
+the picture shrunk to 64×48, blurred, darkened to 150/256 and enlarged to cover the screen (A317).
+
+**Guideline for other sizes** (like a good remaster): the chosen size is exact - 640×480 stays 4:3 with all the
+original's options, wide screens come from a wide size in the list (854×480 keeps the original's 480 lines). 3D scenes
+are Hor+, never Vert- or stretched; the original's interface stays undistorted 4:3 in the middle; whatever is rendered
+live is drawn across the full width; pre-rendered pictures are never stretched (blurred sides, a continued frame or a
+live scene instead).
+
+**City view** (`FUN_00545d20`): camera from MenuOrg/MenuDir (y above the ground), focal 480, centre (320, 200)
+(`FUN_0049ac50`, `FUN_00483470` with 200), fog steps 4000/6000, darkness 0, ground and object textures forced on. At
+other sizes it is rendered at W×H with focal H and centre (W/2, 200·H/480); the dialog's background and building regions
+are that picture scaled to 640×480 (A319). The login screens' still `DLG\podlo` is replaced at every size by a live
+scene (A320).
+
 | View | Camera |
 |---|---|
 | F2 cockpit | eye point of the class, looking ahead, cabin picture + HUD |

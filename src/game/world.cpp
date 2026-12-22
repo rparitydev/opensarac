@@ -517,6 +517,7 @@ void World::renderModelPreview(const std::string& file, double ms, int w, int h,
   if (!m || w <= 0 || h <= 0) return;
   std::vector<uint16_t> fb(640 * 480, 0);
   const Camera saved = cam_;
+  rast_.resize(640, 480);  // after a scene at another size (A314)
   cam_ = Camera{};
   cam_.pos = {0, 0, -3500};
   cam_.fogStart = 1e9f;
@@ -550,15 +551,21 @@ void World::viewRect(int screenSize, int& x, int& y, int& w, int& h) {
     if (w > 0x180) { x += 32; y += 24; w -= 64; h -= 48; }  // FUN_00471320 (only when DAT_0060f2a6 == 1)
 }
 
-void World::renderCityView(int c, std::vector<uint16_t>& fb, std::vector<uint8_t>& ids) {
+void World::renderCityView(int c, std::vector<uint16_t>& fb, std::vector<uint8_t>& ids, int W, int H) {
   const Graphics keep = gfx_;  // FUN_00545d20 forces DAT_0060f28e / DAT_0060f292 on
   gfx_.groundTextures = gfx_.objectTextures = true;
   struct Restore { World& w; Graphics g; ~Restore() { w.gfx_ = g; } } restore{*this, keep};
-  fb.assign(640 * 480, kWaterColor);
-  ids.assign(640 * 480, 0);
+  fb.assign(size_t(W) * H, kWaterColor);
+  ids.assign(size_t(W) * H, 0);
   if (!terrain_ || c < 0 || size_t(c) >= cities_.size()) return;
   const City& city = cities_[size_t(c)];
   const Camera saved = cam_;
+  rast_.resize(W, H);
+  // FUN_00545d20: FUN_0049aab0(-1, -1) centre x in the middle, FUN_0049ac50 focal 480 at 640x480, centre y
+  // FUN_00483470(200) (full view); formerly the values of the last sea frame were kept
+  cam_.focalPx = float(H);
+  cam_.centerX = float(W / 2);
+  cam_.centerY = float(200 * H / 480);
   cam_.pos = {float(city.menuOrg[0]), 0, float(city.menuOrg[2])};
   cam_.pos.y = groundHeight(cam_.pos.x, cam_.pos.z) + float(city.menuOrg[1]);  // y relative to the ground (FUN_00545d20, A10 confirmed)
   const float dx = float(city.menuDir[0]), dy = float(city.menuDir[1]), dz = float(city.menuDir[2]);
@@ -583,6 +590,52 @@ void World::renderCityView(int c, std::vector<uint16_t>& fb, std::vector<uint8_t
   rast_.setIdTarget(nullptr);
   debugLines_.clear();  // the department region picture shows no Strg F12 outlines
   cam_ = saved;
+}
+
+// **own addition** A320: the login screens' background as a live scene (see world.h); the place and the motion are
+// chosen to look like the original still DLG\PODLO (a slope rising to the right, the SARAC facing left above it)
+void World::drawMenuScene(uint16_t* fb, int W, int H, double ms) {
+  std::fill(fb, fb + size_t(W) * H, kWaterColor);
+  if (!terrain_) return;
+  const Graphics keep = gfx_;
+  gfx_.groundTextures = gfx_.objectTextures = true;
+  struct Restore { World& w; Graphics g; Camera c; ~Restore() { w.gfx_ = g; w.cam_ = c; } } restore{*this, keep, cam_};
+  rast_.resize(W, H);
+  const float t = float(ms / 1000.0);
+  Camera c;
+  c.pos.x = cellToWorldX(kMenuScene.cell[0]);
+  c.pos.z = cellToWorldZ(kMenuScene.cell[1]);
+  c.pos.y = groundHeight(c.pos.x, c.pos.z) + kMenuScene.height;
+  c.yaw = kMenuScene.yaw + 0.04f * std::sin(t * 0.11f);  // a slow look around
+  c.pitch = kMenuScene.pitch;
+  c.focalPx = float(H);
+  c.centerX = float(W / 2);
+  c.centerY = float(H / 2);
+  {  // the fog of the sea at that depth (FUN_0044f960, see drawScene)
+    const int d = std::max(500, int(seaLevel() - c.pos.y) + 30000);
+    c.fogStart = 0;
+    c.fogEnd = float(16 * fogStep(d));
+    c.fogEndLit = float(16 * fogStepLit(d));
+    c.farZ = c.fogEnd;
+  }
+  c.fogBias = kMenuScene.dark;  // the darkness of a view without lamps
+  cam_ = c;
+  rast_.begin(cam_, fb, kWaterColor);
+  drawTerrain();
+  if (const Model* m = model(kMenuScene.model)) {
+    // ahead of the camera and a little to the right, facing left (across the view), hovering
+    const float fx = std::sin(c.yaw), fz = std::cos(c.yaw);
+    Instance in{m, {}, 1, 0, 0, 1};
+    in.pos = c.pos + Vec3{fx, 0, fz} * kMenuScene.ahead + Vec3{fz, 0, -fx} * kMenuScene.right;
+    in.pos.y = c.pos.y + kMenuScene.above + 60.0f * std::sin(t * 0.7f);
+    const float yaw = c.yaw - 1.5708f + kMenuScene.turn + 0.05f * std::sin(t * 0.23f), roll = 0.04f * std::sin(t * 0.5f);
+    in.full = true;
+    in.az = Vec3{std::sin(yaw), 0, std::cos(yaw)};
+    in.ay = Vec3{std::cos(yaw) * std::sin(roll), std::cos(roll), -std::sin(yaw) * std::sin(roll)};
+    in.ax = Vec3{in.ay.y * in.az.z - in.ay.z * in.az.y, in.ay.z * in.az.x - in.ay.x * in.az.z,
+                 in.ay.x * in.az.y - in.ay.y * in.az.x};
+    drawInstance(in);
+  }
 }
 
 // Original test (FUN_004bffc0 every frame -> FUN_00421cb0 city bbox -> FUN_00420e20 per gate):
@@ -3762,14 +3815,29 @@ void World::drawSceneObjects(bool secondary) {
 }
 
 void World::draw(uint16_t* fb) {
+  drawScene(fb, 640, 480);
+  drawOverlays(fb);
+}
+
+void World::drawScene(uint16_t* fb, int W, int H) {
+  // A314: other sizes than 640x480 - full 3D window, full resolution, everything scaled by H / 480
+  const bool ref = W == 640 && H == 480;
+  const int screenSize = ref ? gfx_.screenSize : 5, resolution = ref ? gfx_.resolution : 1;
+  scrW_ = W;
+  scrH_ = H;
+  rast_.resize(W, H);
+  auto view = [&](int& vx, int& vy, int& vw, int& vh) {
+    if (ref) viewRect(screenSize, vx, vy, vw, vh);
+    else vx = 0, vy = 0, vw = W, vh = H;
+  };
   frameMs_ = lastDrawMs_ < 0 ? 0 : uint32_t(std::max(0.0, clockMs_ - lastDrawMs_));  // DAT_00640e70
   texFacets_ = plainFacets_ = culledFacets_ = 0;
   lastDrawMs_ = clockMs_;
   // the original renders only the 3D window into DAT_005fe960 (size DAT_005fe920 = bpp w h, FUN_0040c520) and copies
   // it into the one memory back buffer DAT_00635134 (blitted whole to the primary, FUN_0045d120 "Can't copy
   // backbuffer"); nothing fills the rest (no DDBLT_COLORFILL): around a smaller window the old content stays
-  if (gfx_.screenSize < 5) borderKeep_.assign(fb, fb + 640 * 480);
-  std::fill(fb, fb + 640 * 480, kWaterColor);
+  if (screenSize < 5) borderKeep_.assign(fb, fb + 640 * 480);
+  std::fill(fb, fb + size_t(W) * H, kWaterColor);
   if (!terrain_) return;
   // view darkness (0 full light .. 224 dark): view +0x20 -> FUN_0044f4d0 -> added to every fog/shade level
   // (FUN_0044fa30; 16 levels of 16, level 16 = fog colour) -> uniform darkening plus shorter visibility
@@ -3795,11 +3863,11 @@ void World::draw(uint16_t* fb) {
      // FUN_00483470(c, 1): c = 180 in the cabin F2 (FUN_00534640, cabin picture), else 200 (FUN_00456cb0 /
      // FUN_00471210); smaller view (DAT_005a5c40 = 0): (view height * c + 240) / 480 inside the view
     int vx, vy, vw, vh;
-    viewRect(gfx_.screenSize, vx, vy, vw, vh);
+    view(vx, vy, vw, vh);
     const int c = view_ == View::Cockpit ? 180 : 200;
-    cam_.focalPx = 480;
+    cam_.focalPx = float(H);  // 480 at 640x480 (A314: the same vertical view at every height)
     cam_.centerX = float(vx + vw / 2);
-    cam_.centerY = float(gfx_.screenSize >= 5 ? c : vy + (vh * c + 240) / 480);
+    cam_.centerY = float(screenSize >= 5 ? c * H / 480 : vy + (vh * c + 240) / 480);
   }
   {
     // resolution 2 / 3 (FUN_00530370): the scene goes into a 640x240 / 320x240 buffer with half the focal length and
@@ -3807,14 +3875,18 @@ void World::draw(uint16_t* fb) {
     // position 2 Y + 1; the full render shifted by half a pixel samples exactly that in row 2 Y, which is kept and
     // doubled below (FUN_00530470)
     Camera rc = cam_;
-    if (gfx_.resolution == 2 || gfx_.resolution == 3) rc.centerY -= 0.5f;
-    if (gfx_.resolution == 3) rc.centerX -= 0.5f;
+    if (resolution == 2 || resolution == 3) rc.centerY -= 0.5f;
+    if (resolution == 3) rc.centerX -= 0.5f;
     rast_.begin(rc, fb, kWaterColor);
   }
-  pointLightPass(640, 480, true);  // point lights DAT_006202d0 (at most 5), see pointLightPass
+  pointLightPass(float(W), float(H), true);  // point lights DAT_006202d0 (at most 5), see pointLightPass
   if (const int mi = headlightMaskImage(); mi >= 0) {  // FUN_0044f7c0: TRN\LMASK0/1 scaled to half the view, 255 - pixel
     int vx, vy, vw, vh;
-    viewRect(gfx_.screenSize, vx, vy, vw, vh);
+    view(vx, vy, vw, vh);
+    if (!ref) {  // A314: the mask keeps the shape it has at 4:3, in the middle; its edge columns go on to the sides
+      vw = std::min(W, H * 4 / 3);
+      vx = (W - vw) / 2;
+    }
     const int w2 = vw / 2, h2 = vh / 2;
     if (!lmask_[mi]) {  // FUN_0044f330: DAT_006202b4 / DAT_006202b8
       lmask_[mi] = std::make_unique<Image>();
@@ -3845,6 +3917,7 @@ void World::draw(uint16_t* fb) {
     // FUN_0044f8e0: DAT_006202c8 = (view height / 2) * 200 / 240 - projection centre (view coordinates); the table is
     // read at y + DAT_006202c8 (20 rows lower in the cabin F2 with its centre at 180)
     maskOff_ = (vh / 2) * 200 / 240 - (int(rast_.centerY()) - vy);
+    maskX0_ = vx;
     if (!maskTable_.empty()) rast_.setScreenMask(&maskTable_, maskW_, maskH_, vx, vy - maskOff_);
   }
   drawSceneObjects(false);
@@ -3856,7 +3929,13 @@ void World::draw(uint16_t* fb) {
     int sx = 0, sy = 0;
     if (t >= 0 && targetPos(t, tp) && rast_.project(tp, sx, sy)) {
       const uint16_t c = targetBracketColour(t);
-      auto px = [&](int x, int y) { if (x >= 0 && y >= 0 && x < 640 && y < 480) fb[y * 640 + x] = c; };
+      const int u = std::max(1, (H + 240) / 480);  // A314: pixel size of the bracket at other heights
+      auto px = [&](int x, int y) {
+        for (int dy = 0; dy < u; ++dy)
+          for (int dx = 0; dx < u; ++dx)
+            if (const int X = sx + (x - sx) * u + dx, Y = sy + (y - sy) * u + dy; X >= 0 && Y >= 0 && X < W && Y < H)
+              fb[size_t(Y) * W + X] = c;
+      };
       for (int k = 0; k < 7; ++k) {
         px(sx - 10 + k, sy - 10); px(sx + 10 - k, sy - 10); px(sx - 10 + k, sy + 10); px(sx + 10 - k, sy + 10);
         px(sx - 10, sy - 10 + k); px(sx + 10, sy - 10 + k); px(sx - 10, sy + 10 - k); px(sx + 10, sy + 10 - k);
@@ -3889,7 +3968,7 @@ void World::draw(uint16_t* fb) {
           const int dx = std::abs(x1 - x0), dy = -std::abs(y1 - y0), stx = x0 < x1 ? 1 : -1, sty = y0 < y1 ? 1 : -1;
           int err = dx + dy;
           for (int n = 0; n < 4000; ++n) {
-            if (x0 >= 0 && y0 >= 0 && x0 < 640 && y0 < 480) fb[size_t(y0) * 640 + size_t(x0)] = c;
+            if (x0 >= 0 && y0 >= 0 && x0 < W && y0 < H) fb[size_t(y0) * W + size_t(x0)] = c;
             if (x0 == x1 && y0 == y1) break;
             const int e2 = 2 * err;
             if (e2 >= dy) { err += dy; x0 += stx; }
@@ -3905,17 +3984,17 @@ void World::draw(uint16_t* fb) {
         if (harvestAll_.phase == 0)
           for (const Spawn& s2 : sp) hit = hit || beamCatchable(s2);
         const uint16_t ray = rgb(0, 200, 0), frame = hit ? rgb(200, 250, 200) : ray;
-        const int ox = int(rast_.centerX()), oy = int(rast_.centerY()) + 15;  // FUN_00537230: centre + (0, 15)
+        const int ox = int(rast_.centerX()), oy = int(rast_.centerY()) + 15 * H / 480;  // FUN_00537230: centre + (0, 15)
         for (int k = 0; k < 4; ++k) line(ox, oy, px[k], py[k], ray);
         for (int k = 0; k < 4; ++k) line(px[k], py[k], px[(k + 1) % 4], py[(k + 1) % 4], frame);
       }
     }
   }
-  if (gfx_.resolution == 2 || gfx_.resolution == 3) {
+  if (resolution == 2 || resolution == 3) {
     // FUN_00530470 -> FUN_0056d140 (2: every row twice) / FUN_0056d09d (3: every pixel 2x2), no interpolation: the
     // top-left pixel of every 1x2 / 2x2 block of the half-pixel shifted render (see rast_.begin above) is the low-res
     // pixel
-    const int sx = gfx_.resolution == 3 ? 2 : 1;
+    const int sx = resolution == 3 ? 2 : 1;
     for (int y = 0; y + 1 < 480; y += 2) {
       uint16_t* r0 = fb + size_t(y) * 640;
       uint16_t* r1 = r0 + 640;
@@ -3927,13 +4006,61 @@ void World::draw(uint16_t* fb) {
     }
   }
   drawParticles(fb);
-  if (gfx_.screenSize < 5 && borderKeep_.size() == size_t(640 * 480)) {  // smaller 3D window (FUN_00471320): the
-    int vx, vy, vw, vh;                                                   // border keeps the old frame-buffer content
-    viewRect(gfx_.screenSize, vx, vy, vw, vh);
+  if (screenSize < 5 && borderKeep_.size() == size_t(640 * 480)) {  // smaller 3D window (FUN_00471320): the
+    int vx, vy, vw, vh;                                             // border keeps the old frame-buffer content
+    view(vx, vy, vw, vh);
     for (int y = 0; y < 480; ++y)
       for (int x = 0; x < 640; ++x)
         if (x < vx || x >= vx + vw || y < vy || y >= vy + vh) fb[size_t(y) * 640 + x] = borderKeep_[size_t(y) * 640 + x];
   }
+  if (!ref) drawCabinSides(fb, W, H);
+}
+
+// **own addition** A318: on a screen wider than 4:3 the cabin picture (drawn by drawOverlays in the 4:3 middle) goes
+// on to the screen's edges: every row continues the outermost cabin columns outwards (smoothed over neighbouring rows,
+// darkening towards the edge); where the edge is a window (black) the scene stays
+void World::drawCabinSides(uint16_t* fb, int W, int H) const {
+  if (view_ != View::Cockpit || !cockpit_ || !cabinSides_) return;
+  const Image& c = *cockpit_;
+  const int uw = H * 4 / 3, ux = (W - uw) / 2;
+  if (ux <= 0 || c.width < 640 || c.height < 480) return;
+  constexpr int kCols = 4, kRows = 5;  // the edge strip, the smoothing (rows of 480 each way)
+  for (int side = 0; side < 2; ++side) {
+    // per cabin row: the strip's mean colour, or none where a pixel of it is a window
+    int col[480][3];
+    bool solid[480];
+    for (int cy = 0; cy < 480; ++cy) {
+      int r = 0, g = 0, b = 0;
+      solid[cy] = true;
+      for (int k = 0; k < kCols; ++k) {
+        const uint16_t v = c.pixels16[size_t(cy) * c.width + (side ? 639 - k : k)];
+        if (!v) solid[cy] = false;
+        r += (v >> 11) << 3, g += ((v >> 5) & 63) << 2, b += (v & 31) << 3;
+      }
+      col[cy][0] = r / kCols, col[cy][1] = g / kCols, col[cy][2] = b / kCols;
+    }
+    const int x0 = side ? ux + uw : 0, x1 = side ? W : ux;
+    for (int y = 0; y < H; ++y) {
+      const int cy = std::min(479, int(int64_t(y) * 480 / H));
+      if (!solid[cy]) continue;
+      int m[3] = {0, 0, 0}, n = 0;
+      for (int d = -kRows; d <= kRows; ++d)
+        if (const int ry = cy + d; ry >= 0 && ry < 480 && solid[ry]) {
+          for (int k = 0; k < 3; ++k) m[k] += col[ry][k];
+          ++n;
+        }
+      for (int x = x0; x < x1; ++x) {
+        const int d = side ? x - x0 : x1 - 1 - x;      // distance from the picture
+        const int f = 256 - 160 * d / std::max(1, ux);  // 256 at the picture, 96 at the screen's edge
+        const int r = m[0] * f / (n * 256), g = m[1] * f / (n * 256), b = m[2] * f / (n * 256);
+        fb[size_t(y) * W + x] = uint16_t((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3));
+      }
+    }
+  }
+}
+
+void World::drawOverlays(uint16_t* fb) {
+  if (!terrain_) return;
   if (view_ == View::Cockpit && cockpit_) {  // overlay, pure black = window
     const Image& c = *cockpit_;
     for (int y = 0; y < std::min(480, c.height); ++y)
@@ -10528,9 +10655,13 @@ void World::drawParticles(uint16_t* fb) {
   const uint16_t base = uint16_t((50 >> 3) << 11 | (150 >> 2) << 5 | (250 >> 3));
   const float f = rast_.focal();
   const int c0[3] = {cx, cy, cz};
+  // A314: other screen sizes - offsets by H / 480, dots of u x u pixels, the side limit by the wider view
+  const int W = scrW_, H = scrH_, u = std::max(1, (H + 240) / 480);
+  const float side = std::max(1.0f, float(W) * 480.0f / (float(H) * 640.0f));
   auto put = [&](int x, int y, int w, uint16_t c) {
-    for (int k = 0; k < w; ++k)
-      if (x + k >= 0 && x + k < 640 && y >= 0 && y < 480) fb[size_t(y) * 640 + x + k] = c;
+    for (int dy = 0; dy < u; ++dy)
+      for (int k = 0; k < w * u; ++k)
+        if (x + k >= 0 && x + k < W && y + dy >= 0 && y + dy < H) fb[size_t(y + dy) * W + x + k] = c;
   };
   for (Particle& q : particles_) {  // FUN_00536050
     bool wrapped = false;
@@ -10545,14 +10676,14 @@ void World::drawParticles(uint16_t* fb) {
     if (c.z <= 0 || c.z > kSize) continue;
     const int size = 3 - int(c.z * 1024.0f) / (1 << 20);  // 3 - (d << 10 >> (DAT_00643bf0 - 2)), DAT_00643bf0 = 22
     if (size < 1) continue;
-    if (std::fabs(c.y) > c.z / 2 || std::fabs(c.x) > c.z) continue;
+    if (std::fabs(c.y) > c.z / 2 || std::fabs(c.x) > c.z * side) continue;
     const int sx = int(rast_.centerX()) + int(c.x * f / c.z), sy = int(rast_.centerY()) - int(c.y * f / c.z);
-    if (sx < 2 || sx >= 640 - 2 || sy < 0 || sy >= 480) continue;
+    if (sx < 2 || sx >= W - 2 || sy < 0 || sy >= H) continue;
     auto colourAt = [&](int x, int y) -> int {
       int level = int(c.z) / 256 + (dark >> 4);
       if (const int mi = headlightMaskImage(); mi >= 0 && !maskTable_.empty()) {
-        const int mx = x >> 1, my = (y + maskOff_) >> 1;
-        if (mx < maskW_ && my < maskH_) level += maskTable_[size_t(my) * maskW_ + mx] >> 4;
+        const int mx = std::clamp((x - maskX0_) >> 1, 0, maskW_ - 1), my = (y + maskOff_) >> 1;  // A314: edge columns
+        if (my < maskH_) level += maskTable_[size_t(my) * maskW_ + mx] >> 4;
       }
       if (level > 15) return -1;
       return int(rast_.fogMix(base, float(level) / 16.0f));
@@ -10560,11 +10691,11 @@ void World::drawParticles(uint16_t* fb) {
     const int col = colourAt(sx, sy);
     if (col < 0) continue;
     const int scale = (kSize << 10 << 4) / std::max(1, int(c.z * 1024.0f));  // (DAT_006439b4 << 4) / d
-    const int w = size, x0 = size == 3 ? -1 : 0;
+    const int w = size, x0 = size == 3 ? -u : 0;
     put(sx + x0, sy, w, uint16_t(col));
     for (int k = 0; k < 8; ++k) {
-      const int x = sx + ((q.ox[k] * scale) >> 4), y = sy + ((q.oy[k] * scale) >> 4);
-      if (x < 2 || x >= 640 - 2 || y < 0 || y >= 480) continue;
+      const int x = sx + ((q.ox[k] * scale) >> 4) * H / 480, y = sy + ((q.oy[k] * scale) >> 4) * H / 480;
+      if (x < 2 || x >= W - 2 || y < 0 || y >= H) continue;
       const int ck = colourAt(x, y);
       if (ck >= 0) put(x + x0, y, w, uint16_t(ck));
     }
@@ -11812,19 +11943,19 @@ std::vector<std::pair<int, int>> World::cityGates(int c) const {  // FUN_0042227
   return v;
 }
 
-Vec3 World::gateExitPoint(int inst, int gate) const {
+Vec3 World::gateExitPoint(int inst, int gate, float dockingReach) const {
   const Instance::Gate& g = instances_[size_t(inst)].gates[size_t(gate)];
-  const float dz = sub_.shipClass().dockingReach - 800.0f;  // Player +0xC8 = DockingCoord.z
+  const float dz = dockingReach - 800.0f;  // Player +0xC8 = DockingCoord.z
   return g.centre + g.normal * (dz + 1300.0f);
 }
 
-bool World::chooseExitGate(int c, const std::vector<Vec3>& saracs) {
+std::vector<std::pair<int, int>> World::exitGateChoices(int c, const std::vector<Vec3>& saracs, float radius,
+                                                        float dockingReach) const {
   const auto gates = cityGates(c);
-  if (gates.empty()) return false;
-  const float reach = 3.0f * subRadius();  // FUN_004c0ca0: FUN_00575e72(gate - SARAC) < radius * 3 (3D, asm 0x4c0da4)
+  const float reach = 3.0f * radius;  // FUN_004c0ca0: FUN_00575e72(gate - SARAC) < radius * 3 (3D, asm 0x4c0da4)
   std::vector<std::pair<int, int>> free;
   for (const auto& [inst, gate] : gates) {
-    const Vec3 g = gateExitPoint(inst, gate);  // FUN_00422320 -> FUN_00420b60, asm 0x4c0d76
+    const Vec3 g = gateExitPoint(inst, gate, dockingReach);  // FUN_00422320 -> FUN_00420b60, asm 0x4c0d76
     bool busy = false;
     for (const Vec3& p : saracs) {
       const Vec3 d = p - g;
@@ -11832,12 +11963,38 @@ bool World::chooseExitGate(int c, const std::vector<Vec3>& saracs) {
     }
     if (!busy) free.push_back({inst, gate});
   }
-  const auto& from = free.empty() ? gates : free;  // FUN_004c0e10: none free -> FUN_0047b1f0 over all
+  return free.empty() ? gates : free;  // FUN_004c0e10: none free -> FUN_0047b1f0 over all
+}
+
+bool World::chooseExitGate(int c, const std::vector<Vec3>& saracs) {
+  const auto from = exitGateChoices(c, saracs, subRadius(), sub_.shipClass().dockingReach);
+  if (from.empty()) return false;
   const auto pick = from[size_t(debrisRng_.range(0, int(from.size()) - 1))];
   dock_ = DockRun{};
   dock_.inst = pick.first;
   dock_.gate = pick.second;
   return true;
+}
+
+bool World::setExitGate(int c, int inst, int gate) {
+  const auto gates = cityGates(c);
+  if (std::find(gates.begin(), gates.end(), std::pair<int, int>{inst, gate}) == gates.end()) return false;
+  dock_ = DockRun{};
+  dock_.inst = inst;
+  dock_.gate = gate;
+  return true;
+}
+
+float World::classRadius(int cls) {
+  if (cls < 0 || cls >= int(classes_.size())) return 500.0f;
+  const ShipClass& sc = classes_[size_t(cls)];
+  const Model* m = model(sc.model.empty() ? "object\\sarac\\yellow\\sarac.ob" : sc.model);
+  return m ? float(m->ob.radius) : 500.0f;  // subRadius without a model
+}
+
+int World::cityIndexOfSel(int sel) {
+  static const int kWorld[] = {-1, 3, 0, 1, 2, 4, 5};  // SEL_CITY -> world order (cityRectBySel)
+  return sel >= 1 && sel <= 6 ? kWorld[sel] : -1;
 }
 
 }  // namespace sarac

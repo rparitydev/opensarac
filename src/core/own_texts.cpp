@@ -88,6 +88,10 @@ bool OwnTexts::load(const fs::path& dir, std::string_view language, std::string*
 }
 
 std::string OwnTexts::get(std::string_view key, std::initializer_list<std::string> args) const {
+  return get(key, std::vector<std::string>(args));
+}
+
+std::string OwnTexts::get(std::string_view key, const std::vector<std::string>& args) const {
   const auto it = texts_.find(std::string(key));
   if (it == texts_.end()) return "[" + std::string(key) + "]";
   const std::string& t = it->second;
@@ -95,7 +99,7 @@ std::string OwnTexts::get(std::string_view key, std::initializer_list<std::strin
   for (size_t i = 0; i < t.size(); ++i) {
     if (t[i] == '{' && i + 2 < t.size() && t[i + 1] >= '1' && t[i + 1] <= '9' && t[i + 2] == '}') {
       const size_t a = size_t(t[i + 1] - '1');
-      if (a < args.size()) out += *(args.begin() + a);
+      if (a < args.size()) out += args[a];
       i += 2;
     } else {
       out += t[i];

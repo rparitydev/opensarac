@@ -10,6 +10,8 @@
 #include "net/address.h"
 #include "net/clock.h"
 #include "net/protocol.h"
+#include "net/device_key.h"
+#include "net/seal.h"
 #include "net/transport.h"
 
 namespace sarac::net {
@@ -29,7 +31,11 @@ public:
   struct Other { SubState state; int64_t receivedMs = 0; };
 
   explicit Client(Transport& t) : t_(t) {}
-  ~Client() { auth::wipe(password_); }
+  ~Client() {
+    auth::wipe(password_);
+    auth::wipe(newPassword_);
+    if (deviceKey_) auth::wipe(*deviceKey_);
+  }
   Client(const Client&) = delete;
   Client& operator=(const Client&) = delete;
   // address: parseAddress(); a host name is looked up in the background (state() stays Connecting), its addresses are
@@ -40,6 +46,14 @@ public:
   // with RejectReason::BadPassword. Deriving the keys takes a moment (PBKDF2).
   void setPassword(const std::string& p) { password_ = p; }
   bool providePassword(const std::string& p);
+  // A310: with the old password p, the login also sets newPassword (validPassword) for a known name
+  bool providePassword(const std::string& p, const std::string& newPassword);
+  bool passwordChanged() const { return welcome_.passwordChanged; }  // the server stored the new password
+  // A313: the device key; with it a known name whose server offers key logins logs in without the password, and after
+  // a password login the key is registered (KeyAdd)
+  void setDeviceKey(const auth::DeviceKey& k) { deviceKey_ = k; }
+  bool keyLogin() const { return keyLogin_ && state_ == State::Online; }  // this session came in with the key
+  bool keyRefused() const { return keyRefused_; }  // the server did not know the key and asked for the password
   bool newAccount() const { return challenge_ && challenge_->newAccount; }
   // a new account is only made with a password given in NeedPassword unless this is set (password file, tests)
   bool createAccounts = false;
@@ -55,6 +69,7 @@ public:
   bool startInfoDone() const { return startInfoDone_; }   // 0x8C: the login's start information is complete
   const Reject& rejection() const { return reject_; }
   const std::string& closeReason() const { return closeReason_; }
+  int refusedUnsealed() const { return t_.refused(); }  // A312: messages from the server without a valid seal
   ClockSync& clock() { return clock_; }
   // messages not handled by the session layer (game messages, later phases)
   std::vector<std::vector<uint8_t>> takeInbox() { return std::move(inbox_); }
@@ -83,7 +98,7 @@ public:
   bool send(const std::vector<uint8_t>& m, Delivery d) { return state_ == State::Online && t_.send(conn_, m, d); }
 
 private:
-  Transport& t_;
+  SealedTransport t_;  // A312: sealed after the login
   ConnId conn_ = 0;
   State state_ = State::Idle;
   void answerChallenge();
@@ -93,6 +108,10 @@ private:
   std::vector<std::string> hosts_;  // numeric addresses still to try, the next one last
   bool hostUnknown_ = false;
   std::string name_, password_;
+  std::string newPassword_;  // A310: set with the login, wiped once sent
+  std::optional<auth::DeviceKey> deviceKey_;  // A313
+  bool keyLogin_ = false, keyRefused_ = false;
+  void answerWithKey();
   std::optional<AuthChallenge> challenge_;
   auth::Exchange exchange_;
   auth::Key serverKey_{};
