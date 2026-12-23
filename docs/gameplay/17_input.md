@@ -1,6 +1,6 @@
 # 17 Input: command table, dispatcher, key editor, joystick, force feedback, cheats
 
-OpenSARAC: `keymap.*`, `joystick.*`, `cheats.*`, `platform/main.cpp`.
+OpenSARAC: `keymap.*`, `joystick.*`, `cheats.*`, `platform/app_loop.cpp`.
 
 ## 17.1 Key codes
 DirectInput scan codes < 0x80 (the window procedure reads lParam bits 16..23 → extended keys share the code of their

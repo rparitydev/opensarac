@@ -736,7 +736,7 @@ int Ui::hitTest(const DialogView& v, int mx, int my) {
   return -1;
 }
 
-// FUN_00503510: words while they fit, the first word of a row cut to the characters that fit (as in flow.cpp)
+// FUN_00503510: words while they fit, the first word of a row cut to the characters that fit (as in flow_money.cpp, flow_radio.cpp)
 std::vector<std::string> wrapRows(const Font& f, std::string rest, int w) {
   std::vector<std::string> rows;
   while (true) {

@@ -407,6 +407,7 @@ public:
   int refusedCargo() const { return refusedCargo_; }      // inventory changes refused (A221)
   int refusedPickups() const { return refusedPickups_; }
   int refusedTows() const { return refusedTows_; }        // tow requests / answers / states refused (A223)
+  bool earlyJump(const Session& s, const net::SubState& m) const;  // A321
   int moveLimit(const Session& s) const;  // cm/s of the move check: towing / towed at TowSpeedPercent
   const GameData& gameData() const { return game_; }
 

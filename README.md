@@ -5,7 +5,7 @@
 > strengths and the blind spots of that approach; bug reports and reviews are very welcome (see `CONTRIBUTING.md`).
 >
 > **The architecture is not good yet.** The first aim was to reach a working result quickly, not a clean design: expect
-> very large source files (`src/game/world.cpp`, `src/game/flow.cpp`), systems that know
+> a very large source file (`src/game/world.cpp`), systems that know
 > too much about each other and logic that is duplicated instead of shared. Cleaning this up is the next step, and
 > help with restructuring is welcome.
 

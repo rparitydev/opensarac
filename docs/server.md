@@ -118,7 +118,7 @@ Every file documents its keys in its comments.
   wrong password, too many attempts.
   A free station (1-based) is assigned, the player loaded or created by name and game type.
 - **Logout** (Bye, connection loss, server end): station freed, `InGame` = 0, `LastExitTime` = now, record saved.
-- **Sightings:** at most one accepted state report per 250 ms; the answer lists the stations in the own and the eight
+- **Sightings:** at most one accepted state report per 250 ms (except a jump report out of reach without the jump, A321); the answer lists the stations in the own and the eight
   neighbouring areas (64 × 64 areas, the world wraps in x and z) within a distance sum of 99 999, only those with a new
   state, at most min(11, Δt · bandwidth / 38 000), ordered by distance and the time of the last transmission.
 - **Persistence:** players, cameras, money transactions, mines, city economy and missions, refineries (owners, units,

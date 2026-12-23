@@ -3,6 +3,20 @@
 All notable changes to OpenSARAC. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Online, a jump (teleporter, restart) could rarely be refused and the submarine put back: the server's answer to the
+  report before the jump could clear the jump mark of the next report.
+
+### Changed
+- Code structure: the front end (`game/flow.cpp`) is split into one file per area (`game/flow_*.cpp`); the rest of
+  `platform/main.cpp` follows: the world picture and HUD (`platform/app_world.cpp`), the screenshot mode
+  (`platform/app_shot.cpp`) and the window's events and frames (`platform/app_loop.cpp`) around one state (`platform/app.h`).
+
+### CI
+- The check-out step is written once per workflow file and reused by the other jobs.
+
 ## [1.0.2] – 2026-12-22
 
 **Clients and servers of 1.0.1 and 1.0.2 do not work together** (network protocol 56). Update both; a client of the wrong

@@ -1,6 +1,6 @@
 # 10 Cities: docking, entry, departments
 
-OpenSARAC: `flow.cpp`, `shop.*`, `drydock.*`, `shipyard.*`, `agents.*`, `points.*`.
+OpenSARAC: `flow.cpp`, `flow_money.cpp`, `shop.*`, `drydock.*`, `shipyard.*`, `agents.*`, `points.*`.
 
 ## 10.1 Cities (`CITY\*.CI$`)
 Six cities: Passage (id 1), Gabriel (2), Janus (3), Demeter (4), Pirate (5), Pirate2 (6); both pirate cities are called

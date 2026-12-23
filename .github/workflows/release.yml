@@ -46,8 +46,10 @@ jobs:
             platform: windows
             arch: x86_64
     steps:
-      # the repository uses SHA-256 object ids; actions/checkout initialises a SHA-1 repository and cannot fetch them
-      - name: Check out
+      # the repository uses SHA-256 object ids; actions/checkout initialises a SHA-1 repository and cannot fetch them.
+      # Defined once per file (YAML anchor "checkout"); the other jobs of this file reuse it with "- *checkout".
+      - &checkout
+        name: Check out
         shell: bash
         env:
           TOKEN: ${{ github.token }}
@@ -121,18 +123,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90  # a hanging job stops after 90 minutes instead of 6 hours
     steps:
-      # the repository uses SHA-256 object ids; actions/checkout initialises a SHA-1 repository and cannot fetch them
-      - name: Check out
-        shell: bash
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          git init -q --object-format=sha256 -b checkout .
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
-          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 --no-tags origin "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
-          git log -1 --format='%H %s'
+      - *checkout  # the check-out step defined above
       - uses: actions/download-artifact@v4
         with:
           path: dist

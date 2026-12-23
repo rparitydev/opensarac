@@ -1,6 +1,6 @@
 # 1 Program flow, states and tick
 
-OpenSARAC: `game/flow` (`FrontEnd`), `platform/main.cpp`.
+OpenSARAC: `game/flow` (`FrontEnd`), `platform/main.cpp`, `platform/app_*.cpp`.
 
 ## 1.1 Command line and modes
 Language: English (default), `/Japan`, `/German` (file extensions: the first letter of the extension is replaced, e.g.

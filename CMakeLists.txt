@@ -62,6 +62,15 @@ add_library(sarac_core STATIC
 add_library(sarac_game STATIC
   src/game/ui.cpp
   src/game/flow.cpp
+  src/game/flow_dialogs.cpp
+  src/game/flow_input.cpp
+  src/game/flow_money.cpp
+  src/game/flow_nav.cpp
+  src/game/flow_online.cpp
+  src/game/flow_options.cpp
+  src/game/flow_radio.cpp
+  src/game/flow_refinery.cpp
+  src/game/flow_sea.cpp
   src/game/world.cpp
   src/game/remote.cpp
   src/game/moves.cpp
@@ -253,6 +262,9 @@ target_link_libraries(sarac_server_bin PRIVATE sarac_server)
 # Game executable (SDL3 platform layer)
 add_executable(opensarac
   src/platform/main.cpp
+  src/platform/app_loop.cpp
+  src/platform/app_shot.cpp
+  src/platform/app_world.cpp
   src/platform/music.cpp
   src/platform/keys_sdl.cpp
   src/platform/joystick_sdl.cpp
