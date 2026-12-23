@@ -3,7 +3,7 @@
 All notable changes to OpenSARAC. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.3] – 2026-12-23
 
 ### Fixed
 - Online, a jump (teleporter, restart) could rarely be refused and the submarine put back: the server's answer to the
@@ -13,6 +13,8 @@ follow [Semantic Versioning](https://semver.org/).
 - Code structure: the front end (`game/flow.cpp`) is split into one file per area (`game/flow_*.cpp`); the rest of
   `platform/main.cpp` follows: the world picture and HUD (`platform/app_world.cpp`), the screenshot mode
   (`platform/app_shot.cpp`) and the window's events and frames (`platform/app_loop.cpp`) around one state (`platform/app.h`).
+- Code structure: the world (`game/world.cpp`, 12,000 lines) is split into one file per area (`game/world_*.cpp`); the
+  `World` class itself is unchanged. Breaking it into subsystems with their own state follows in 1.0.4.
 
 ### CI
 - The check-out step is written once per workflow file and reused by the other jobs.

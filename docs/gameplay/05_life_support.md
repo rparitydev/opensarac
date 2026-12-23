@@ -1,6 +1,6 @@
 # 5 Life support, light, artefacts, escape capsule
 
-OpenSARAC: `src/game/lifesupport.*`, `ship.*`, `world.cpp`.
+OpenSARAC: `src/game/lifesupport.*`, `ship.*`, `world_life.cpp`.
 
 ## 5.1 Containers
 - Oxygen balloons (slot flag 8) and energy cells (flag 4) only work when **installed** (state 2, level 1).

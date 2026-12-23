@@ -1,6 +1,6 @@
 # 13 Refineries
 
-OpenSARAC: `src/game/refineries.*`, `refinery_ui.*`, `world.cpp`.
+OpenSARAC: `src/game/refineries.*`, `refinery_ui.*`, `world_refinery.cpp`.
 
 Multiplayer rules of the server (ownership, declaration of war on superiority, account, store, automatic production,
 transport revenue, sale to the city): chapter 24 and `config/server/refinery.cfg`.

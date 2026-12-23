@@ -1,6 +1,6 @@
 # 14 Outposts and missions
 
-OpenSARAC: `src/game/outposts.*`, `world.cpp`.
+OpenSARAC: `src/game/outposts.*`, `world_outposts.cpp`.
 
 Multiplayer rules of the server (owner, war with the parent city, recapture/conquest orders 0x73/0x75): chapter 24.
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)  # FetchContent EXCLUDE_FROM_ALL
-project(OpenSARAC VERSION 1.0.2 LANGUAGES C CXX)  # C: GameNetworkingSockets
+project(OpenSARAC VERSION 1.0.3 LANGUAGES C CXX)  # C: GameNetworkingSockets
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -72,6 +72,24 @@ add_library(sarac_game STATIC
   src/game/flow_refinery.cpp
   src/game/flow_sea.cpp
   src/game/world.cpp
+  src/game/world_animals.cpp
+  src/game/world_cockpit.cpp
+  src/game/world_collision.cpp
+  src/game/world_combat.cpp
+  src/game/world_debug.cpp
+  src/game/world_harvest.cpp
+  src/game/world_hud.cpp
+  src/game/world_life.cpp
+  src/game/world_net.cpp
+  src/game/world_outposts.cpp
+  src/game/world_refinery.cpp
+  src/game/world_render.cpp
+  src/game/world_server.cpp
+  src/game/world_torpedoes.cpp
+  src/game/world_tow.cpp
+  src/game/world_transport.cpp
+  src/game/world_update.cpp
+  src/game/world_weapons.cpp
   src/game/remote.cpp
   src/game/moves.cpp
   src/game/animal_chase.cpp
