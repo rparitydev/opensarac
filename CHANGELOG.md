@@ -3,7 +3,7 @@
 All notable changes to OpenSARAC. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions
 follow [Semantic Versioning](https://semver.org/).
 
-## [1.0.3] – 2026-12-23
+## [1.0.3] – 2026-12-25
 
 ### Fixed
 - Online, a jump (teleporter, restart) could rarely be refused and the submarine put back: the server's answer to the
