@@ -19,7 +19,7 @@
 // F: fullscreen. Rendering: 640x480 RGB565 framebuffer like SARAC.EXE, scaled with letterboxing.
 #include <ctime>
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
+#include <SDL3/SDL_main.h>  // only here: on Windows it defines main/WinMain (SDL_main_impl.h) in every file that includes it
 
 #include <algorithm>
 #include <chrono>

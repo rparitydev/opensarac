@@ -1,7 +1,6 @@
 // The window of opensarac: start, events, the frame and the end (app.h).
 #include <ctime>
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
 
 #include <algorithm>
 #include <chrono>

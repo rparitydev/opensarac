@@ -1,7 +1,6 @@
 // opensarac --shot: one picture of a front-end state or an asset, without a window (app.h).
 #include <ctime>
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
 
 #include <algorithm>
 #include <chrono>

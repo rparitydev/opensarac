@@ -1,7 +1,6 @@
 // The front end of opensarac: the App, the world picture with the HUD and the screens' own lines (app.h).
 #include <ctime>
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
 
 #include <algorithm>
 #include <chrono>
