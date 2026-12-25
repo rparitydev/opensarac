@@ -217,6 +217,15 @@ void Server::moveAccepted(Session& s, const net::SubState& before, bool hadState
   deliverHits(s, 0, hits, nowMs);
 }
 
+// A321: a report with the jump bit whose position is out of reach without the jump (the same check as below);
+// repeats of a jump already taken lie at the accepted position and stay ignored
+bool Server::earlyJump(const Session& s, const net::SubState& m) const {
+  if (!(m.flags & SubState::Teleported)) return false;
+  net::SubState plain = m;
+  plain.flags &= ~SubState::Teleported;
+  return !plausibleMove(s.state, plain, moveLimit(s));
+}
+
 int Server::moveLimit(const Session& s) const {
   return (s.towing || s.towedBy) ? std::max(1, cfg_.maxSpeedCmPerS * cfg_.towSpeedPercent / 100) : cfg_.maxSpeedCmPerS;
 }
@@ -238,7 +247,10 @@ void Server::onSubState(Session& s, const std::vector<uint8_t>& data, int64_t no
   if (!s.hasState) s.exitSel = 0;  // the chosen gate is used
   const bool fromCity = s.inCity != 0;
   if (s.inCity) leftCity(s);  // A54: a position report means the station is at sea again
-  if (s.hasState && nowMs - s.lastAcceptMs < kMinReportMs) return;  // too early: ignored, no answer (original)
+  // too early: ignored, no answer (original). **own addition** A321: not a jump report that the speed check would refuse
+  // without the jump - the client drops the jump bit with the next answer, which may be the answer to its report
+  // before the jump; dropped here, the jump would come back as an impossible move and be refused
+  if (s.hasState && nowMs - s.lastAcceptMs < kMinReportMs && !earlyJump(s, *m)) return;
   if (s.hasState && m->netTime <= s.state.netTime) return;           // older than the last one (original)
   if (s.hasState && (m->flags & SubState::Teleported) && !jumpAllowed(s, *m)) {
     m->flags &= ~SubState::Teleported;  // an unknown jump: the speed check decides

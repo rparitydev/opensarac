@@ -1,6 +1,6 @@
 # 8 Animals: file, distribution, paths, hits, attacks, carcasses
 
-OpenSARAC: `src/game/animals.*`, `world.cpp`.
+OpenSARAC: `src/game/animals.*`, `world_animals.cpp`.
 
 ## 8.1 File `OBJECT\ANIMALS\ANIMALS.TX$`
 Blocks `Animal … EndAnimal`, `GroupAnimals … EndAnimal … EndGroupAnimals`, `Movement … EndMovement`

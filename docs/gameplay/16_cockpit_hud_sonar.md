@@ -1,6 +1,6 @@
 # 16 Cockpit, Socrates display, HUD, sonar, messages
 
-OpenSARAC: `world.cpp` (`draw*Display`, `renderSonar`), `hud.*`. All coordinates at 640×480.
+OpenSARAC: `world_hud.cpp` (`renderSonar`, maps), `world_cockpit.cpp` (status display), `hud.*`. All coordinates at 640×480.
 
 ## 16.1 Views
 F2 cockpit (view 2), F4 orbit camera (3), F5–F10 further view directions (camera axes, eye point, dark value, headlight

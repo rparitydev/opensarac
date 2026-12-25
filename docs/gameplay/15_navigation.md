@@ -1,6 +1,6 @@
 # 15 Navigation: map screen, autopilot, teleporter, cameras, dormant mode
 
-OpenSARAC: `world.cpp`, `sub.cpp`, `flow.cpp`.
+OpenSARAC: `world_outposts.cpp` (teleporter, autopilot), `world_hud.cpp` (map), `sub.cpp`, `flow_nav.cpp`.
 With the map screen open the world keeps running in the 200-ms timer as with every screen at sea (chapter 1.5); the sea
 loop (input, camera, sound) rests.
 

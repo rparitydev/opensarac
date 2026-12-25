@@ -1176,6 +1176,13 @@ void runNetGame() {
         };
         const bool members = cityMsg(1) && cityMsg(1)->members[1] == 1 && cityMsg(1)->online[1] == 1 &&
                              cityMsg(1)->members[2] == 0;
+        if (!members) {
+          int n = 0;
+          for (const auto& m : inbox[1]) n += peekType(m) == MsgType::CityInfo;
+          const auto c = cityMsg(1);
+          std::printf("  members: %d CityInfo, members %d/%d, online %d\n", n, c ? c->members[1] : -1, c ? c->members[2] : -1,
+                      c ? c->online[1] : -1);
+        }
         // credits before the first city: refused; Bob joins Gabriel (fewer members than Passage): (1 * 5 + 20) * 1000
         B.send(encode(toCargo(20000, 0, {})), Delivery::Reliable);
         const bool early = pump([&] { return srv->refusedCargo() == 1; }, 2000);
@@ -1483,6 +1490,21 @@ void runNetGame() {
           // (the client sends less often while its reports are refused: up to kStateMaxMs)
           const bool jumpPaid = pump([&] { return sess(sb).state.pos[0] == far.pos[0]; }, 10000) && !sess(sb).jumpPaid;
           srv->setCheckJumps(false);
+          // A321: a jump reported less than 250 ms after the last accepted report is taken at once (before, it was
+          // ignored as too early; when the answer to the report before it cleared the client's jump bit, the jump came
+          // back as an impossible move). Up to three tries: each starts right after an accepted report.
+          bool earlyJump = false;
+          for (int t = 0; t < 3 && !earlyJump; ++t) {
+            const int64_t acc0 = sess(sb).lastAcceptMs;
+            pump([&] { return sess(sb).lastAcceptMs != acc0; }, 2000);
+            const int64_t acc1 = sess(sb).lastAcceptMs;
+            SubState jump = bs;
+            jump.pos[0] = wrapWorld(float(bs.pos[0]) + float(100000 + 50000 * t));
+            jump.flags = SubState::Teleported;
+            B.setOwnState(jump);
+            earlyJump = pump([&] { return sess(sb).state.pos[0] == jump.pos[0]; }, 2000) &&
+                        sess(sb).lastAcceptMs - acc1 < server::kMinReportMs;
+          }
           SubState home = bs;
           home.flags = SubState::Teleported;
           // (set again while waiting: the answer to the paid jump may clear the bit of the next report)
@@ -1491,7 +1513,7 @@ void runNetGame() {
             return sess(sb).state.pos[0] == bs.pos[0];
           }, 10000);
           conservation = CK(invented) && CK(dropped) && CK(salvaged) && CK(back) && CK(carcasses) && CK(packedSalvage) && CK(jumpRefused) &&
-                         CK(jumpPaid) && CK(sess(sb).state.pos[0] == bs.pos[0]);
+                         CK(jumpPaid) && CK(earlyJump) && CK(sess(sb).state.pos[0] == bs.pos[0]);
           std::printf("  goods kept: invented %d, lost %d, salvaged %d, back %d, carcasses %d, jump %d/%d\n",
                       invented, dropped, salvaged, back, carcasses, jumpRefused, jumpPaid);
         }
@@ -2661,8 +2683,9 @@ void runNetGame() {
                 pump([&] { return srv->refusedRefinery() == rfFar + 1; }, 2000);
                 const bool farRefused = srv->refusedRefinery() == rfFar + 1 && ada.items.empty() && ada.visiting == 3;
                 if (!farRefused)
-                  std::printf("  farRefused: refused %d (+%d), items %zu, visiting %d, pos %d/%d\n", srv->refusedRefinery(),
-                              srv->refusedRefinery() - rfFar, ada.items.size(), ada.visiting, ada.state.pos[0], farA.pos[0]);
+                  std::printf("  farRefused: refused %d (+%d), items %zu, visiting %d, pos %d/%d, speed %d, future %d, jumps %d\n",
+                              srv->refusedRefinery(), srv->refusedRefinery() - rfFar, ada.items.size(), ada.visiting,
+                              ada.state.pos[0], farA.pos[0], srv->refusedSpeed(), srv->futureReports(), srv->refusedJumps());
                 A.setOwnState(c3);
                 pump([&] { return ada.state.pos[0] == c3.pos[0]; }, 2000);
                 ada.items.clear();

@@ -102,7 +102,9 @@ The server corrects reports more than `FutureSlackMs` ahead of its time.
   at most one report per 250 ms and answers with `Sightings` (type 8, at most 11 stations) or, for a refused report,
   with `Correction` (type 9, the last accepted state).
 - State bit `Teleported`: a jump is allowed (teleporter, restart); the client keeps it until the server answered a
-  report carrying it. Other submarines are kept with their receive time and dropped after 4000 ms.
+  report carrying it (in fact until the next answer, which may still answer the report before the jump). A jump report
+  that would be out of reach without the bit is taken even within 250 ms of the last accepted report (A321), so that
+  such an answer cannot make the jump come back without its bit. Other submarines are kept with their receive time and dropped after 4000 ms.
 
 ## 6. Game messages
 Grouped by system; the field layout of each is in `src/net/protocol.h`. "C → S → one/all" means the server checks the

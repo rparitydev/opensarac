@@ -5,7 +5,7 @@
 > strengths and the blind spots of that approach; bug reports and reviews are very welcome (see `CONTRIBUTING.md`).
 >
 > **The architecture is not good yet.** The first aim was to reach a working result quickly, not a clean design: expect
-> very large source files (`src/game/world.cpp`, `src/game/flow.cpp`), systems that know
+> a very large class (`World` in `src/game/world.h`), systems that know
 > too much about each other and logic that is duplicated instead of shared. Cleaning this up is the next step, and
 > help with restructuring is welcome.
 
@@ -17,7 +17,7 @@ OpenSARAC is an engine only: **it ships no original game files.** You need your 
 programs read its data (terrain, models, textures, sounds, texts, dialogs) at run time, the same way OpenMW uses the data
 of an installed Morrowind.
 
-Version 1.0.2 · protocol 56 · licence GPLv3 or later (see `LICENSE` and `NOTICE.md`).
+Version 1.0.3 · protocol 56 · licence GPLv3 or later (see `LICENSE` and `NOTICE.md`).
 
 ## Screenshots
 Rendered by OpenSARAC from the German release of the original game (`tools/readme_screenshots.py`). The artwork in
@@ -61,7 +61,7 @@ the game. The known releases are recognised by the checksum of their `SARAC.EXE`
 
 **Editions.** The game was released in language editions (English, German, Japanese); the language decides which text,
 dialog and item list files are read. OpenSARAC detects the edition from your files and shows it on the console and in
-the window title (e.g. `OpenSARAC 1.0.2 - German edition`); `opensarac --lang en|de|ja` or the line `Language = de` in
+the window title (e.g. `OpenSARAC 1.0.3 - German edition`); `opensarac --lang en|de|ja` or the line `Language = de` in
 `opensarac.cfg` choose it explicitly. Tested with the German release (build 5.7.2000, version 78). The English edition
 is supported after the original's naming rules but untested; the Japanese edition loads, but its own layouts and
 double-byte input are not implemented. Details: `docs/gameplay/01_game_flow.md` ("Editions").

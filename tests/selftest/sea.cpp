@@ -317,7 +317,7 @@ void runSea() {
   if (section({"menuScene"})) {
     World w(*vfs);
     const int W = 1280, H = 720;
-    constexpr uint16_t kWater = (41 >> 2) << 5 | (55 >> 3);  // the water colour of world.cpp
+    constexpr uint16_t kWater = (41 >> 2) << 5 | (55 >> 3);  // the water colour of world_internal.h
     std::vector<uint16_t> a(size_t(W) * H), b(size_t(W) * H), c(size_t(W) * H);
     w.drawMenuScene(a.data(), W, H, 0);
     w.drawMenuScene(b.data(), W, H, 0);

@@ -1,6 +1,6 @@
 # 3 Submarine (SARAC): classes, controls, motion, collision
 
-OpenSARAC: `src/game/sub.*`, `src/game/world.cpp`. Units: see [00_README](00_README.md#conventions) (cm, 20-ms tick,
+OpenSARAC: `src/game/sub.*`, `src/game/world*.cpp`. Units: see [00_README](00_README.md#conventions) (cm, 20-ms tick,
 angle 4096 = 360°).
 
 ## 3.1 Ship classes (`TRN\PLAYER.GX$`)

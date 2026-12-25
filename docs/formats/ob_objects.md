@@ -214,7 +214,7 @@ bitmap facet.
   0, "x" 1, "z" 2, "y-" 3, "x-" 4, "z-" 5. Resolution `FUN_00466790` (jump table 0x466e2c): 0/3 (x,z), 1/4 (z,y),
   2/5 (x,y), u = W·(a − min)/(max − min), v = H·(b − min)/(max − min) (`FUN_00575e98` with shift 16); **u mirrored
   (W − u) for 3, 4 and 2** (not 5); then v = H − v, clamped to [1/16, size − 1/16], order of the entries reversed.
-Implementation: `src/game/world.cpp: computeUV`.
+Implementation: `src/game/world_internal.h: computeUV`.
 
 ## Object radius (object +0x18)
 `Ob_Load` remembers the object in `DAT_00639568`; `Ob_ReadVertices` (binary, 0x46b0ff) or `FUN_0046ae40` (text) sets per
