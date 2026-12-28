@@ -72,7 +72,7 @@ public:
   bool load(const std::string& gameDir, std::string* err = nullptr);
   bool ready() const { return static_cast<bool>(ground_); }
   // tests: flat ground at height y and one box for every ship class
-  void setFlat(float y, const std::array<int, 6>& box, int radius);
+  void setFlat(float y, const std::array<int, 6>& box, int radius, int mineRadius = 0);
   // the ship class (class 0 for unknown ones), nullptr before load / setFlat
   const ShipInfo* ship(int shipClass) const;
 

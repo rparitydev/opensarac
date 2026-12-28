@@ -1036,6 +1036,12 @@ class World {
     if (tick) updateMines();
   }
   void debugMineTick() { updateMines(); }
+  // tests: the mine model's radius (loaded as when a mine is laid) and the gap of a point to the SARAC's box
+  int debugMineRadius() {
+    if (!mineModel_) mineModel_ = model("object\\weapon\\mine\\mine.ob");
+    return mineModel_ ? mineModel_->ob.radius : -1;
+  }
+  int debugSubMineGap(const Vec3& p) const { return sub_.mineGap(p); }
   void debugArmedDepthCharge(const Vec3& p, int damage) {  // tests: an armed depth charge at rest, one mine tick
     Mine m;
     m.kind = 2;

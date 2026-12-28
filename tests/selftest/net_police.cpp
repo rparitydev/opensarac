@@ -249,6 +249,35 @@ void runNetPolice() {
         B.send(encode(PoliceDamage{1, 3, 130, false, 0, 0}), Delivery::Reliable);
         pump([&] { return false; }, 100);
         const bool immuneNet = srv->police().at(1, 3).damage == 0;
+        // a mine report (0x98) names a real blast of the server's mines: the damage is the server's, by the band of the
+        // blast (0 full, 1 a quarter, 2 an eighth), at most MaxMineDamage; boats 0..2, a mine 10000 cm from Bob
+        bool mineBands = false;
+        {
+          srv->mineField().setFlat(-100000, {500, -500, 300, -300, 1000, -1000}, 1000);
+          MineSim pm;
+          pm.fixed = pm.settled = true;
+          const Vec3 at{float(st.pos[0] + 10000), 0, float(st.pos[2])};
+          pm.pos = at;
+          pm.damage = 40;
+          const uint32_t id = srv->mineField().lay(sb, 1, pm);
+          pm.pos.x += 3000;
+          pm.damage = 100;
+          const uint32_t big = srv->mineField().lay(sb, 1, pm);
+          srv->mineField().triggerNear(at, 500);
+          srv->mineField().triggerNear(at + Vec3{3000, 0, 0}, 500);
+          const auto gone = [&](uint32_t m) {
+            const auto& v = srv->mineField().mines();
+            return std::none_of(v.begin(), v.end(), [&](const auto& e) { return e.id == m; });
+          };
+          const bool blasted = pump([&] { return gone(id) && gone(big); }, 2000);
+          pump([&] { return false; }, 60);
+          for (int band = 0; band < 3; ++band)
+            B.send(encode(PoliceDamage{1, uint8_t(band), 0, true, uint8_t(band), id}), Delivery::Reliable);
+          B.send(encode(PoliceDamage{1, 4, 0, true, 0, big}), Delivery::Reliable);  // capped
+          pump([&] { return srv->police().at(1, 2).damage > 0 && srv->police().at(1, 4).damage > 0; }, 2000);
+          mineBands = CK(blasted) && CK(srv->police().at(1, 0).damage == 40) && CK(srv->police().at(1, 1).damage == 10) &&
+                      CK(srv->police().at(1, 2).damage == 5) && CK(srv->police().at(1, 4).damage == 45);
+        }
         // FreeMaats: boat 5 attacks Bob, Bob is destroyed -> Ada (observer) gets the end (kind 2)
         PoliceBoatState at5 = at;
         at5.boat = 5;
@@ -371,7 +400,7 @@ void runNetPolice() {
                          CK(srv->policeHitsConfirmed() == conf0 + 1) && CK(srv->policeHitsForced() == forced0 + 1);
         }
         net = CK(online) && CK(request) && CK(forged) && CK(attack) && CK(escorts) && CK(hitRefused) && CK(destroyed) &&
-              CK(immuneNet) && CK(freedNet) && CK(restart) && CK(srv->refusedPolice() == rp0 + 7) && CK(serverPolice);
+              CK(immuneNet) && CK(mineBands) && CK(freedNet) && CK(restart) && CK(srv->refusedPolice() == rp0 + 7) && CK(serverPolice);
         A.leave();
         B.leave();
         pump([] { return false; }, 50);

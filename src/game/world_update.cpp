@@ -787,7 +787,7 @@ void World::drawEffects() {
     rast_.setBlend(e.op == 1 ? Rasterizer::Blend::Lighten : e.op == 2 ? Rasterizer::Blend::Darken
                                                               : Rasterizer::Blend::Opaque);
     rast_.setLit(e.op == 0 && e.light);
-    const int frame = std::min(int(e.anim->frames.size()) - 1, int(e.t * 1000.0f) / e.frameMs);
+    const int frame = std::min(int(e.anim->frames.size()) - 1, e.ageMs / e.frameMs);
     const Image& img = e.anim->frames[size_t(frame)];
     const float h = float(e.size > 0 ? e.size : e.anim->size) * 0.5f;
     const Vec3 c = rast_.toCamera(e.pos);

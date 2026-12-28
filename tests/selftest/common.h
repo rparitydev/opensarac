@@ -807,7 +807,7 @@ inline bool forceFeedbackOk = false, winchOk = false, cheatsOk = false, seaTimer
             dockRunOk = false, winchTowOk = false, policeTrackOk = false,
             policeNetOk = false, outpostLinksOk = false, refineryTrackOk = false,
             refineryLinksOk = false, carcassPiecesOk = false, animalTrackOk = false, weaponTrackOk = false, blastBandsOk = false, laserTrackOk = false, smokeTrackOk = false, bleedTrackOk = false,
-            animalGridOk = false, blastRulesOk = false, torpedoStepsOk = false, outpostLasersOk = false, mineContactOk = false, smokeTrailsOk = false, animalBleedsOk = false;
+            animalGridOk = false, blastRulesOk = false, torpedoStepsOk = false, outpostLasersOk = false, mineContactOk = false, serverMineReachOk = false, depthChargeReachOk = false, smokeTrailsOk = false, animalBleedsOk = false;
 inline bool depthOk = false, artifactOk = false, cloakOk = false, pointsOk = false, regrowOk = false, beaconOk = false;
 inline bool refSaleOk = false, levelOk = false, dragOk = false, markOk = false, noEnergyOk = false, caughtOk = false;
 inline bool descOk = false, policeOk = false, buttonOk = false, introOk = false, boxOk = false, keysOk = false;

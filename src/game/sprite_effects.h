@@ -19,7 +19,7 @@ class Vfs;
 
 // animated sprites (FUN_0052b1f0, vtable 0x5957bc): position, frame duration +0x9C (ms), size +0x94 (0 = .bi size);
 // FUN_0052b350: +0x8C += 20 per tick, next frame when >= duration, gone after the last frame
-struct SpriteEffect { const BiAnim* anim = nullptr; Vec3 pos; int frameMs = 100; int size = 0; float t = 0;
+struct SpriteEffect { const BiAnim* anim = nullptr; Vec3 pos; int frameMs = 100; int size = 0; int ageMs = 0;
                 int speed = 0, inc = 0, maxSpeed = 0;  // rising sprite FUN_0052c2b0 / FUN_0052c370 (+0xA4/+0xA8/+0xA0)
                 int burst = -1;
                 int rise = 0;

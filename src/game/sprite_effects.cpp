@@ -60,11 +60,11 @@ std::vector<SpriteEffect> emitted;
       }
       e.emitMs = smoke ? rng.range(140, 200) : rng.range(100, 160);
     }
-    const int frameBefore = int(e.t * 1000.0f) / e.frameMs;
-    e.t += 0.02f;
+    const int frameBefore = e.ageMs / e.frameMs;
+    e.ageMs += 20;  // integer ms like +0x8C (a float sum reaches 599.99 after 30 ticks)
     // FUN_0052b350: on the frame change to n, vtable +0x38 (light +0x3C; clouds 0) and n * ms >= 400 > (n - 1) * ms
     // -> FUN_00549210(position, 5000): every lying mine within 5000 cm goes off (chain reaction)
-    if (const int n = int(e.t * 1000.0f) / e.frameMs;
+    if (const int n = e.ageMs / e.frameMs;
         n > frameBefore && e.light && !e.cloudClass && n * e.frameMs > 399 && (n - 1) * e.frameMs < 400)
       chainAt.push_back(e.pos);
     if (e.rise) e.pos.y = float(int(e.pos.y) + (e.rise >> 10));  // FUN_0052c730 (vtable 0x5959AC +0x14)
@@ -73,7 +73,7 @@ std::vector<SpriteEffect> emitted;
       if (e.speed < e.maxSpeed) e.speed += e.inc;
       e.pos.y = float(int(e.pos.y) + e.speed * 20 / 1000);
     }
-    bool end = int(e.t * 1000.0f) / e.frameMs >= int(e.anim->frames.size());
+    bool end = e.ageMs / e.frameMs >= int(e.anim->frames.size());
     if (e.burst >= 0 && burst) end = burst(e, end);  // FUN_0052c590 (the world moves the burst object)
     if (end) list.erase(list.begin() + long(i));
     else ++i;

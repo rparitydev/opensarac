@@ -1,5 +1,6 @@
 // The server: outposts and police boats.
 #include "opensarac_version.h"
+#include "game/blast_rules.h"
 #include "game/animal_chase.h"
 #include "game/ram_sim.h"
 #include "server/server.h"
@@ -427,8 +428,8 @@ void Server::onPoliceDamage(Session& s, const std::vector<uint8_t>& data, int64_
         std::find(r.mines.begin(), r.mines.end(), m->mineId) != r.mines.end())
       return refuse();
     r.mines.push_back(m->mineId);
-    damage = std::min(m->band == 0 ? b->damage : m->band == 1 ? b->damage / 4 : b->damage / 8,
-                      policeRules_.maxMineDamage);
+    // the band is 0..2 (decodePoliceDamage): the shared bands of a blast (game/blast_rules.h)
+    damage = std::min(blast_rules::share(b->damage, m->band), policeRules_.maxMineDamage);
     if (damage <= 0) return;
   }
   if (police_.addDamage(m->city, m->boat, damage, policeRules_.maxDamage, policeRules_.immuneMs, nowMs)) {

@@ -1277,6 +1277,26 @@ void runSeaMore() {
   // fingerprint of the bleeding animals (--verbose): 150 events - bleeds at animals near the SARAC (hit points around
   // the body, delays 0..3000 ms), foreign bleeds, a kill now and then, moving away, jumps to the end; per tick the number of bleeds and every blood
   // sprite with its place
+  // an armed depth charge goes off only within mine radius + 1999 of the SARAC (FUN_00522a90), even where the gap to
+  // the SARAC's box is below 2000 (game/mine_sim.h mineReach)
+  if (section({"depthChargeReach"})) {
+    World w(*vfs);
+    const Vec3 s0 = w.subPos();
+    w.setSubWorldPose(std::round(s0.x), std::round(s0.y), std::round(s0.z), 0);
+    const Vec3 me = w.subPos();
+    const int r = w.debugMineRadius();
+    const Vec3 fwd{0, 0, 1};
+    const Vec3 in = me + fwd * float(r + 1999), out = me + fwd * float(r + 2000);
+    const int gapIn = w.debugSubMineGap(in), gapOut = w.debugSubMineGap(out);
+    w.debugClearMines();
+    w.debugArmedDepthCharge(out, 0);
+    const bool spared = CK(w.debugMineCount() == 1);
+    w.debugClearMines();
+    w.debugArmedDepthCharge(in, 0);
+    const bool hit = CK(w.debugMineCount() == 0);
+    std::printf("depthChargeReach: mine radius %d, gaps %d / %d\n", r, gapIn, gapOut);
+    depthChargeReachOk = CK(r > 0) && CK(gapIn >= 0 && gapIn < 2000) && CK(gapOut >= 0 && gapOut < 2000) && spared && hit;
+  }
   if (section({"bleedTrack"})) {
     World w(*vfs);
     w.debugFreezeWall(1798000000);

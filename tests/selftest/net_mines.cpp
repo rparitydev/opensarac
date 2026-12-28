@@ -166,4 +166,31 @@ void runNetMines() {
     std::printf("netMines: server sinks %d steps, contact/friend/depth charge/chain/ignite, client %s\n", steps,
                 netMinesOk ? "ok" : "FAIL");
   }
+  // the server's reach before the box test (FUN_005494d0 / FUN_00522a90, game/mine_sim.h mineReach): a lying mine
+  // only within ship radius + 2000, an armed depth charge only within mine radius + 1999 - even where the gap to the
+  // ship's box is below 2000
+  if (section({"serverMineReach"})) {
+    using sarac::server::MineField;
+    const std::array<int, 6> box{500, -500, 300, -300, 1000, -1000};
+    const auto peace = [](int, int, int) { return false; };
+    auto hits = [&](bool lying, const Vec3& at, int mineRadius) {
+      MineField f;
+      f.setFlat(-100000, box, 1000, mineRadius);
+      MineSim m;
+      m.pos = at;
+      m.damage = 30;
+      m.settled = true;
+      if (lying) m.fixed = true;
+      else { m.kind = 2; m.timer = 0; }
+      f.lay(3, 1, m);
+      f.step({{7, {0, 0, 0}, 0, 0, 0, 0, 2}}, peace);
+      return !f.takeHits().empty();
+    };
+    const Vec3 corner{1334, 800, 2667};  // beyond the box corner: gap below 2000, 3087 cm from the ship
+    const int gap = mineShipGap(box.data(), {0, 0, 0}, 0, 0, 0, corner);
+    const bool lying = CK(gap >= 0 && gap < 2000) && CK(hits(true, {0, 0, 2900}, 0)) && CK(!hits(true, corner, 0));
+    const bool charge = CK(!hits(false, {0, 0, 2500}, 0)) && CK(!hits(false, {0, 0, 2500}, 500)) &&
+                        CK(hits(false, {0, 0, 2500}, 501)) && CK(hits(false, {0, 0, 1900}, 0));
+    serverMineReachOk = lying && charge;
+  }
 }

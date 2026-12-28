@@ -2315,9 +2315,8 @@ void runSeaFeatures() {
       if (ticks == 4) cloudY = s.list.size() > 1 ? s.list[1].pos.y : -1;
       if (s.list.size() < before && !lightGone) lightGone = ticks + 1;
     }
-    // 6 frames of 100 ms = 30 ticks for light and cloud, 6 of 200 ms = 60 ticks for the drifting one; the float time
-    // (t += 0.02f) reaches 599.99 ms after 30 ticks, so each sprite lasts one tick more (today's behaviour)
-    const bool frames = lightGone == 31 && ticks == 61 && chain.size() == 1 && chainTick == 20 && chain[0].x == 0;
+    // 6 frames of 100 ms = 30 ticks for light and cloud, 6 of 200 ms = 60 ticks for the drifting one (integer ms)
+    const bool frames = lightGone == 30 && ticks == 60 && chain.size() == 1 && chainTick == 20 && chain[0].x == 0;
     // FUN_0052c370: speed += inc while below the maximum (1000, 2000, 3000, then kept), y += speed * 20 / 1000
     const bool rising = cloudY == 20 + 40 + 60 + 60 + 60;
     s.list = {drift};
@@ -2337,7 +2336,7 @@ void runSeaFeatures() {
     int rounds = 0;
     bool again = true;
     for (int left = next - 20; rounds < 8;) {
-      s.list[0].t = 0;  // keep the sprite alive
+      s.list[0].ageMs = 0;  // keep the sprite alive
       s.tick(a, chain, nullptr);
       if ((left -= 20) < 1) {
         for (int k = 0; k < 3; ++k) b.range(-30, 30);

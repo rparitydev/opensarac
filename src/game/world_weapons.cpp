@@ -116,7 +116,7 @@ void World::pointLightPass(float clipW, float clipH, bool mainView) {
   auto spriteLight = [&](Effect& e) {  // FUN_0052b5c0: sprites with the light flag +0x3C
     const Vec3 c = rast_.toCamera(e.pos);
     if (!gfx_.lights || c.z < cam_.nearZ) { drop(e.lightId); return; }
-    const int n = int(e.anim->frames.size()), frame = std::min(n - 1, int(e.t * 1000.0f) / e.frameMs);
+    const int n = int(e.anim->frames.size()), frame = std::min(n - 1, e.ageMs / e.frameMs);
     const float sx = rast_.centerX() + c.x * rast_.focal() / c.z, sy = rast_.centerY() - c.y * rast_.focal() / c.z;
     const float rad = float(e.size > 0 ? e.size : e.anim->size) * rast_.focal() / c.z;  // +0x20 = +0x18 f / z
     if (sx + rad < 0 || sx - rad >= clipW || sy + rad < 0 || sy - rad >= clipH) { drop(e.lightId); return; }

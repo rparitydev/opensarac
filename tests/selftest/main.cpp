@@ -186,7 +186,7 @@ int main(int argc, char** argv) {
       {"particles", (particlesOk)},
       {"orbit", (orbitOk)}, {"viewCameras", (viewCamerasOk)}, {"messageBox", (messageBoxOk)},
       {"transportShips", (transportShipsOk)}, {"flightStep", (flightStepOk)},
-      {"weaponCopies", (weaponCopiesOk)}, {"sonarDisplay", (sonarDisplayOk)}, {"spriteEffects", (spriteEffectsOk)}, {"seaAmbient", (seaAmbientOk)}, {"harvestList", (harvestListOk)}, {"harvestBeam", (harvestBeamOk)}, {"dockRun", (dockRunOk)}, {"winchTow", (winchTowOk)}, {"policeNet", (policeNetOk)}, {"outpostLinks", (outpostLinksOk)}, {"refineryLinks", (refineryLinksOk)}, {"carcassPieces", (carcassPiecesOk)}, {"animalGrid", (animalGridOk)}, {"blastRules", (blastRulesOk)}, {"torpedoSteps", (torpedoStepsOk)}, {"outpostLasers", (outpostLasersOk)}, {"mineContact", (mineContactOk)}, {"smokeTrails", (smokeTrailsOk)}, {"animalBleeds", (animalBleedsOk)},
+      {"weaponCopies", (weaponCopiesOk)}, {"sonarDisplay", (sonarDisplayOk)}, {"spriteEffects", (spriteEffectsOk)}, {"seaAmbient", (seaAmbientOk)}, {"harvestList", (harvestListOk)}, {"harvestBeam", (harvestBeamOk)}, {"dockRun", (dockRunOk)}, {"winchTow", (winchTowOk)}, {"policeNet", (policeNetOk)}, {"outpostLinks", (outpostLinksOk)}, {"refineryLinks", (refineryLinksOk)}, {"carcassPieces", (carcassPiecesOk)}, {"animalGrid", (animalGridOk)}, {"blastRules", (blastRulesOk)}, {"torpedoSteps", (torpedoStepsOk)}, {"outpostLasers", (outpostLasersOk)}, {"mineContact", (mineContactOk)}, {"serverMineReach", (serverMineReachOk)}, {"depthChargeReach", (depthChargeReachOk)}, {"smokeTrails", (smokeTrailsOk)}, {"animalBleeds", (animalBleedsOk)},
       {"depth", (depthOk)},
       {"artifact", (artifactOk)},
       {"cloak", (cloakOk)},

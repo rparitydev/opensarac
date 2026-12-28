@@ -11,6 +11,8 @@ follow [Semantic Versioning](https://semver.org/).
 - A bleed reported by another player with a point that the animal's model does not have no longer makes the client
   read past the model's point list; the server refuses such a report (A322).
 - The image viewer (`--viewer`) showed no images and the screenshot mode with `--asset` crashed (since 1.0.3).
+- Explosions, clouds and the other animated sprites of the sea lasted one tick (20 ms) longer than in the original, and
+  some frames changed one tick late: their clock now counts whole milliseconds like the original.
 
 ### Changed
 - Code structure: the world (`World`) is broken into subsystems with their own state. Each was secured by a test of

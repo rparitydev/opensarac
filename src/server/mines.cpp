@@ -42,8 +42,9 @@ bool MineField::load(const std::string& gameDir, std::string* err) {
   return true;
 }
 
-void MineField::setFlat(float y, const std::array<int, 6>& box, int radius) {
+void MineField::setFlat(float y, const std::array<int, 6>& box, int radius, int mineRadius) {
   ground_ = [y](float, float) { return y; };
+  mineRadius_ = mineRadius;
   flatShip_.box = box;
   flatShip_.radius = radius;
   flat_ = true;
@@ -158,7 +159,7 @@ void MineField::step(const std::vector<Ship>& ships, const AtWar& atWar) {
         if (!b) continue;
         const Vec3 d = s.pos - e.m.pos;
         const int dist = fx::length3(int(d.x), int(d.y), int(d.z));
-        const int pre = e.m.fixed ? radius + 2000 : mineRadius_ + 1999;
+        const int pre = mineReach(e.m, radius, mineRadius_);
         if (dist > pre) continue;
         const int tag = e.m.smart ? e.m.tag : -1;
         if (!mineHostile(tag, s.city, [&](int c, int t) { return atWar(e.ownerCity, c, t); })) continue;
