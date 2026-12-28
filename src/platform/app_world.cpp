@@ -49,13 +49,12 @@ namespace sarac {
 
 App::App(AppOptions o, std::unique_ptr<Vfs> v, OwnTexts t, screen::Size s)
     : AppOptions(std::move(o)), vfs(std::move(v)), ownTexts(std::move(t)), scrSize(s), front(*vfs), hudUi(*vfs) {
-  std::vector<std::string> images;
+  // the image list of --viewer and --shot --asset (the members images / cur)
   for (const auto& n : vfs->list()) {
     const auto u = Vfs::normalize(n);
     const auto ext = u.substr(u.rfind('.') + 1);
     if (ext == "CCC" || ext == "CLZ" || ext == "BLZ" || ext == "RLE") images.push_back(n);
   }
-  size_t cur = 0;
   for (size_t i = 0; i < images.size(); ++i)
     if (Vfs::normalize(images[i]) == Vfs::normalize(shotAsset.empty() ? "DLG\\PODLO.CCC" : shotAsset)) cur = i;
   cheats.load(*vfs, front.catalog());

@@ -181,8 +181,8 @@ std::string World::fireKey() {
   // FUN_00460180: beam on (DAT_00643ccc) and either no special device active or a target marked (DAT_00643cd8) ->
   // catch ("Ernte alles" running: 576); winch mode (DAT_00643cd0) -> kingpin (FUN_00538410 / FUN_005254a0); otherwise
   // the weapon / device (FUN_004bed00(0))
-  if (beam_ && (beamTarget() || !specialDeviceActive())) return harvest(false);
-  if (winch_) {  // FUN_00460180: winch mode -> the kingpin (only without one out)
+  if (beam_.on && (beamTarget() || !specialDeviceActive())) return harvest(false);
+  if (winch_.on) {  // FUN_00460180: winch mode -> the kingpin (only without one out)
     fireKingpin();
     return "";
   }
@@ -198,8 +198,8 @@ void World::beamMouseFromLocal(float u, float f) {
 }
 
 void World::beamMove(int k, int ms) {
-  if (!beam_) {  // FUN_004604c0 ..: beam first, else the winch
-    if (winch_) winchMove(k, ms);
+  if (!beam_.on) {  // FUN_004604c0 ..: beam first, else the winch
+    if (winch_.on) winchMove(k, ms);
     return;
   }
   const int W = 640, H = 480;  // the beam point from the mouse as in updateBeam
@@ -209,28 +209,28 @@ void World::beamMove(int k, int ms) {
   else if (k == 1) u = std::min(2000, u + ms / 2);
   else if (k == 2) f = std::max(1500, f - ms / 2);
   else f = std::min(7500, f + ms / 2);
-  lock_.on = false;  // +0x18 = 0
+  beam_.lock.on = false;  // +0x18 = 0
   beamMouseFromLocal(float(u), float(f));
 }
 
 void World::toggleWinch() {
   if (inCapsule() || combat_) return;  // FUN_004604a0: +0x388, not in the combat modes
   if (silentBlocks()) return;       // FUN_004bdca0
-  if (winch_) {
+  if (winch_.on) {
     if (kingpin_.on) return;        // DAT_00643990
-    winch_ = false;
+    winch_.on = false;
   } else {
     if (view_ != View::Cockpit) return;  // DAT_00634450 == 2; combat modes (DAT_0063971c & 0x80) do not exist offline
-    if (towing_) {
+    if (tow_.towing) {
       towRelease();  // +0x394 (towing another SARAC) -> FUN_004c3340: unhook instead
     } else if (ship_ && ship_->efficiency(0x1D) < 0.01) {  // FUN_00415ec0: the winch (slot 29)
-      message_ = catalog_.text(572);  // DAT_0060f0e0 "Winde wegen starker Beschädigung außer Funktion", 3000 ms
-      nextMessageMs_ = 3000;
+      msg_.text = catalog_.text(572);  // DAT_0060f0e0 "Winde wegen starker Beschädigung außer Funktion", 3000 ms
+      msg_.nextMs = 3000;
     } else {
       if (dockDevice_) toggleDockingDevice(true);  // FUN_004bef40(1, 0)
       stopHarvestAll(false);                       // FUN_005355a0(0)
-      beam_ = false;                               // DAT_00643ccc = 0
-      winch_ = true;
+      beam_.on = false;                               // DAT_00643ccc = 0
+      winch_.on = true;
     }
   }
   playOwn(Sfx::Beep, 0.4f);  // FUN_00459590(ECX = player, EDX = 0x13)
@@ -239,41 +239,17 @@ void World::toggleWinch() {
 // FUN_00538410: the winch object's rows from the player (+0x80 forward, +0x8C up, +0x98 side) and the aim angles
 // (4096ths of a turn, FUN_004c5900 / FUN_004c58b0): down d = -up cos(ay) + forward sin(ay) (normalised), forward =
 // n(d x side); side' = side cos(ax) - d sin(ax) (normalised), d = n(side' x forward)
-void World::winchMatrix() {
-  WinchAim& w = winchAim_;
-  const int* up = sub_.upRow();
-  for (int k = 0; k < 3; ++k) {
-    w.d[k] = -up[k];
-    w.r[k] = sub_.sideRow()[k];
-    w.f[k] = sub_.fwdRow()[k];
-  }
-  {
-    const int s = fx::sin4096(w.ay), c = fx::cos4096(w.ay);
-    int t[3];
-    for (int k = 0; k < 3; ++k) t[k] = w.d[k] * c + w.f[k] * s;
-    for (int k = 0; k < 3; ++k) w.d[k] = t[k];
-    fx::norm1024(w.d);
-    fx::cross1024(w.d, w.r, w.f);
-  }
-  {
-    const int s = fx::sin4096(w.ax), c = fx::cos4096(w.ax);
-    int t[3];
-    for (int k = 0; k < 3; ++k) t[k] = w.r[k] * c - w.d[k] * s;
-    for (int k = 0; k < 3; ++k) w.r[k] = t[k];
-    fx::norm1024(w.r);
-    fx::cross1024(w.r, w.f, w.d);
-  }
-}
+void World::winchMatrix() { winchRows(winch_.aim, sub_.upRow(), sub_.sideRow(), sub_.fwdRow()); }
 
 // FUN_005385e0 (only without a kingpin out): aim x = (mouse x * 1024 + W / 2) / (W - 1) - 0x200, y = ((H - mouse y -
 // 1) * 1024 + H / 2) / (H - 1) - 0x200; every queued left click (event type 1) fires (FUN_00538930)
 void World::winchFrame() {
-  if (kingpin_.on) { winchClicks_ = 0; return; }
+  if (kingpin_.on) { winch_.clicks = 0; return; }
   const int W = 640, H = 480;
-  winchAim_.ax = (mouseX_ * 1024 + W / 2) / (W - 1) - 0x200;
-  winchAim_.ay = ((H - mouseY_ - 1) * 1024 + H / 2) / (H - 1) - 0x200;
-  const int clicks = winchClicks_;
-  winchClicks_ = 0;
+  winch_.aim.ax = (mouseX_ * 1024 + W / 2) / (W - 1) - 0x200;
+  winch_.aim.ay = ((H - mouseY_ - 1) * 1024 + H / 2) / (H - 1) - 0x200;
+  const int clicks = winch_.clicks;
+  winch_.clicks = 0;
   for (int i = 0; i < clicks; ++i) fireKingpin();
 }
 
@@ -283,11 +259,11 @@ void World::winchFrame() {
 void World::winchMove(int k, int ms) {
   if (kingpin_.on) return;
   const int step = ms / 4;
-  int& v = k < 2 ? winchAim_.ax : winchAim_.ay;
+  int& v = k < 2 ? winch_.aim.ax : winch_.aim.ay;
   v = (k == 0 || k == 2) ? std::max(-0x200, v - step) : std::min(0x200, v + step);
   const int W = 640, H = 480;
-  mouseX_ = ((winchAim_.ax + 0x200) * (W - 1) + 0x200) / 1024;
-  mouseY_ = H - 1 - ((winchAim_.ay + 0x200) * (H - 1) + 0x200) / 1024;
+  mouseX_ = ((winch_.aim.ax + 0x200) * (W - 1) + 0x200) / 1024;
+  mouseY_ = H - 1 - ((winch_.aim.ay + 0x200) * (H - 1) + 0x200) / 1024;
   mouseWarp_ = true;
 }
 
@@ -302,9 +278,9 @@ void World::fireKingpin() {
   k.on = true;
   k.pos = {float(int(sub_.pos.x)), float(int(sub_.pos.y)), float(int(sub_.pos.z))};
   for (int i = 0; i < 3; ++i) {
-    k.dir[i] = winchAim_.f[i];
-    k.side[i] = winchAim_.r[i];
-    k.up[i] = -winchAim_.d[i];
+    k.dir[i] = winch_.aim.f[i];
+    k.side[i] = winch_.aim.r[i];
+    k.up[i] = -winch_.aim.d[i];
   }
   k.moves = newMoves(kingpinModel_);
   k.netId = nextWeaponId();
@@ -321,7 +297,7 @@ void World::fireKingpin() {
 void World::kingpinTick() {
   Kingpin& k = kingpin_;
   if (!k.on) return;
-  if (towTarget_) {  // DAT_00643994: sitting on the tow target
+  if (tow_.target) {  // DAT_00643994: sitting on the tow target
     if (!kingpinOnTarget()) k = Kingpin{};
     return;
   }
@@ -363,7 +339,7 @@ void World::kingpinTick() {
         hit = insideObject(p, r, -1, nullptr);
         if (!hit)
           for (const AnimalPos& ap : animalsNear(p, 3000)) {  // moving objects (animal collision objects)
-            const float ar = animalRadius_[size_t(animals_.animals()[size_t(ap.index)].type)];
+            const float ar = animalGrid_.radius[size_t(animals_.animals()[size_t(ap.index)].type)];
             for (const Vec3& mp : animalMembers(ap.index)) {
               const Vec3 d = mp - p;
               if (d.x * d.x + d.y * d.y + d.z * d.z < ar * ar) { hit = true; break; }
@@ -408,23 +384,23 @@ constexpr double kTurnUnits = 4096.0 / (2.0 * 3.14159265358979323846);  // angle
 // (DAT_005dbd40 & 0x22) do not exist at sea here
 bool World::towStartOk() const {
   return sub_.throttlePercent() == 0 && sub_.speedInt() == 0 && std::lround(sub_.vertSpeed) == 0 && !destroyed() &&
-         pdState_ < 1 && !docking() && dormantMs_ < 0 && !inCapsule() && !towedBy_ && !towing_ && kingpin_.on &&
-         towCooldownMs_ == 0;
+         pd_.state < 1 && !docking() && dormantMs_ < 0 && !inCapsule() && !tow_.towedBy && !tow_.towing && kingpin_.on &&
+         tow_.cooldownMs == 0;
 }
 
 // FUN_004c3230: the same, but towing (+0x394 set)
 bool World::towKeepOk() const {
   return sub_.throttlePercent() == 0 && sub_.speedInt() == 0 && std::lround(sub_.vertSpeed) == 0 && !destroyed() &&
-         pdState_ < 1 && !docking() && dormantMs_ < 0 && !inCapsule() && !towedBy_ && towing_ && kingpin_.on &&
-         towCooldownMs_ == 0;
+         pd_.state < 1 && !docking() && dormantMs_ < 0 && !inCapsule() && !tow_.towedBy && tow_.towing && kingpin_.on &&
+         tow_.cooldownMs == 0;
 }
 
 // Player vtable +0x94 FUN_004c30f0 (asked by 0xA7): FUN_00521e50 (speed 0 and +0x90 = FUN_004c3090: throttle 0, not
 // destroyed, no +0x290, not docking, not dormant, not in the capsule, docking device in), neither towed nor towing, no
 // kingpin on a target (DAT_00643990 / DAT_00643994)
 bool World::canBeTowed() const {
-  return sub_.speedInt() == 0 && sub_.throttlePercent() == 0 && !destroyed() && pdState_ < 1 && !docking() &&
-         dormantMs_ < 0 && !inCapsule() && !dockDevice_ && !towedBy_ && !towing_ && !(kingpin_.on && towTarget_);
+  return sub_.speedInt() == 0 && sub_.throttlePercent() == 0 && !destroyed() && pd_.state < 1 && !docking() &&
+         dormantMs_ < 0 && !inCapsule() && !dockDevice_ && !tow_.towedBy && !tow_.towing && !(kingpin_.on && tow_.target);
 }
 
 // Kingpin_Tick FUN_00525550 0x5258..: the extending kingpin touched a foreign SARAC (DAT_00649d38, type 0x4E22): its
@@ -435,20 +411,20 @@ void World::kingpinTowHit(size_t idx) {
   const RemoteSubs::View& v = remote_[idx];
   kingpin_.speed = -1;
   if (v.dockDevice) {  // piVar2[0x9d] = +0x274
-    message_ = catalog_.text(545) + "\n" + catalog_.text(546);
-    nextMessageMs_ = 3000;
+    msg_.text = catalog_.text(545) + "\n" + catalog_.text(546);
+    msg_.nextMs = 3000;
     return;
   }
   if (ship_ && ship_->efficiency(0x1D) < 0.01) {
-    message_ = catalog_.text(572);
-    nextMessageMs_ = 3000;
+    msg_.text = catalog_.text(572);
+    msg_.nextMs = 3000;
     return;
   }
   if (!towStartOk() || !v.fresh || speedOf(v) >= 1.0f || !proxyTowable(v)) return;
-  towTarget_ = v.station;
-  towPending_ = true;
-  towPendingMs_ = clockMs_;
-  towOut_.push_back({0, v.station});
+  tow_.target = v.station;
+  tow_.pending = true;
+  tow_.pendingMs = clockMs_;
+  tow_.out.push_back({0, v.station});
   kingpinOnTarget();  // sits on it at once
 }
 
@@ -458,16 +434,16 @@ void World::kingpinTowHit(size_t idx) {
 // player +0xC4 + 50 + kingpin +0xC0 or the target hangs at the tower (+0x1C0), unless still waiting.
 bool World::kingpinOnTarget() {
   Kingpin& k = kingpin_;
-  if (towPending_ && clockMs_ - towPendingMs_ > 10000.0) {
-    towPending_ = false;
-    towTarget_ = 0;
+  if (tow_.pending && clockMs_ - tow_.pendingMs > 10000.0) {
+    tow_.pending = false;
+    tow_.target = 0;
     k.speed = -1;
     return true;
   }
-  const RemoteSubs::View* t = viewOf(remote_, towTarget_);
+  const RemoteSubs::View* t = viewOf(remote_, tow_.target);
   if (!t) {  // **assumption** A223: the target's proxy is gone (no reports) -> back as after a refusal
-    towPending_ = false;
-    towTarget_ = 0;
+    tow_.pending = false;
+    tow_.target = 0;
     k.speed = -1;
     return true;
   }
@@ -484,33 +460,33 @@ bool World::kingpinOnTarget() {
     crossNormalized(k.side, k.up, k.dir);
   }
   k.dist = int(l);
-  const auto f = towFollow_.find(towTarget_);
-  const bool hangs = f != towFollow_.end() && f->second.attached;
+  const auto f = tow_.follow.find(tow_.target);
+  const bool hangs = f != tow_.follow.end() && f->second.attached;
   const int near = (subModel_ ? subModel_->ob.minY : 0) + 50 + (kingpinModel_ ? kingpinModel_->ob.maxY : 0);
   if (k.moves && kingpinModel_)
     k.moves->set(kingpinModel_->ob, 1, k.dist - kingpinModel_->ob.maxY - 200, 0, 0, uint32_t(clockMs_));
-  return !((k.dist < near || hangs) && !towPending_);
+  return !((k.dist < near || hangs) && !tow_.pending);
 }
 
 // 0xA7 received (FUN_004a8ef0): its proxy known and vtable +0x94 -> 0xA8 back and FUN_004c3400 (harvesting ends
 // FUN_005355a0, +0x1C0 = 0, +0x1BC = it); otherwise 0xA9
 void World::towRequestFrom(uint16_t station) {
   if (viewOf(remote_, station) && canBeTowed()) {
-    towOut_.push_back({1, station});
+    tow_.out.push_back({1, station});
     stopHarvestAll(false);
-    beam_ = false;
-    towedBy_ = station;
-    towAttached_ = false;
+    beam_.on = false;
+    tow_.towedBy = station;
+    tow_.attached = false;
     // FUN_004c3400 keeps the angle fields as they are: +0x16C / +0x170 of the player count 32768 per turn, which
     // FUN_0051eb30 compares with its 4096-per-turn targets (the original mixes the units, kept)
-    ownFollow_ = TowFollow{};
-    ownFollow_.pos = sub_.pos;
-    sub_.angleFields(ownFollow_.a3, ownFollow_.a1, ownFollow_.a2);
-    ownFollow_.yaw = sub_.yaw;
-    ownFollow_.pitch = sub_.pitch;
-    ownFollow_.roll = sub_.roll;
+    tow_.own = TowFollow{};
+    tow_.own.pos = sub_.pos;
+    sub_.angleFields(tow_.own.a3, tow_.own.a1, tow_.own.a2);
+    tow_.own.yaw = sub_.yaw;
+    tow_.own.pitch = sub_.pitch;
+    tow_.own.roll = sub_.roll;
   } else {
-    towOut_.push_back({2, station});
+    tow_.out.push_back({2, station});
   }
 }
 
@@ -518,9 +494,9 @@ void World::towRequestFrom(uint16_t station) {
 // no proxy -> FUN_00525ab0: target gone, back
 void World::towAnswerFrom(uint16_t station, bool accept) {
   if (!kingpin_.on) return;
-  towPending_ = false;
+  tow_.pending = false;
   if (!accept || !viewOf(remote_, station)) {
-    towTarget_ = 0;
+    tow_.target = 0;
     kingpin_.speed = -1;
   }
 }
@@ -528,11 +504,11 @@ void World::towAnswerFrom(uint16_t station, bool accept) {
 // 0x2D received (FUN_004a5120, station = the tower): towed by it -> vtable +0x68 (unhooked); its kingpin copies lose
 // their target and go back (+0x230 = 0, speed -1)
 void World::towReleaseFrom(uint16_t station) {
-  if (towedBy_ && towedBy_ == station) {
+  if (tow_.towedBy && tow_.towedBy == station) {
     towUnhookSelf();
     return;
   }
-  for (KingpinCopy& k : kingpinCopies_)
+  for (KingpinCopy& k : weaponCopies_.kingpins)
     if (k.station == station && k.target) {
       k.target = 0;
       k.speed = -1;
@@ -543,50 +519,50 @@ void World::towReleaseFrom(uint16_t station) {
 // (0x1D / 0x1E for the own home; online the server's), DAT_00603bfc = 0 and FUN_00534950(city - 1): the docking run
 // state 2, i.e. straight into that city. The tow ends with it.
 void World::cityEnteredBy(uint16_t station, int city) {
-  if (!towedBy_ || towedBy_ != station || city < 1 || city > 6 || destroyed()) return;
-  towedBy_ = 0;
-  towAttached_ = false;
-  towedIntoCity_ = city;
+  if (!tow_.towedBy || tow_.towedBy != station || city < 1 || city > 6 || destroyed()) return;
+  tow_.towedBy = 0;
+  tow_.attached = false;
+  tow_.intoCity = city;
 }
 
 // FUN_004c32c0 (its report says towed by the own station): only another one and without the pause +0x39C; +0x394 =
 // it, +0x398 = 0; with a kingpin out it becomes the kingpin's target, no longer waiting (FUN_00525b10)
 void World::towTake(uint16_t station) {
-  if (towing_ == station || towCooldownMs_ != 0) return;
-  towing_ = station;
-  towHooked_ = false;
+  if (tow_.towing == station || tow_.cooldownMs != 0) return;
+  tow_.towing = station;
+  tow_.hooked = false;
   if (kingpin_.on) {
-    towTarget_ = station;
-    towPending_ = false;
+    tow_.target = station;
+    tow_.pending = false;
   }
 }
 
 // FUN_004c3340: kingpin target gone (FUN_00525ab0), 0x2D (FUN_004ac8c0, a SARAC: type >= 0x4E21) and the pause +0x39C
 // = 4000, +0x394 / +0x398 = 0, "Schleppvorrichtung" / "ausgeklinkt" (120 / 122, 3000 ms)
 void World::towRelease() {
-  if (!towing_) return;
+  if (!tow_.towing) return;
   if (kingpin_.on) {
-    towTarget_ = 0;
-    towPending_ = false;
+    tow_.target = 0;
+    tow_.pending = false;
     kingpin_.speed = -1;
   }
-  towOut_.push_back({3, towing_});
-  towCooldownMs_ = 4000;
-  towing_ = 0;
-  towHooked_ = false;
-  message_ = catalog_.text(120) + "\n" + catalog_.text(122);
-  nextMessageMs_ = 3000;
+  tow_.out.push_back({3, tow_.towing});
+  tow_.cooldownMs = 4000;
+  tow_.towing = 0;
+  tow_.hooked = false;
+  msg_.text = catalog_.text(120) + "\n" + catalog_.text(122);
+  msg_.nextMs = 3000;
 }
 
 // Player vtable +0x68 FUN_004c33d0: FUN_0051f060 (+0x64, +0x1BC / +0x1C0 = 0), "Schleppvorrichtung" / "ausgeklinkt"
 void World::towUnhookSelf() {
   // FUN_0051f060 -> vtable +0x64 FUN_004bc060 (A223): the angle fields from the rows, pitch / roll << 3 -
   // the pull's 4096ths (FUN_0051eb30) become the player's 32768ths again (asin(side.y): the roll changes sign)
-  if (towedBy_) sub_.anglesFromOwnRows();
-  towedBy_ = 0;
-  towAttached_ = false;
-  message_ = catalog_.text(120) + "\n" + catalog_.text(122);
-  nextMessageMs_ = 3000;
+  if (tow_.towedBy) sub_.anglesFromOwnRows();
+  tow_.towedBy = 0;
+  tow_.attached = false;
+  msg_.text = catalog_.text(120) + "\n" + catalog_.text(122);
+  msg_.nextMs = 3000;
 }
 
 bool World::towerPose(uint16_t station, Vec3& pos, float& yaw, float& pitch, float& roll, Vec3& vel) const {
@@ -608,72 +584,6 @@ bool World::towerPose(uint16_t station, Vec3& pos, float& yaw, float& pitch, flo
   return true;
 }
 
-// FUN_0051eb30 (one tick of ms): not yet hanging (+0x1C0 = 0) and |towed - tower| = d >= 500: the time it still needs
-// T = max((d - 400) / 250, |yaw diff| / 344, |pitch diff| / 344, |roll diff| / 344) * 1000 (DAT_005dadc4 = 250 cm/s,
-// DAT_005dadc8 = 344 / 4096 turn per s); T >= ms: position = tower + (towed - tower) * ((T - ms) * 400 / T + d - 400)
-// / d, each angle += trunc(diff * ms / T) (at least one unit towards it). Otherwise it hangs: the tower's rows and
-// tower - up * 400 >> 10; true at the moment it starts hanging. A223, asm 0x51eb8e..0x51ec34: the targets
-// are FUN_004c59a0 of the tower's rows as FUN_0051e890 (pitch asin(forward.y), roll asin(side.y), the heading of the
-// forward row in x / z with its quadrant), compared with the towed one's fields +0x16C / +0x170 without wrapping and
-// +0x174 wrapped to +-0x800; the rows are rebuilt from the identity with FUN_0051e920(+0x16C) / FUN_0051e9c0(+0x170) /
-// FUN_0051ea60(+0x174), unshifted - so the shown pitch / roll are a1 / a2 in 4096ths of a turn.
-World::TowFollow World::towFollowOfRows(const Vec3& pos, float yaw, float pitch, float roll) {
-  TowFollow f;
-  f.pos = pos;
-  int sd[3], up[3], fw[3];
-  subAxesRad(yaw, pitch, roll, sd, up, fw);
-  anglesFromRows(sd, fw, f.a1, f.a2, f.a3);
-  f.yaw = yaw;
-  f.pitch = pitch;
-  f.roll = roll;
-  return f;
-}
-
-bool World::towFollowStep(TowFollow& f, const Vec3& tpos, float tyaw, float tpitch, float troll, int ms) {
-  const double d[3] = {double(f.pos.x) - tpos.x, double(f.pos.y) - tpos.y, double(f.pos.z) - tpos.z};
-  const double len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-  if (!f.attached && len >= 500) {
-    int tsd[3], tup[3], tfw[3], t1 = 0, t2 = 0, t3 = 0;
-    subAxesRad(tyaw, tpitch, troll, tsd, tup, tfw);
-    anglesFromRows(tsd, tfw, t1, t2, t3);
-    const int dp = t1 - f.a1, dr = t2 - f.a2;
-    int dy = t3 - f.a3;
-    if (dy > 0x800) dy -= 0x1000;
-    if (dy < -0x800) dy += 0x1000;
-    // __ftol of each term (asm 0x51ec41..), the largest as unsigned
-    const int64_t t = std::max({int64_t((len - 400.0) / 250.0 * 1000.0), int64_t(std::abs(dp) / 344.0 * 1000.0),
-                                int64_t(std::abs(dr) / 344.0 * 1000.0), int64_t(std::abs(dy) / 344.0 * 1000.0)});
-    if (t >= ms && t > 0) {
-      const double k = ((double(t) - ms) * 400.0 / double(t) + len - 400.0) / len;
-      f.pos = {float(tpos.x + d[0] * k), float(tpos.y + d[1] * k), float(tpos.z + d[2] * k)};
-      auto step = [&](int diff, int& a) {
-        if (diff == 0) return;
-        int s = int(diff * double(ms) / double(t));
-        if (s == 0) s = diff > 0 ? 1 : -1;
-        a += s;
-      };
-      step(dp, f.a1);
-      step(dr, f.a2);
-      step(dy, f.a3);
-      constexpr double kRad = 2.0 * 3.14159265358979323846 / 4096.0;
-      f.yaw = float((f.a3 & 0xfff) * kRad);
-      f.pitch = float(f.a1 * kRad);
-      f.roll = float(f.a2 * kRad);
-      return false;
-    }
-  }
-  int sd[3], up[3], fw[3];
-  subAxesRad(tyaw, tpitch, troll, sd, up, fw);
-  f.pos = {float(int(tpos.x) - ((up[0] * 400) >> 10)), float(int(tpos.y) - ((up[1] * 400) >> 10)),
-           float(int(tpos.z) - ((up[2] * 400) >> 10))};
-  f.yaw = tyaw;
-  f.pitch = tpitch;
-  f.roll = troll;
-  const bool now = !f.attached;
-  f.attached = true;
-  return now;
-}
-
 // Per tick (FUN_004b66a0 0x4b68..): the pause +0x39C -= 20; towing: its proxy +0x90 (throttle 0, no capsule, docking
 // device in) or unhooked; the winch < 0.01 -> text 572 and unhooked; with the kingpin out FUN_004c3230 or unhooked.
 // Destroyed (Player_Destroyed FUN_004be760): unhooked on both sides. The others' reports (FUN_004a2580): towed by the
@@ -681,45 +591,45 @@ bool World::towFollowStep(TowFollow& f, const Vec3& tpos, float tyaw, float tpit
 // (FUN_0051eb30); one hanging at the own SARAC hooks it (FUN_004c3320: +0x398 = 1, winch mode off, 120 / 121).
 void World::towTick(float dt) {
   const int ms = int(std::lround(dt * 1000.0f));
-  towCooldownMs_ = std::max(0, towCooldownMs_ - ms);
+  tow_.cooldownMs = std::max(0, tow_.cooldownMs - ms);
   if (destroyed()) {
-    if (towing_) towRelease();
-    if (towedBy_) towUnhookSelf();
+    if (tow_.towing) towRelease();
+    if (tow_.towedBy) towUnhookSelf();
   }
   for (RemoteSubs::View& v : remote_) {
     if (ownStation_ && v.towedBy == ownStation_) towTake(v.station);
-    else if (towing_ == v.station && !(kingpin_.on && towPending_)) towRelease();
+    else if (tow_.towing == v.station && !(kingpin_.on && tow_.pending)) towRelease();
   }
-  if (towing_) {
-    const RemoteSubs::View* t = viewOf(remote_, towing_);
+  if (tow_.towing) {
+    const RemoteSubs::View* t = viewOf(remote_, tow_.towing);
     if (!t || !proxyTowable(*t)) {
       towRelease();
     } else if (ship_ && ship_->efficiency(0x1D) < 0.01) {
-      message_ = catalog_.text(572);
-      nextMessageMs_ = 3000;
+      msg_.text = catalog_.text(572);
+      msg_.nextMs = 3000;
       towRelease();
     } else if (kingpin_.on && !towKeepOk()) {
       towRelease();
     }
   }
-  sub_.towLoad = towing_ ? (ship_ ? ship_->damagePercent(0x1D) : 0) : -1;
-  sub_.towHooked = towing_ && towHooked_;
+  sub_.towLoad = tow_.towing ? (ship_ ? ship_->damagePercent(0x1D) : 0) : -1;
+  sub_.towHooked = tow_.towing && tow_.hooked;
   // foreign towed SARACs: drawn at their tower (proxy +0x1BC set by the report, +0x64 angles from the rows at the start)
-  for (auto it = towFollow_.begin(); it != towFollow_.end();) {
+  for (auto it = tow_.follow.begin(); it != tow_.follow.end();) {
     const RemoteSubs::View* v = viewOf(remote_, it->first);
-    it = v && v->towedBy ? std::next(it) : towFollow_.erase(it);
+    it = v && v->towedBy ? std::next(it) : tow_.follow.erase(it);
   }
   for (RemoteSubs::View& v : remote_) {
     if (!v.towedBy) continue;
     Vec3 tp, tv;
     float ty, tpitch, tr;
     if (!towerPose(v.towedBy, tp, ty, tpitch, tr, tv)) continue;
-    auto [it, fresh] = towFollow_.try_emplace(v.station, towFollowOfRows(v.pos, v.yaw, v.pitch, v.roll));
-    if (towFollowStep(it->second, tp, ty, tpitch, tr, ms) && v.towedBy == ownStation_ && towing_ == v.station) {
-      towHooked_ = true;  // FUN_004c3320
-      winch_ = false;
-      message_ = catalog_.text(120) + "\n" + catalog_.text(121);
-      nextMessageMs_ = 3000;
+    auto [it, fresh] = tow_.follow.try_emplace(v.station, towFollowOfRows(v.pos, v.yaw, v.pitch, v.roll));
+    if (towFollowStep(it->second, tp, ty, tpitch, tr, ms) && v.towedBy == ownStation_ && tow_.towing == v.station) {
+      tow_.hooked = true;  // FUN_004c3320
+      winch_.on = false;
+      msg_.text = catalog_.text(120) + "\n" + catalog_.text(121);
+      msg_.nextMs = 3000;
     }
     v.pos = it->second.pos;
     v.yaw = it->second.yaw;
@@ -729,15 +639,15 @@ void World::towTick(float dt) {
 }
 
 int World::towRedirect(int point) const {
-  if (!towing_ || !towHooked_ || (point != 0 && point != 1 && point != 4 && point != 5)) return -1;
+  if (!tow_.towing || !tow_.hooked || (point != 0 && point != 1 && point != 4 && point != 5)) return -1;
   for (size_t i = 0; i < remote_.size(); ++i)
-    if (remote_[i].station == towing_) return int(i);
+    if (remote_[i].station == tow_.towing) return int(i);
   return -1;
 }
 
 std::optional<World::TowView> World::towView(uint16_t station) const {
-  const auto it = towFollow_.find(station);
-  if (it == towFollow_.end()) return std::nullopt;
+  const auto it = tow_.follow.find(station);
+  if (it == tow_.follow.end()) return std::nullopt;
   return TowView{it->second.pos, it->second.yaw, it->second.pitch, it->second.roll, it->second.attached};
 }
 

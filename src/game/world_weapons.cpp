@@ -1,6 +1,7 @@
 // World (game/world.h), lights, the camera display, the beam weapon, firing, warnings and targeting.
 #include "game/world.h"
 #include "game/world_internal.h"
+#include "game/blast_rules.h"
 
 #include "core/own_texts.h"
 #include "game/weapon_rules.h"
@@ -41,7 +42,7 @@ using namespace world_detail;
 void World::pointLightPass(float clipW, float clipH, bool mainView) {
   {  // destructors (FUN_0052b2f0 sprite, FUN_005233d0 laser) removed the entries of objects that are gone
     std::set<uint32_t> alive;
-    for (const Effect& e : effects_) if (e.lightId) alive.insert(e.lightId);
+    for (const Effect& e : sprites_.list) if (e.lightId) alive.insert(e.lightId);
     for (const Laser& l : lasers_) if (l.lightId) alive.insert(l.lightId);
     lightSlots_.erase(std::remove_if(lightSlots_.begin(), lightSlots_.end(), [&](uint32_t id) { return !alive.count(id); }),
                       lightSlots_.end());
@@ -109,8 +110,8 @@ void World::pointLightPass(float clipW, float clipH, bool mainView) {
   // within a cell the area list is walked from its head and FUN_0053def0 inserts at the head: newest first;
   // sprites before lasers in the same cell (**approximation**, the original has one list for both and re-inserts a
   // moving object at the head when its area changes, FUN_0054c590)
-  for (size_t i = effects_.size(); i-- > 0;)
-    if (effects_[i].light) area(effects_[i].pos, effects_[i].size > 0 ? effects_[i].size : effects_[i].anim->size, false, i);
+  for (size_t i = sprites_.list.size(); i-- > 0;)
+    if (sprites_.list[i].light) area(sprites_.list[i].pos, sprites_.list[i].size > 0 ? sprites_.list[i].size : sprites_.list[i].anim->size, false, i);
   for (size_t i = lasers_.size(); i-- > 0;) area(lasers_[i].pos, laserModel_ ? int(laserModel_->ob.radius) : 0, true, i);
   auto spriteLight = [&](Effect& e) {  // FUN_0052b5c0: sprites with the light flag +0x3C
     const Vec3 c = rast_.toCamera(e.pos);
@@ -140,7 +141,7 @@ void World::pointLightPass(float clipW, float clipH, bool mainView) {
       if (culled) break;  // flag 0: the cell's objects are left alone
       o.done = true;
       if (o.laser) laserLight(lasers_[o.i]);
-      else spriteLight(effects_[o.i]);
+      else spriteLight(sprites_.list[o.i]);
     }
   }
   // the sum over the lights does not depend on their order; the order only decides who gets the 5 entries
@@ -157,14 +158,14 @@ void World::pointLightPass(float clipW, float clipH, bool mainView) {
 // FUN_0049ac50), view darkness +0x20, then green (0,200,0) cross lines (w/5..2w/5 and 3w/5..4w/5 at h/2, h/5..2h/5
 // and 3h/5..4h/5 at w/2, ends included, FUN_00465570 / FUN_00465470)
 void World::drawCameraDisplay(uint16_t* fb, bool winch) {
-  const int w = sonW_ & ~3, h = sonH_, x0 = sonX_, y0 = sonY_;
+  const int w = sonar_.width & ~3, h = sonar_.height, x0 = sonar_.left, y0 = sonar_.top;
   if (w <= 0 || h <= 0 || !terrain_) return;
   double f[3], u[3];
   Vec3 pos;
   if (winch) {  // FUN_0043b6b0: at the player, forward = down row (+0x2C), up = forward row (+0x20), side +0x38
     winchMatrix();
     pos = sub_.pos;
-    for (int k = 0; k < 3; ++k) { f[k] = winchAim_.d[k] / 1024.0; u[k] = winchAim_.f[k] / 1024.0; }
+    for (int k = 0; k < 3; ++k) { f[k] = winch_.aim.d[k] / 1024.0; u[k] = winch_.aim.f[k] / 1024.0; }
   } else {  // FUN_0043b4c0: player + (forward * 500 - up * 0x38) >> 10, the player's rows
     const int* fw = sub_.fwdRow();
     const int* up = sub_.upRow();
@@ -236,10 +237,10 @@ void World::drawCameraDisplay(uint16_t* fb, bool winch) {
 }
 
 void World::updateBeam() {
-  const bool click = beamClick_;  // the queue is drained (event type 1 = left button pressed)
-  beamClick_ = false;
-  if (!beam_ || harvestAll_.phase != 0) return;
-  BeamLock& L = lock_;
+  const bool click = beam_.click;  // the queue is drained (event type 1 = left button pressed)
+  beam_.click = false;
+  if (!beam_.on || beam_.all.phase != 0) return;
+  BeamLock& L = beam_.lock;
   // the mouse moved 6 px or more since locking: unlocked
   if (L.on && (std::abs(mouseX_ - L.mx) >= 6 || std::abs(mouseY_ - L.my) >= 6)) L.on = false;
   if (view_ != View::Cockpit && view_ != View::Forward) {  // DAT_00634450 2 / 4 only
@@ -296,10 +297,10 @@ void World::updateBeam() {
         return it->keyword.size() == 18 && it->keyword.rfind("CITY_", 0) == 0 && it->keyword.compare(6, 12, "_CONTROL_BOX") == 0;
       return it->keyword.rfind(prefix, 0) == 0;
     };
-    auto use = [&]() { if (std::string m = fireWeapon(); !m.empty()) { message_ = m; nextMessageMs_ = 3000; } };
+    auto use = [&]() { if (std::string m = fireWeapon(); !m.empty()) { msg_.text = m; msg_.nextMs = 3000; } };
     auto wrong = [&]() {  // 336 "Dies ist die falsche" / 337 "Kontrolleinheit für diese Struktur" (3000 ms)
-      message_ = catalog_.text(336) + "\n" + catalog_.text(337);
-      nextMessageMs_ = 3000;
+      msg_.text = catalog_.text(336) + "\n" + catalog_.text(337);
+      msg_.nextMs = 3000;
     };
     int ri = -1, oi = -1;
     const int box = selectedPlatform(&ri, false);  // FUN_005380c0 -> +0x58
@@ -308,7 +309,7 @@ void World::updateBeam() {
     if (box >= 0) {
       if (!L.box) {  // new: BEEP, locked on the place object
         playOwn(Sfx::Beep, 0.4f);
-        lockAt(instances_[size_t(refineryPlaceInst_[size_t(ri)][size_t(box)])].pos);
+        lockAt(instances_[size_t(refineryLinks_.placeInst[size_t(ri)][size_t(box)])].pos);
       }
       if (click) { if (device("REFINERY_BOX_")) use(); else if (device("CITY_")) wrong(); }
     } else if (torp >= 0) {
@@ -320,7 +321,7 @@ void World::updateBeam() {
     } else if (outp >= 0) {
       if (!L.outpost) {
         playOwn(Sfx::Beep, 0.4f);
-        lockAt(instances_[size_t(outpostPlatformInst_[size_t(oi)][size_t(outp)])].pos);
+        lockAt(instances_[size_t(outpostLinks_.platformInst[size_t(oi)][size_t(outp)])].pos);
       }
       if (click) { if (device("CITY_")) use(); else if (device("REFINERY_BOX_")) wrong(); }
     }
@@ -341,7 +342,7 @@ std::string World::fireWeapon() {
       if (const int b = cargo::anchorOf(*player_, wb); b >= 0 && b < int(player_->cargo.size()))  // multi-cell devices
       if (const CatalogItem* it = catalog_.find(player_->cargo[size_t(b)]); it && player_->cargoState[size_t(b)] == 2) {
         if (it->keyword.rfind("REFINERY_BOX_", 0) == 0)
-          return beam_ ? useRefineryBox(*it) : catalog_.text(216) + "\n" + catalog_.text(217);
+          return beam_.on ? useRefineryBox(*it) : catalog_.text(216) + "\n" + catalog_.text(217);
         // SONIC_RESONATOR (vtable 0x599ba4) +0xAC -> +0x24C FUN_00558fb0 (the wave); BURST_EMITTER (0x599e24) -> +0x24C
         // FUN_005592e0 (the decoy); both with the 2000 ms cool-down of FUN_0042aed0
         if (it->keyword == "SONIC_RESONATOR" || it->keyword == "BURST_EMITTER") {
@@ -359,10 +360,10 @@ std::string World::fireWeapon() {
           return "";
         }
         if (it->keyword == "WEAPON_TORPEDO_TOWER")  // FUN_00559990: needs the beam (DAT_00643ccc)
-          return beam_ ? useTorpedoTower() : catalog_.text(240) + "\n" + catalog_.text(217);
+          return beam_.on ? useTorpedoTower() : catalog_.text(240) + "\n" + catalog_.text(217);
         if (it->keyword.size() == 18 && it->keyword.rfind("CITY_", 0) == 0 &&
             it->keyword.compare(6, 12, "_CONTROL_BOX") == 0)  // FUN_00511f30
-          return beam_ ? useControlBox(it->keyword[5] - '0') : catalog_.text(236) + "\n" + catalog_.text(217);
+          return beam_.on ? useControlBox(it->keyword[5] - '0') : catalog_.text(236) + "\n" + catalog_.text(217);
       }
   if (!player_ || destroyed()) return "";
   // FUN_0042aed0: +0x250 = 1 -> only when the 2000 ms cool-down (FUN_0042af30) has passed
@@ -469,7 +470,7 @@ int World::warningBits() const {
     bits |= 1;                                    // owner +0x228 = the boat, no stealth +0x148
     if (t.burst == -1 && t.aim != 2) bits |= 2;   // still aimed at the player (+0x224)
   }
-  for (const WeaponCopy& c : weaponCopies_) {  // 0xAE copies (vtable 0x595564): +0x98 FUN_00529b50, +0x9C FUN_0052d090
+  for (const WeaponCopy& c : weaponCopies_.list) {  // 0xAE copies (vtable 0x595564): +0x98 FUN_00529b50, +0x9C FUN_0052d090
     if (!c.launched || c.stealth || !near(c.pos)) continue;
     const Vec3 d = c.pos - sub_.pos;
     if (fx::length3(int(d.x), int(d.y), int(d.z)) <= 50000) bits |= 1;  // FUN_0054d600 < 0xC351
@@ -575,13 +576,12 @@ int World::fireAntiArtifact() {
     cargo::remove(*player_, b);
     gone = true;
   }
-  if (gone) message_ = catalog_.text(591);
+  if (gone) msg_.text = catalog_.text(591);
   if (netRefineries_) effectNet_.push_back({2});  // 0xB0 FUN_004ae0a0 (the range is the server's)
   // FUN_00559ee0: range 15000, at more than 50 % damage (125 - %) * 200; FUN_004ae0a0 sends it to the others.
   // FUN_00535790 (outside the city, DAT_005dbd44 = 0): every SARAC (0x4E22 / 0x2711) within the range, the own one
   // included, sparks for 3000 ms (+0x200 = 3000, +0x204 = 0)
-  sparkMs_ = 3000;
-  sparkNext_ = 0;
+  trails_.startSparks();
   return 0;
 }
 
@@ -624,10 +624,10 @@ int World::fireBurst(int bay) {
   bu.pos = sub_.pos + Vec3{0, 300, 0};
   bursts_.push_back(bu);
   if (!burstModel_) burstModel_ = model("object\\tools\\box\\box.ob");
-  const size_t before = effects_.size();
+  const size_t before = sprites_.list.size();
   spawnEffect("OBJECT\\EXPL\\EXPL.BI", bu.pos, 400, 200);
-  if (effects_.size() > before) {
-    Effect& e = effects_.back();
+  if (sprites_.list.size() > before) {
+    Effect& e = sprites_.list.back();
     const int frames = std::max(1, int(e.anim->frames.size()));
     e.speed = 500;
     e.maxSpeed = 1000;
@@ -671,7 +671,7 @@ int World::fireEmitter() {
   const int own = int(subRadius());
   auto band = [&](const Vec3& p, int r) {
     const int d = fx::length3(int(p.x) - P[0], int(p.y) - P[1], int(p.z) - P[2]) - own - r;
-    return d <= R / 3 ? 3 * D : d <= 2 * R / 3 ? 2 * D : d <= R ? D : 0;
+    return blast_rules::emitterShare(R, D, d);
   };
   int hits = 0;
   std::vector<int> smokedAnimals;
@@ -696,9 +696,9 @@ int World::fireEmitter() {
       ++hits;
     }
   }
-  const int tr = transportModel_ ? transportModel_->ob.radius : 0;
-  for (size_t k = transports_.size(); k-- > 0;)  // transport ships: FUN_00552590 (points, type ignored offline)
-    if (const int dmg = band(transports_[k].pos, tr); dmg > 0) {
+  const int tr = transports_.model ? transports_.model->ob.radius : 0;
+  for (size_t k = transports_.ships.size(); k-- > 0;)  // transport ships: FUN_00552590 (points, type ignored offline)
+    if (const int dmg = band(transports_.ships[k].pos, tr); dmg > 0) {
       damageTransport(k, dmg);
       ++hits;
     }
@@ -707,21 +707,20 @@ int World::fireEmitter() {
   for (Mine& m : mines_)
     if (!m.fixed && band(m.pos, mineModel_ ? mineModel_->ob.radius : 0) > 0) m.fuse = true;
   // FUN_00533850(R): every moving object with d <= R, the own SARAC included: +0x1F8 = 1000 ms smoke, +0x1FC = 0
-  smokeMs_ = 1000;
-  smokeNext_ = 0;
+  trails_.startSmoke();
   for (const AnimalPos& ap : animalsNear(float(R) + 30000.0f)) {
     const Model* am = animalModels_[size_t(animals_.animals()[size_t(ap.index)].type)];
     if (fx::length3(int(ap.pos.x) - P[0], int(ap.pos.y) - P[1], int(ap.pos.z) - P[2]) - own - (am ? am->ob.radius : 0) <= R)
-      smokers_.push_back({ap.index, -1, 1000, 0});
+      trails_.smokeAnimal(ap.index);
   }
   for (size_t k = 0; k < police_.boats().size(); ++k) {
     const PoliceBoat& b = police_.boats()[k];
     if (b.active && fx::length3(int(b.pos.x) - P[0], int(b.pos.y) - P[1], int(b.pos.z) - P[2]) - own - int(policeRadius_) <= R)
-      smokers_.push_back({-1, int(k), 1000, 0});
+      trails_.smokeBoat(int(k));
   }
-  for (const Transport& t : transports_)
+  for (const Transport& t : transports_.ships)
     if (fx::length3(int(t.pos.x) - P[0], int(t.pos.y) - P[1], int(t.pos.z) - P[2]) - own - tr <= R)
-      smokers_.push_back({-1, -1, 1000, 0, t.id});
+      trails_.smokeTransport(t.id);
   playOwn(Sfx::Sonic, 0.8f);  // FUN_00459590(SARAC, 0x15 = SONIC)
   if (netRefineries_) effectNet_.push_back({1});  // 0x8A FUN_004ad850
   return hits;
@@ -756,7 +755,7 @@ std::string World::helpTopic() const {
   // vtable +0x1C of the active weapon (FUN_00410750): 0x3B..0x3F REFINERY_BOX_1..5, 0x44 WEAPON_TORPEDO_TOWER
   const bool claim = w && (w->keyword.rfind("REFINERY_BOX_", 0) == 0 || w->keyword == "WEAPON_TORPEDO_TOWER");
   std::string t;
-  if (beam_) {  // DAT_00643ccc
+  if (beam_.on) {  // DAT_00643ccc
     // DAT_00643b38 / DAT_00643b3c: box / torpedo place under the beam
     if (selectedPlatform(nullptr, false) >= 0 || selectedPlatform(nullptr, true) >= 0 || claim) return "CLAIMREF";
     t = "TRBEAM";
@@ -764,7 +763,7 @@ std::string World::helpTopic() const {
     return "SERAPHIM";
   } else if (dockDevice_) {  // player +0x28C
     return "DOCKINGP";
-  } else if (winch_) {  // DAT_00643cd0
+  } else if (winch_.on) {  // DAT_00643cd0
     return "TOWING";
   } else if (dormantState_ == 1) {  // DAT_00643be4
     return "DORMANT";
@@ -796,7 +795,7 @@ bool World::activeWeaponGuides() const {  // vtable +0x1A0 of the active weapon:
 }
 
 void World::skipTarget() {  // FUN_00460250 (beam off): the candidate goes onto the skip list
-  if (beam_ || targetCand_ < 0) return;
+  if (beam_.on || targetCand_ < 0) return;
   skipPos_ = (skipPos_ + 1) % 8;
   skipList_[skipPos_] = targetCand_;
   targetCand_ = -1;
@@ -821,7 +820,7 @@ void World::updateTargeting() {
       if (skipList_[k] == ap.index) { seen[k] = true; skipped = true; }
     if (!skipped && dist < bestD) { best = ap.index; bestD = dist; }
   }
-  for (const Transport& tr : transports_) {  // TRANSPORT_SHIP: vtable +0x50 = 1 (FUN_00403250)
+  for (const Transport& tr : transports_.ships) {  // TRANSPORT_SHIP: vtable +0x50 = 1 (FUN_00403250)
     const int code = kTransportTarget + tr.id;
     const Vec3 d = tr.pos - sub_.pos;
     const float dist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
@@ -859,7 +858,7 @@ void World::updateTargeting() {
     return;
   }
   if (clockMs_ - targetSince_ >= 1000.0) {                                          // DAT_005dbd4c
-    if (targetAnnounced_ != best) message_ = catalog_.text(173) + "\n" + catalog_.text(174);  // "Zielerfassung aktiviert"
+    if (targetAnnounced_ != best) msg_.text = catalog_.text(173) + "\n" + catalog_.text(174);  // "Zielerfassung aktiviert"
     targetAnnounced_ = best;
     targetLocked_ = best;
   }

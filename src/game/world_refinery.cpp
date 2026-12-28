@@ -53,11 +53,11 @@ void World::setPlayer(Player* p) {
     m.tag = sm.tag >= -1 ? sm.tag : homeSelId_;  // older saves without the tag: the home city now
     mines_.push_back(m);
   }
-  transports_.clear();  // saved transport ships (A97): route rebuilt, elapsed time and damage restored
+  transports_.ships.clear();  // saved transport ships (A97): route rebuilt, elapsed time and damage restored
   for (const Player::SavedTransport& st : p->transports)
     if (startTransport(st.refinery, st.city, st.goods)) {
-      transports_.back().t = float(st.t);
-      transports_.back().damage = st.damage;
+      transports_.ships.back().t = float(st.t);
+      transports_.ships.back().damage = st.damage;
       updateTransports(0.0f);
     }
   carcasses_.clear();  // saved carcasses / beacons
@@ -107,9 +107,9 @@ bool World::toggleDockingDevice(bool key) {
   // (key path: FUN_004bdca0 refuses during silent running +0x270)
   if (destroyed() || inCapsule() || combat_) return false;
   if (key && silentBlocks()) return false;
-  if ((towedBy_ || towing_) && !dockDevice_) {  // +0x1BC / +0x394: texts 543 / 544, 3000 ms
-    message_ = catalog_.text(543) + "\n" + catalog_.text(544);
-    nextMessageMs_ = 3000;
+  if ((tow_.towedBy || tow_.towing) && !dockDevice_) {  // +0x1BC / +0x394: texts 543 / 544, 3000 ms
+    msg_.text = catalog_.text(543) + "\n" + catalog_.text(544);
+    msg_.nextMs = 3000;
     return false;
   }
   if (!dockDevice_) {
@@ -120,8 +120,8 @@ bool World::toggleDockingDevice(bool key) {
     dockToggleMs_ = clockMs_;
   }
   dockDevice_ = !dockDevice_;
-  if (dockDevice_ && winch_) toggleWinch();  // FUN_00534cc0
-  if (!dockDevice_) priv_.leaveTrade(pdPartner_);  // asm 0x4bf0bf: kind 7 to +0x294, case 7 locally
+  if (dockDevice_ && winch_.on) toggleWinch();  // FUN_00534cc0
+  if (!dockDevice_) priv_.leaveTrade(pd_.partner);  // asm 0x4bf0bf: kind 7 to +0x294, case 7 locally
   if (!dockDevice_) playerUndock();          // FUN_004bef40: switching off -> FUN_004c06e0
   // parts to the class angles (DockingOn) or back to 0: in 3000 ms in the outside views (DAT_00634450 3/10/11/12),
   // else at once
@@ -172,40 +172,21 @@ void World::placePlatformLegs(Instance& in, float x, float z, int dx, int dz) {
 }
 
 void World::updateRefineryLifts() {
-  for (int ri = 0; ri < int(refineryLift_.size()); ++ri) {  // FUN_00516e90 / FUN_005148d0: raised with a unit
+  for (int ri = 0; ri < int(refineryLinks_.lift.size()); ++ri) {  // FUN_00516e90 / FUN_005148d0: raised with a unit
     const bool want = refineries_.refineries[size_t(ri)].level() != 0;
-    if (want != refineryLift_[size_t(ri)].raised) setRefineryRaised(ri, want, true);
-    if (refineryLift_[size_t(ri)].anim) applyRefineryLift(ri, true);
+    if (want != refineryLinks_.lift[size_t(ri)].raised) setRefineryRaised(ri, want, true);
+    if (refineryLinks_.lift[size_t(ri)].anim) applyRefineryLift(ri, true);
   }
 }
 
-void World::setRefineryRaised(int i, bool raised, bool animate) {
-  // FUN_00514300(raised, animate, now): restarts / reverses the 10000 ms animation (+0x7C) or sets it at once
-  RefineryLift& l = refineryLift_[size_t(i)];
-  if (l.raised == raised) return;
-  l.raised = raised;
-  if (!animate) { applyRefineryLift(i, false); return; }
-  if (!l.anim) { l.anim = true; l.start = clockMs_; }
-  else if (l.start < clockMs_) l.start = l.start - 10000.0 + clockMs_;  // as in the original (unsigned arithmetic)
-  else l.start = clockMs_;
+void World::setRefineryRaised(int i, bool raised, bool animate) {  // FUN_00514300
+  if (refineryLinks_.lift[size_t(i)].set(raised, animate, clockMs_)) applyRefineryLift(i, false);
 }
 
 void World::applyRefineryLift(int i, bool animate) {
   // FUN_00513b80(animate, now): +0x2C between +0x44 (lowered) and +0x40 (raised), the object follows (+0x74..+0x7C)
-  RefineryLift& l = refineryLift_[size_t(i)];
-  if (size_t(i) >= refineryMainInst_.size()) return;
-  Instance& in = instances_[size_t(refineryMainInst_[size_t(i)])];
-  const int lo = l.top + 1000, hi = l.top + 2000;
-  if (animate && l.anim) {
-    const double u = clockMs_ - l.start;
-    if (u <= 10000.0) {
-      const int a = l.raised ? lo : hi, b = l.raised ? hi : lo;
-      in.pos.y = float(int((b - a) * u / 10000.0) + a);
-      return;
-    }
-    l.anim = false;
-  }
-  in.pos.y = float(l.raised ? hi : lo);
+  if (size_t(i) >= refineryLinks_.mainInst.size()) return;
+  instances_[size_t(refineryLinks_.mainInst[size_t(i)])].pos.y = refineryLinks_.lift[size_t(i)].y(clockMs_, animate);
 }
 
 int World::dockableRefinery() const {
@@ -216,9 +197,9 @@ int World::dockableRefinery() const {
   for (int i = 0; i < int(refineries_.refineries.size()); ++i) {
     const Refinery& r = refineries_.refineries[size_t(i)];
     if (r.state == 0) continue;  // FUN_00516fd0 / FUN_00516ce0(1): only refineries with an owner
-    if (std::abs(probe.x - r.x) + std::abs(probe.z - r.z) + std::abs(probe.y - refineryGates_[size_t(i)][0].y) >= 5001)
+    if (std::abs(probe.x - r.x) + std::abs(probe.z - r.z) + std::abs(probe.y - refineryLinks_.gates[size_t(i)][0].y) >= 5001)
       continue;
-    for (const Vec3& g : refineryGates_[size_t(i)]) {
+    for (const Vec3& g : refineryLinks_.gates[size_t(i)]) {
       const Vec3 d = g - probe;
       if (d.x * d.x + d.y * d.y + d.z * d.z < 300.0f * 300.0f) return i;
     }
@@ -241,8 +222,8 @@ void World::undockRefinery(int i) {
   // FUN_004788b0: a refinery without owner (+0x54 == 0) -> FUN_0043a880(1, 7000, text 249 "Raffinerie", 255 "ist
   // deaktiviert")
   if (r.state == 0) {
-    message_ = catalog_.text(249) + "\n" + catalog_.text(255);
-    nextMessageMs_ = 7000;
+    msg_.text = catalog_.text(249) + "\n" + catalog_.text(255);
+    msg_.nextMs = 7000;
   }
 }
 
@@ -250,7 +231,7 @@ void World::refreshRefinery(int i) {
   if (i < 0 || i >= int(refineries_.refineries.size())) return;
   const Refinery& r = refineries_.refineries[size_t(i)];
   for (size_t k = 0; k < r.places.size(); ++k) {
-    Instance& in = instances_[size_t(refineryPlaceInst_[size_t(i)][k])];
+    Instance& in = instances_[size_t(refineryLinks_.placeInst[size_t(i)][k])];
     const std::string& name = r.places[k].torpedo
                                   ? (r.places[k].level > 0 ? refineries_.towerObject : refineries_.platformObject)
                                   : (r.places[k].level > 0 ? refineries_.boxLargeObject : refineries_.boxLevel0Object);
@@ -271,11 +252,11 @@ int World::selectedPlatform(int* refinery, bool torpedo) const {
   // itself (asm 0x5380e8 lea [ebx + 0x24]); torpedo places (on legs, 600 above the highest corner) the point with the
   // y of the place object (asm 0x5383a6: +0x78), i.e. only x / z
   Vec3 bp;
-  if (!beam_ || !beamPoint(bp)) return -1;
-  for (int i = 0; i < int(refineries_.refineries.size()) && i < int(refineryPlaceInst_.size()); ++i) {
+  if (!beam_.on || !beamPoint(bp)) return -1;
+  for (int i = 0; i < int(refineries_.refineries.size()) && i < int(refineryLinks_.placeInst.size()); ++i) {
     const Refinery& r = refineries_.refineries[size_t(i)];
-    for (int k = 0; k < int(r.places.size()) && k < int(refineryPlaceInst_[size_t(i)].size()); ++k) {
-      const int inst = refineryPlaceInst_[size_t(i)][size_t(k)];
+    for (int k = 0; k < int(r.places.size()) && k < int(refineryLinks_.placeInst[size_t(i)].size()); ++k) {
+      const int inst = refineryLinks_.placeInst[size_t(i)][size_t(k)];
       Vec3 q = bp;
       if (torpedo && inst >= 0 && inst < int(instances_.size())) q.y = instances_[size_t(inst)].pos.y;
       if (r.places[size_t(k)].torpedo == torpedo && insideInstance(inst, q)) {
@@ -304,35 +285,35 @@ std::string World::useRefineryBox(const CatalogItem& box) {
   if (rc != 0) return two(rc);
   // FUN_00518550 -> FUN_00512d40: the way must not cross the building (599/600 "Umfahre die Einrichtung, ...")
   if (wayBlocked(ri, place)) return two(599);
-  for (const UnitFlight& f : unitFlights_)  // a unit already flies to this place: nothing happens
+  for (const UnitFlight& f : flights_.units)  // a unit already flies to this place: nothing happens
     if (f.refinery == ri && f.place == place) return "";
   // FUN_005118a0: the unit leaves the weapon bay (in_ECX[0x2D] = 1) and flies; no message now; +0x210 =
   // DAT_005d98e0[level] (250) * +0x28 / vtable +0x1B0(10000) (durability 250, FUN_00511cf0 / FUN_005114b0)
   UnitFlight uf;
   uf.damage = 250 * weaponDamage() / 250;
-  if (netRefineries_) refineryNet_.push_back({0, ri, place, level, uf.damage});  // 0x4F before the cargo report
+  if (netRefineries_) refineryLinks_.out.push_back({0, ri, place, level, uf.damage});  // 0x4F before the cargo report
   cargo::remove(*player_, weapons::weaponBay(*player_, player_->activeWeapon));
   uf.pos = launchPoint();
   uf.dir = launchHeading();
   uf.refinery = ri;
   uf.place = place;
   uf.level = level;
-  if (!unitModel_) unitModel_ = model("object\\refinery\\refinbox\\commbox.ob");
-  unitFlights_.push_back(uf);
+  if (!flights_.unitModel) flights_.unitModel = model("object\\refinery\\refinbox\\commbox.ob");
+  flights_.units.push_back(uf);
   return "";
 }
 
 void World::updateUnitFlights(float dt) {
-  for (size_t i = 0; i < unitFlights_.size();) {
-    UnitFlight& f = unitFlights_[i];
+  for (size_t i = 0; i < flights_.units.size();) {
+    UnitFlight& f = flights_.units[i];
     Refinery& r = refineries_.refineries[size_t(f.refinery)];
     // target: the place object's point (+0x20C, +0x28..: the ground point at the place, FUN_005127f0)
     const Vec3 target = placePoint(f.refinery, f.place);
     if (flightStep(f.pos, target, 500, 299)) { ++i; continue; }  // FUN_00519ca0: 299 < distance -> still flying
     const Vec3 d{float(f.dir[0]), float(f.dir[1]), float(f.dir[2])};  // +0x80 (FUN_00519e70)
     if (netRefineries_) {  // 0x51: the server sets it (or refuses: refineryBoxRefused)
-      refineryNet_.push_back({1, f.refinery, f.place, f.level, f.damage});
-      unitFlights_.erase(unitFlights_.begin() + long(i));
+      refineryLinks_.out.push_back({1, f.refinery, f.place, f.level, f.damage});
+      flights_.units.erase(flights_.units.begin() + long(i));
       continue;
     }
     // FUN_0051a110: set it (the place must still be free, FUN_00517a50); level 1 claims the refinery (FUN_005173b0)
@@ -341,7 +322,7 @@ void World::updateUnitFlights(float dt) {
     const int rc = placeRefineryBox(r, f.place, f.level, true, &claimed, wallS());
     if (rc == 0) {
       r.places[size_t(f.place)].damage = f.damage;  // FUN_0051a110: place +0x38 = +0x210
-      if (f.level == 1) { message_ = catalog_.text(233) + "\n" + catalog_.text(234); nextMessageMs_ = 10000; }  // FUN_0043a880(1, 10000, ..)
+      if (f.level == 1) { msg_.text = catalog_.text(233) + "\n" + catalog_.text(234); msg_.nextMs = 10000; }  // FUN_0043a880(1, 10000, ..)
       noteRefineryLevel(f.refinery);  // FUN_00516e90 -> +0x164 / +0x168
       refreshRefinery(f.refinery);
       rememberRefinery(f.refinery);
@@ -349,7 +330,7 @@ void World::updateUnitFlights(float dt) {
       dropDevice("REFINERY_BOX_" + std::to_string(f.level), f.pos, d, 300.0f, 100.0f, 100,
                  250 * f.damage / 250);  // +0x28 = vtable +0x1B0(10000) * +0x210 / DAT_005d98e0[level]
     }
-    unitFlights_.erase(unitFlights_.begin() + long(i));
+    flights_.units.erase(flights_.units.begin() + long(i));
   }
 }
 
@@ -376,14 +357,14 @@ std::string World::useTorpedoTower() {
   // (FUN_00407b90: +0x24 / 10000 = durability 150, FUN_005598b0) = the damage points
   TowerFlight tf;
   tf.damage = (weaponDamage() / 10000) * 150 / 150;
-  if (netRefineries_) refineryNet_.push_back({0, ri, place, 1, tf.damage});  // 0x55 FUN_004acf40
+  if (netRefineries_) refineryLinks_.out.push_back({0, ri, place, 1, tf.damage});  // 0x55 FUN_004acf40
   cargo::remove(*player_, weapons::weaponBay(*player_, player_->activeWeapon));  // in_ECX[0x2c] = 1: used up
   tf.pos = launchPoint();
   tf.dir = launchHeading();
   tf.refinery = ri;
   tf.place = place;
-  if (!towerModel_) towerModel_ = model("object\\refinery\\tower\\weapon.ob");
-  towerFlights_.push_back(tf);
+  if (!flights_.towerModel) flights_.towerModel = model("object\\refinery\\tower\\weapon.ob");
+  flights_.towers.push_back(tf);
   return "";
 }
 

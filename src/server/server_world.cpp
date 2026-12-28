@@ -1,5 +1,6 @@
 // The server: animals, seabed objects, weapon effects, docking flights, city gates, launchers.
 #include "opensarac_version.h"
+#include "game/animal_bleeds.h"
 #include "game/animal_chase.h"
 #include "game/ram_sim.h"
 #include "server/server.h"
@@ -342,7 +343,8 @@ void Server::onAnimalKilled(Session& s, const std::vector<uint8_t>& data, int64_
 }
 
 // 0x35 / 0x2C / 0xBB: passed on to all by the original. Own (A264): the sender's station, near the animal, alive; 0x2C
-// only for a school, 0xBB only for a simple animal (no attacker, no school); the time is the server's
+// only for a school, 0xBB only for a simple animal (no attacker, no school); a bleed point of the model (A322); the
+// time is the server's
 void Server::onAnimalEvent(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {
   auto m = decodeAnimalEvent(data);
   if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed animal event");
@@ -357,6 +359,13 @@ void Server::onAnimalEvent(Session& s, const std::vector<uint8_t>& data, int64_t
   if ((m->kind == 1 && !ty.group) || (m->kind == 2 && (ty.group || ty.attack))) {
     ++refusedAnimals_;
     return;
+  }
+  if (m->kind == 0) {  // A322: the bleed point must be one of the animal model's points
+    const ObModel* ob = game_.animalOb(a->animals()[m->animal].type);
+    if (!ob || !bleedPointValid(m->value, ob->points.size())) {
+      ++refusedAnimals_;
+      return;
+    }
   }
   if (m->kind == 1) {  // A268: only with the own net out (stepInfo 0x0F), once per school
     const bool net = std::any_of(s.state.weapons.begin(), s.state.weapons.end(),

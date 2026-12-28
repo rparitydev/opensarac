@@ -45,7 +45,8 @@ cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSARAC_SANITIZE=ON  
 python3 -I tools/check_public.py src tests config CMakeLists.txt docs           # no original files
 ```
 - The self test lives in `tests/selftest/`: one file per area with a function `run…()` (called in order from `main.cpp`);
-  switches, helpers and all result variables are in `common.h`.
+  switches, helpers and all result variables are in `common.h`. Network sections with a server and scripted clients
+  use `NetRig` there (database, server on a free port, clients, `pump`).
 - Every test block is `if (section({"name"})) { … }`; conditions as `x = CK(a) && CK(b)` (a failing part is logged with
   its file and line). A new section needs a result variable (`common.h`) and an entry in `results[]` (`main.cpp`);
   sections without game data are listed in `tests/selftest_nodata.inc`; heavy sections can be assigned to a shard in

@@ -151,18 +151,18 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
     for (const Outpost& o : outposts_) {
       std::vector<int> idx;
       for (const OutpostPart& p : o.platforms) { idx.push_back(int(instances_.size())); put(p.box ? p.modelBox : p.model, p, true); }
-      outpostPlatformInst_.push_back(idx);
+      outpostLinks_.platformInst.push_back(idx);
       std::vector<int> gidx;
       for (const OutpostPart& g : o.guns) { gidx.push_back(int(instances_.size())); put(g.model, g, false); }  // FUN_0051c810
-      outpostGunInst_.push_back(gidx);
-      outpostBuildingInst_.push_back(int(instances_.size()));
+      outpostLinks_.gunInst.push_back(gidx);
+      outpostLinks_.buildingInst.push_back(int(instances_.size()));
       put(o.building.model, o.building, true);
       // FUN_0051b130: docking points +0x44 = object position + the local points turned by the building direction
       // only (+0x40, FUN_0051aec0: (x*dz + z*dx, y, z*dz - x*dx) >> 10); gate k = k-th stored facet (+0x3C count,
       // FUN_004258b0), normal from its first three world points like the cities (FUN_0051b730 / FUN_0051b210)
-      if (instances_.size() > size_t(outpostBuildingInst_.back())) {
-        Instance& in = instances_[size_t(outpostBuildingInst_.back())];
-        in.outpost = int(outpostBuildingInst_.size()) - 1;
+      if (instances_.size() > size_t(outpostLinks_.buildingInst.back())) {
+        Instance& in = instances_[size_t(outpostLinks_.buildingInst.back())];
+        in.outpost = int(outpostLinks_.buildingInst.size()) - 1;
         in.building = true;  // FUN_0051b0b0: +0x10 = 1
         const float fx = o.building.dirX / 1024.0f, fz = o.building.dirZ / 1024.0f;
         for (const auto& d : o.docking) {
@@ -208,7 +208,7 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
     for (const Refinery& r : refineries_.refineries) {
       const size_t before = instances_.size();
       place(refineries_.mainObject, float(r.x), float(r.z), r.dirX, r.dirZ);
-      refineryMainInst_.push_back(int(instances_.size()) - 1);
+      refineryLinks_.mainInst.push_back(int(instances_.size()) - 1);
       if (instances_.size() > before) instances_.back().mainRefinery = true;  // MAIN_REFINERY_DYNAMIC_FACETED_OBJECT
       // FUN_00513050: reference height +0x40 = max of the ground at the origin and 4 corners (local (x, z) (-514, 517),
       // (-514, -516), (515, -516), (512, 517)) + DAT_005d98d8 (2000); docking gates = centres of the 4 hexagons (sum of
@@ -230,7 +230,7 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
         RefineryLift lift;
         lift.top = int(refY);
         lift.raised = r.level() != 0;  // FUN_00516e90: FUN_00514300(FUN_00516ce0(0) != 0, ..)
-        refineryLift_.push_back(lift);
+        refineryLinks_.lift.push_back(lift);
       }
       refY += 2000.0f;
       std::array<Vec3, 4> g;
@@ -241,7 +241,7 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
         g[size_t(k)] = {wx, refY - 197.0f, wz};
       }
       (void)mi;
-      refineryGates_.push_back(g);
+      refineryLinks_.gates.push_back(g);
       std::vector<int> idx;
       for (const RefineryPlace& p : r.places) {  // empty slots / platforms without a tower (level 0)
         idx.push_back(int(instances_.size()));
@@ -250,12 +250,12 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
               float(p.x), float(p.z), r.dirX, r.dirZ);
         if (p.torpedo && instances_.size() > before) placePlatformLegs(instances_.back(), float(p.x), float(p.z), r.dirX, r.dirZ);
       }
-      refineryPlaceInst_.push_back(idx);
+      refineryLinks_.placeInst.push_back(idx);
     }
   }
   for (Instance& in : instances_)  // PermanentMoves of the world objects start at the load (locomotive, guns, towers)
     if (!in.moves) in.moves = newMoves(in.model);
-  for (int i = 0; i < int(refineryLift_.size()); ++i) applyRefineryLift(i, false);
+  for (int i = 0; i < int(refineryLinks_.lift.size()); ++i) applyRefineryLift(i, false);
   cam_.fovY = 0.9f;
   cam_.farZ = 60000;
   cam_.fogStart = 6000;
@@ -333,20 +333,9 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
     for (const AnimalType& a : animals_.types()) {
       const Model* am = model(a.model);
       animalModels_.push_back(am);
-      float r = 100;
-      if (am) {
-        const ObModel& b = am->ob;
-        r = std::max({float(b.maxX - b.minX), float(b.maxY - b.minY), float(b.maxZ - b.minZ)}) / 2;
-      }
-      animalRadius_.push_back(r);
+      animalGrid_.radius.push_back(AnimalGrid::radiusOf(am ? &am->ob : nullptr));
     }
-    animalSquares_.assign(32 * 32, {});
-    const float half = float(terrain_->width) * float(terrain_->cellSize) / 2;
-    for (int i = 0; i < int(animals_.animals().size()); ++i) {
-      const Animal& an = animals_.animals()[size_t(i)];
-      const int sx = std::clamp(int((an.cx + half) / 131072.0f), 0, 31), sz = std::clamp(int((an.cz + half) / 131072.0f), 0, 31);
-      animalSquares_[size_t(sx * 32 + sz)].push_back(i);
-    }
+    animalGrid_.build(animals_.animals(), float(terrain_->width) * float(terrain_->cellSize) / 2);
   }
   if (auto lines = loadTextLines(vfs, "CABIN\\BDISPLAY.TXT"))
     for (const std::string& l : *lines) {
@@ -362,7 +351,7 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
       char key[16] = {};
       int x, y, w, h;
       if (std::sscanf(l.c_str(), "%15s %d %d %d %d", key, &x, &y, &w, &h) == 5 && std::string(key) == "Display") {
-        sonX_ = x; sonY_ = y; sonW_ = w; sonH_ = h;
+        sonar_.left = x; sonar_.top = y; sonar_.width = w; sonar_.height = h;
       }
     }
   buildHarvestList();
@@ -382,7 +371,7 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
 void World::setView(View v) {
   if (v == View::Seraphim && view_ != View::Seraphim) updateCamera();  // free camera starts at the current view
   view_ = v;
-  particlesReset_ = true;  // FUN_00458b40: DAT_00643c84 = 1
+  ambient_.reset = true;  // FUN_00458b40: DAT_00643c84 = 1
   updateCamera();  // no-op for Seraphim
 }
 
@@ -575,18 +564,13 @@ int World::dockableOutpost() const {
 // (FUN_004bfcb0, +0x3CF bit) -> 111 / 115 / "%s %s" (110 "aus", city); otherwise dock (FUN_0051b210). 3000 ms.
 bool World::outpostRefused(int oi) {
   const int owner = sarac::outpostOwner(outposts_[size_t(oi)]);
-  std::string msg;
-  if (owner == 0) {
-    msg = catalog_.text(224) + "\n" + catalog_.text(213);
-  } else if (owner <= 4 && !inCapsule() && player_ &&
-             !((cargo::beaconCityMask(*player_, catalog_) >> (owner - 1)) & 1) && ((player_->banned >> (owner - 1)) & 1)) {
-    msg = catalog_.text(111) + "\n" + catalog_.text(115) + "\n" + catalog_.text(110) + " " + cityNameBySel(owner);
-  } else {
-    return false;
-  }
-  if (outpostWarned_ != oi || outpostWarnText_ != msg) { message_ = msg; messageMs_ = 3000; }  // once per approach
-  outpostWarned_ = oi;
-  outpostWarnText_ = msg;
+  const int beacons = player_ && owner >= 1 && owner <= 4 ? cargo::beaconCityMask(*player_, catalog_) : 0;
+  const int why = outpostRefusal(owner, inCapsule(), beacons, player_ ? player_->banned : 0);
+  if (why == 0) return false;
+  const std::string msg = why == 1 ? catalog_.text(224) + "\n" + catalog_.text(213)
+                                   : catalog_.text(111) + "\n" + catalog_.text(115) + "\n" + catalog_.text(110) + " " +
+                                         cityNameBySel(owner);
+  if (outpostLinks_.warnOnce(oi, msg)) { msg_.text = msg; msg_.ms = 3000; }
   return true;
 }
 
@@ -595,10 +579,10 @@ bool World::outpostRefused(int oi) {
 // re-orthonormalised by FUN_00553370, A129; dockTick); the gate opens (FUN_005349f0: frame 0 upwards, 200 ms per frame). When its last frame
 // is reached (FUN_004495e0 in FUN_00534aa0) DAT_006439c0 = 2 -> the city (FUN_00472530).
 bool World::startDockingIfPossible() {
-  if (!canDock()) { outpostWarned_ = -1; return false; }
+  if (!canDock()) { outpostLinks_.warned = -1; return false; }
   const DockState s = dockState();
   if (const int o = instances_[size_t(s.inst)].outpost; o >= 0 && outpostRefused(o)) return false;
-  outpostWarned_ = -1;
+  outpostLinks_.warned = -1;
   dock_ = DockRun{};
   dock_.inst = s.inst;
   dock_.gate = s.gate;
@@ -624,28 +608,8 @@ bool World::startDockingIfPossible() {
   while (dy > 3.14159265f) dy -= 6.2831853f;
   while (dy < -3.14159265f) dy += 6.2831853f;
   dock_.yaw1 = dock_.yaw0 + dy;
-  // FUN_00420630 (param_4 = player position): target = centre + n * (DockingCoord.z - 400) >> 10, y - 100;
-  // dpos = (target - pos) * 20 / 2500, ddir = -(dir + n) * 20 / 2500 (integers, towards zero)
-  {
-    const double cy = std::cos(sub_.yaw), sy = std::sin(sub_.yaw), cp = std::cos(sub_.pitch), sp = std::sin(sub_.pitch);
-    const double cr = std::cos(sub_.roll), sr = std::sin(sub_.roll);
-    const double f[3] = {sy * cp, sp, cy * cp}, r0[3] = {cy, 0, -sy}, u0[3] = {-sy * sp, cp, -cy * sp};
-    std::array<int, 3> n{};
-    if (s.gate >= 0) {
-      const Vec3 gn = in.gates[size_t(s.gate)].normal;
-      n = {int(std::lround(gn.x * 1024)), int(std::lround(gn.y * 1024)), int(std::lround(gn.z * 1024))};
-    } else {
-      n = {-int(std::lround(f[0] * 1024)), -int(std::lround(f[1] * 1024)), -int(std::lround(f[2] * 1024))};
-    }
-    const float p0[3] = {sub_.pos.x, sub_.pos.y, sub_.pos.z}, t0[3] = {dock_.to.x, dock_.to.y, dock_.to.z};
-    for (int k = 0; k < 3; ++k) {
-      dock_.pos[size_t(k)] = int(std::lround(p0[k]));
-      dock_.dpos[size_t(k)] = (int(std::lround(t0[k])) - dock_.pos[size_t(k)]) * 20 / 2500;
-      dock_.dir[size_t(k)] = int(std::lround(f[k] * 1024));
-      dock_.up[size_t(k)] = int(std::lround((u0[k] * cr + r0[k] * sr) * 1024));
-      dock_.ddir[size_t(k)] = -(dock_.dir[size_t(k)] + n[size_t(k)]) * 20 / 2500;
-    }
-  }
+  if (s.gate >= 0) dock_.plan(sub_.pos, sub_.yaw, sub_.pitch, sub_.roll, &in.gates[size_t(s.gate)].normal);
+  else dock_.plan(sub_.pos, sub_.yaw, sub_.pitch, sub_.roll, nullptr);
   for (int a = 0; a < int(SubAction::Count); ++a) sub_.setAction(SubAction(a), false);
   if (in.outpost < 0) towingPoints(in.city);
   return true;
@@ -656,14 +620,14 @@ bool World::startDockingIfPossible() {
 // 0x1B, the towed one's rank +0x2BF); online the server checks it (0x90).
 void World::towingPoints(int cityIndex) {
   static const int kSelId[] = {2, 3, 4, 1, 5, 6};  // world city index -> SEL_CITY id (FrontEnd::citySelId)
-  if (!player_ || !towing_ || combat_ || cityIndex < 0 || cityIndex >= 6) return;
+  if (!player_ || !tow_.towing || combat_ || cityIndex < 0 || cityIndex >= 6) return;
   const int sel = kSelId[cityIndex];
   for (const RemoteSubs::View& v : remote_) {
-    if (v.station != towing_ || v.city != sel) continue;
+    if (v.station != tow_.towing || v.city != sel) continue;
     bool war = false;
     for (int c = 1; c <= 6; ++c) war = war || atWar(c, sel);
-    lastTowPoints_ = war ? 0x1C : 0x1B;
-    awardPoints(player_->points, prizes_, lastTowPoints_, v.rank);
+    tow_.lastPoints = war ? 0x1C : 0x1B;
+    awardPoints(player_->points, prizes_, tow_.lastPoints, v.rank);
     return;
   }
 }
@@ -671,33 +635,11 @@ void World::towingPoints(int cityIndex) {
 void World::dockTick() {
   if (dock_.inst < 0 || dock_.done) return;
   const double t = clockMs_ - dock_.start;
-  // FUN_004b66a0 DAT_006439c0 == 1: one step per 20 ms tick (no collision - the branch returns before it)
-  auto cross = [](const std::array<int, 3>& a, const std::array<int, 3>& b) {  // FUN_00553370
-    const int x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - b[0] * a[1];
-    const int len = fx::length3(x, y, z);
-    if (len == 0) return std::array<int, 3>{0x400, 0, 0};
-    return std::array<int, 3>{fx::shiftDiv(x, 10, len), fx::shiftDiv(y, 10, len), fx::shiftDiv(z, 10, len)};
-  };
-  const int want = int(t / 20.0);
-  for (; dock_.ticks < want; ++dock_.ticks) {
-    for (int k = 0; k < 3; ++k) {
-      dock_.pos[size_t(k)] += dock_.dpos[size_t(k)];
-      dock_.dir[size_t(k)] += dock_.ddir[size_t(k)];
-    }
-    const std::array<int, 3> side = cross(dock_.up, dock_.dir);
-    dock_.up = cross(dock_.dir, side);
-    dock_.dir = cross(side, dock_.up);
-  }
+  dock_.advance(t);  // FUN_004b66a0 DAT_006439c0 == 1: one step per 20 ms tick
   sub_.pos = {float(dock_.pos[0]), float(dock_.pos[1]), float(dock_.pos[2])};
-  {  // angles of the integer frame (forward f, up u): yaw = atan2(f.x, f.z), pitch = asin(f.y), roll from u
-    const double fxv = dock_.dir[0], fyv = dock_.dir[1], fzv = dock_.dir[2];
-    const double yaw = std::atan2(fxv, fzv), pitch = std::atan2(fyv, std::hypot(fxv, fzv));
-    const double cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
-    const double r0[3] = {cy, 0, -sy}, u0[3] = {-sy * sp, cp, -cy * sp};
-    const double ur = dock_.up[0] * r0[0] + dock_.up[1] * r0[1] + dock_.up[2] * r0[2];
-    const double uu = dock_.up[0] * u0[0] + dock_.up[1] * u0[1] + dock_.up[2] * u0[2];
-    sub_.setAngles(float(yaw), float(pitch), float(std::atan2(ur, uu)));
-  }
+  float yaw = 0, pitch = 0, roll = 0;
+  dock_.angles(yaw, pitch, roll);
+  sub_.setAngles(yaw, pitch, roll);
   sub_.resetMotion();
   Instance& in = instances_[size_t(dock_.inst)];
   int frames = 1;
@@ -730,7 +672,7 @@ void World::leaveGate(int inst, int gate) {
 }
 
 void World::undock(int c) {
-  particlesReset_ = true;  // FUN_005321a0: view FUN_00458b40 and FUN_00532f40 -> FUN_00532e50 (DAT_00643c84 = 1)
+  ambient_.reset = true;  // FUN_005321a0: view FUN_00458b40 and FUN_00532f40 -> FUN_00532e50 (DAT_00643c84 = 1)
   // FUN_004c0ad0 (PlaceToDockingGate) -> FUN_00420630(.., 0): gate centre + normal * (DockingCoord.z + 1300), facing
   // along the normal; the gate closes (FUN_005349f0: from the last frame backwards)
   int inst = dock_.inst, gate = dock_.gate;

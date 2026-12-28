@@ -120,6 +120,7 @@ void blitCentered(Framebuffer& fb, const Image& img) {
 
 // ---- headless screenshot ----
 int App::shot() {
+  g_worldClockStart = 0;  // reproducible pictures: the animals' path clock starts at 0 as in the self test
   if (!shotAsset.empty()) {
     auto d = vfs->read(images[cur]);
     auto img = d ? decodeImage(images[cur], *d) : std::nullopt;

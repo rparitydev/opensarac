@@ -137,6 +137,20 @@ class Police {
   void netAttack(PoliceBoat& b, uint16_t remote, const Vec3& pos, const Vec3& dir, double timeMs);
   void netReturn(PoliceBoat& b, const Vec3& pos, const Vec3& dir, double timeMs);
   void netDestroyed(PoliceBoat& b, double timeMs, Vec3* wreck = nullptr);
+  // the boat `boat` (0..7) of the city `city` (1..4) as the messages number them; nullptr when out of range or
+  // the boats are not built
+  PoliceBoat* boatAt(int city, int boat);
+  // a server message about a boat (World::applyPoliceState) received at timeMs: kind 0 0x28 / 0x9B (FUN_004a4c90:
+  // only near its zone; target = the own station -> the own player), 1 0x29 / 2 0x2A (the own reports come back and are
+  // ignored, FUN_004a4e60 / FUN_004a4fc0; 1 only near its zone)
+  void netMessage(PoliceBoat& b, int kind, int state, uint16_t target, const Vec3& pos, const Vec3& dir, double timeMs,
+                  uint16_t ownStation, const Vec3& player);
+  // FUN_004a28a0: another SARAC's report that a boat attacks it - not a new boat, and the last net change more than
+  // 5000 ms ago or it attacks him already
+  void netEscort(PoliceBoat& b, uint16_t station, const Vec3& pos, const Vec3& dir, double timeMs);
+  // FUN_00470c00 (no towing, not docked; no wars in the single player): the cities whose boats attack the player -
+  // attacked them, or a foreign city (not homeSel 1..4) whose beacon the player does not carry and that banned him
+  static std::array<bool, 4> enemyCities(const std::array<bool, 4>& attacker, int homeSel, int beaconMask, int banned);
   // A293: the attack movement (FUN_0046f6b0) and the shot rule (FUN_0046fe20 / FUN_0046ff50: cone,
   // range, pause, aiming) of one boat, shared with the server, which runs the attacking boats itself
   void chase(PoliceBoat& b, const Vec3& player) {

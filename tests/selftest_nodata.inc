@@ -1,3 +1,3 @@
 // the self test sections that need no original game data (found with --probe-nodata, then reviewed)
 "coll", "scores", "face", "db", "transport", "protocol", "weaponCheat",
-"install", "version", "edition", "auth", "address", "versionNote", "seal", "deviceKeyFile", "screenSize", "screenBorders",
+"install", "version", "edition", "auth", "address", "versionNote", "seal", "deviceKeyFile", "screenSize", "screenBorders", "viewCameras", "messageBox", "transportShips", "flightStep", "weaponCopies", "sonarDisplay", "spriteEffects", "seaAmbient", "harvestList", "harvestBeam", "dockRun", "winchTow", "policeNet", "outpostLinks", "refineryLinks", "carcassPieces", "animalGrid", "blastRules", "torpedoSteps", "outpostLasers", "mineContact", "smokeTrails", "animalBleeds",

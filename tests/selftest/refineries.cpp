@@ -611,6 +611,34 @@ void runRefineries() {
       routeOk = CK(liftOk) && CK(ordered) && CK(last == 12) && CK(cruise == 22000) && CK(opened) && CK(!w.transportsActive()) && CK(savedOk);
       std::printf("transport route: last phase %d, cruise %d, gate %d\n", last, cruise, opened);
     }
+    // route fingerprint per destination city (position, heading and phase every tick; --verbose): compared before and
+    // after moving code, it must not change
+    {
+      Player pt;
+      World wt(*vfs);
+      wt.setPlayer(&pt);
+      for (int sel = 1; sel <= 6; ++sel) {
+        if (ri < 0 || !wt.startTransport(ri, wt.cityNameBySel(sel))) {
+          std::printf("transport track %d: not started\n", sel);
+          continue;
+        }
+        const int way = wt.transportWayMs(uint16_t(wt.transportTargetCode(0) - World::kTransportTarget));
+        uint64_t h = 1469598103934665603ull;
+        auto mix = [&](int64_t v) { h = (h ^ uint64_t(v)) * 1099511628211ull; };
+        int n = 0;
+        for (; n < 200000 && wt.transportsActive(); ++n) {
+          wt.debugTransportTick();
+          if (!wt.transportsActive()) break;
+          const Vec3 p = wt.transportPos(0);
+          mix(int64_t(p.x * 16));
+          mix(int64_t(p.y * 16));
+          mix(int64_t(p.z * 16));
+          mix(int64_t(wt.transportYaw(0) * 65536));
+          mix(wt.transportPhaseOf(0));
+        }
+        std::printf("transport track %d: way %d ms, %d ticks, %016llx\n", sel, way, n, (unsigned long long)h);
+      }
+    }
     std::printf("transport ship: started %d, model %d, arrived after %.1f s\n", tStarted, hasModel, tTicks * 0.02);
     // hits (A78): box test FUN_004b10c0 / FUN_004b0fd0, area FUN_00533320 (quarter <= 500 beyond the radius), damage
     // FUN_00552590 (600 points) -> FUN_00552d30: text 558 with the map square, ship gone
@@ -1008,6 +1036,20 @@ void runRefineries() {
       const float sx = d.x + nx * reach * 0.5f, sz = d.z + nz * reach * 0.5f;
       w.setPose(w.worldToCellX(sx), w.worldToCellZ(sz), d.y - w.groundHeight(sx, sz), std::atan2(-nx, -nz) * 57.2958f, 0);
     };
+    // fingerprint (--verbose): messages, boxes, saved states, docking and pose at each step
+    uint64_t fp = 1469598103934665603ull;
+    int netOut = 0, pendings = 0;
+    auto fmix = [&](int64_t x) { fp = (fp ^ uint64_t(x)) * 1099511628211ull; };
+    auto fstr = [&](const std::string& m) { for (const char c : m) fmix(c); fmix(-1); };
+    auto fsnap = [&](const std::string& m) {
+      fstr(m);
+      for (const OutpostPart& q : w.outposts()[0].platforms) fmix(q.box);
+      for (const auto& st : pl.outposts) { fmix(st.index); for (const int b : st.boxes) fmix(b); }
+      fmix(w.dockableOutpost());
+      fmix(w.boxFlightsActive());
+      const Vec3 sp = w.subPos();
+      fmix(int64_t(sp.x * 16)); fmix(int64_t(sp.y * 16)); fmix(int64_t(sp.z * 16));
+    };
     bool ok = box && o0.platforms.size() == 8 && !o0.docking.empty() && hasGate;
     int refusedDock = -2;
     std::string refusedMsg;
@@ -1015,6 +1057,12 @@ void runRefineries() {
       poseAtDock();
       refusedDock = w.startDockingIfPossible() ? 1 : -1;  // owner 0 -> 224/213
       refusedMsg = w.popMessage();
+      fsnap(refusedMsg);
+      for (int k = 0; k < 3; ++k) {  // once per approach: again only after leaving the reach
+        fmix(w.startDockingIfPossible());
+        fsnap(w.popMessage());
+        if (k == 1) { w.setPose(w.worldToCellX(gc.x + gn.x * 9000), w.worldToCellZ(gc.z + gn.z * 9000), 600, 0, 0); w.update(0.02f); fmix(w.startDockingIfPossible()); poseAtDock(); }
+      }
     }
     std::string last;
     int placed = 0;
@@ -1038,6 +1086,7 @@ void runRefineries() {
       const bool flying = w.boxFlightsActive() == 1 && w.outposts()[0].platforms[size_t(k)].box == 0 && fired.empty();
       for (int t = 0; t < 2000 && w.boxFlightsActive(); ++t) w.update(0.02f);
       if (std::string m = w.popMessage(); !m.empty()) last = m;
+      fsnap(fired + last);
       placed += flying && w.outposts()[0].platforms[size_t(k)].box == 2;
     }
     // FUN_0051da00: the platform is taken while the box flies -> the box drops as a device with its damage
@@ -1061,6 +1110,7 @@ void runRefineries() {
                 w.debugCarcassDamage(before) == 37 * 10000 && w.outposts()[0].platforms[0].box == 3 && w.popMessage().empty();
       std::printf("outpost box dropped: fired '%s' carcasses %d -> %d damage %d\n", fired.c_str(), before,
                   w.carcassCount(), w.debugCarcassDamage(before));
+      fsnap(fired);
       w.outpostsMutable()[0].platforms[0].box = 2;
     }
     int docked = -2, ticks = 0, after = -2;
@@ -1069,6 +1119,8 @@ void runRefineries() {
       pl.banned = 1 << 1;  // expelled from Gabriel (owner 2): 111 / 115 / "aus Gabriel"
       poseAtDock();
       bannedRefused = !w.startDockingIfPossible() && w.popMessage().find(cat.text(115)) != std::string::npos;
+      fmix(w.startDockingIfPossible());  // the same refusal again: no new message
+      fsnap(w.popMessage());
       pl.banned = 0;
       poseAtDock();
       if (w.startDockingIfPossible())  // glide through the gate (FUN_0051b210 like FUN_00420630)
@@ -1078,7 +1130,42 @@ void runRefineries() {
       after = w.dockableOutpost();
       const Vec3 p = w.subPos();
       leftInFront = (p.x - gc.x) * gn.x + (p.z - gc.z) * gn.z > 0;
+      fsnap(w.popMessage());
+      fmix(w.startDockingIfPossible());  // right after leaving: no refusal message (owner set, so it docks)
+      fsnap(w.popMessage());
+      w.undockOutpost(0);
+      fsnap(w.popMessage());
     }
+    if (ok) {  // online (A262): the launch request waits for the echo, a second one is not sent
+      w.setNetRefineries(true);
+      w.outpostsMutable()[0].platforms[1].box = 0;
+      cargo::place(pl, *box, -1, 2);
+      weapons::select(pl, cat, 1);
+      const OutpostPart& p = o0.platforms[1];
+      float ax = float(p.x - o0.building.x), az = float(p.z - o0.building.z);
+      const float al = std::hypot(ax, az);
+      if (al > 0) { ax /= al; az /= al; } else { ax = 0; az = -1; }
+      w.setPose(w.worldToCellX(float(p.x) + ax * 1600), w.worldToCellZ(float(p.z) + az * 1600), 600,
+                std::atan2(-ax, -az) * 57.2958f, 0);
+      w.update(0.02f);
+      if (!w.beamOn()) w.toggleBeam();
+      w.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
+      for (int k = 0; k < 2; ++k) {
+        fstr(w.fireKey());
+        fmix(w.outpostLaunchPending());
+        pendings += w.outpostLaunchPending();
+        for (const auto& m : w.takeOutpostNet()) { ++netOut; fmix(m.kind); fmix(m.outpost); fmix(m.platform); fmix(m.city); fmix(m.damage); }
+      }
+      w.outpostLaunch(0, 1, 2, true, false, {}, {});
+      fmix(w.outpostLaunchPending());
+      for (int t = 0; t < 2000 && w.boxFlightsActive(); ++t) w.update(0.02f);
+      for (const auto& m : w.takeOutpostNet()) { ++netOut; fmix(m.kind); fmix(m.outpost); fmix(m.platform); fmix(m.city); fmix(m.damage); }
+      fsnap(w.popMessage());
+      w.setNetRefineries(false);
+      w.outpostsMutable()[0].platforms[1].box = 2;  // online the server sets it (0x44)
+    }
+    if (gVerbose) std::printf("outpostDockTrack: online %d requests pending, %d messages, %016llx\n", pendings, netOut,
+                              (unsigned long long)fp);
     // FUN_0047a280 -> FUN_004f0d20: repair outpost (2) without upgrades, upgrade outpost (3) without repairs
     FrontEnd fe(*vfs);
     fe.enterOutpost(0, 2, 2);

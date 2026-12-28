@@ -133,7 +133,7 @@ void MineField::explode(size_t i, const std::vector<Ship>& ships) {
   }
   for (Entry& o : mines_) {  // the blast picture reaches 400 ms -> lying mines within 5000 cm (World: chainAt)
     const Vec3 d = o.m.pos - e.m.pos;
-    if (o.m.fixed && !o.chainMs && fx::length3(int(d.x), int(d.y), int(d.z)) < 5000) o.chainMs = 400;
+    if (o.m.fixed && !o.chainMs && fx::length3(int(d.x), int(d.y), int(d.z)) < kMineChainCm) o.chainMs = 400;
   }
   gone_.push_back({e.id, e.m.pos, true, e.m.damage});
   ++changes_;
@@ -163,7 +163,7 @@ void MineField::step(const std::vector<Ship>& ships, const AtWar& atWar) {
         const int tag = e.m.smart ? e.m.tag : -1;
         if (!mineHostile(tag, s.city, [&](int c, int t) { return atWar(e.ownerCity, c, t); })) continue;
         const int g = mineShipGap(b->data(), s.pos, s.yaw, s.pitch, s.roll, e.m.pos);
-        if (g >= 0 && g < 2000) { hit = true; break; }
+        if (mineTouches(g)) { hit = true; break; }
       }
       if (hit) { explode(i, ships); continue; }
     }
