@@ -233,10 +233,10 @@ void Server::applyOutpostDamage(int i, int k, int damage, Session* shooter, int6
   if (gone) {
     // the setter's income: offline (station 0) to his account in the database; online it is lost like the original
     if (!lost.station && lost.player && lost.income > 0) {
-      try {
-        players_.addAccount(lost.player, int32_t(std::min<int64_t>(lost.income, INT32_MAX)));
-      } catch (const db::Error&) {
-      }
+      const uint32_t setter = lost.player;
+      const int32_t income = int32_t(std::min<int64_t>(lost.income, INT32_MAX));
+      store("outpost income of player " + std::to_string(setter), Retry::Booking,
+            [this, setter, income] { players_.addAccount(setter, income); });
     }
     if (owner0 && st.home && owner0 != st.home) setWar(st.home, owner0, false);  // cease-fire
   }
@@ -293,11 +293,10 @@ bool Server::policeNear(const int32_t pos[3], int city) const {
 
 void Server::savePoliceBoats() {
   if (police_.changes() == policeSaved_) return;
-  try {
+  store("police boats", Retry::NoRetry, [this] {  // not saved: the counter stays behind, saved again later
     savePolice(db_, police_);
     policeSaved_ = police_.changes();
-  } catch (const db::Error&) {
-  }
+  });
 }
 
 net::PoliceBoatState Server::policeState(int city, int boat, uint8_t kind) const {

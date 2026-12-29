@@ -30,6 +30,9 @@ class LifeSupport {
   static constexpr double kJammerPerMin = 12.0;
   // advances whole 20 ms ticks; returns true while the state changed (fill levels)
   void update(ShipSystems& ship, const ShipClass& cls, const Input& in, float dt);
+  // the number of whole 20 ms ticks due after dt seconds (the accumulator keeps the rest); update() runs that many
+  // tick() calls - World uses it to run the tank leaks in the same ticks
+  int dueTicks(float dt);
   void tick(ShipSystems& ship, const ShipClass& cls, const Input& in);  // one 20 ms step
   static double energyPerMinute(const ShipClass& cls, const Input& in);
   int oxygenUnits(const ShipSystems& ship) const;

@@ -1,6 +1,8 @@
 // Self test: database, protocol, server, accounts, sub states, remote submarines
 #include "selftest/common.h"
 
+#include "server/args.h"
+
 void runServerBasics() {
   // server database: portable interface, SQLite backend, schema v1 after the original tables
   if (section({"db"})) {
@@ -223,7 +225,7 @@ void runServerBasics() {
     std::printf("editionData: %s; shield artifact '%s' (English '%s') %s\n", ch.describe().c_str(), shield.c_str(),
                 en.c_str(), editionDataOk ? "OK" : "FAIL");
   }
-  // I27: a refused version says who has to update - the text of 1.0.0 / 1.0.1 servers and of newer ones with the
+  // A306: a refused version says who has to update - the text of 1.0.0 / 1.0.1 servers and of newer ones with the
   // download page; addresses the player would read are only plain https ones
   if (section({"versionNote"})) {
     using namespace sarac::net;
@@ -332,6 +334,97 @@ void runServerBasics() {
   }
   // server: configuration, login rules (version, full, name in use, database), time service, logout
   // saving, login timeout, shutdown - server and clients in one process over UDP on localhost
+  // the server's command line and its save intervals take only valid numbers: anything else stops the start with a
+  // message instead of becoming another value (--port 70000 was 4464, "abc" 0 or one second)
+  if (section({"serverArgs"})) {
+    using namespace sarac::server;
+    struct Parsed { bool ok; Config cfg; ServerArgs args; std::string err; };
+    const auto parse = [](std::vector<std::string> line) {
+      Parsed p{false, {}, {}, {}};
+      p.ok = parseServerArgs(line, p.cfg, p.args, &p.err);
+      return p;
+    };
+    const Parsed good = parse({"--port", "4465", "--mode", "10", "--db", "sqlite::memory:", "--data", "game"});
+    const bool goodOk = CK(good.ok) && CK(good.cfg.port == 4465) && CK(good.cfg.gameMode == 10) &&
+                        CK(good.cfg.database == "sqlite::memory:") && CK(good.args.dataDir == "game");
+    bool badRefused = true;
+    for (const auto& [option, value] : std::vector<std::pair<std::string, std::string>>{
+             {"--port", "70000"}, {"--port", "0"}, {"--port", "abc"}, {"--port", "44x"}, {"--mode", "x"},
+             {"--mode", "256"}, {"--mode", "-1"}}) {
+      const Parsed bad = parse({option, value});
+      badRefused = badRefused && CK(!bad.ok) && CK(!bad.args.usage) && CK(bad.err.find(option) != std::string::npos);
+    }
+    const Parsed version = parse({"--version", "--bogus"});
+    const Parsed unknown = parse({"--bogus"});
+    const Parsed incomplete = parse({"--port"});
+    const bool otherOk = CK(version.ok && version.args.version) && CK(!unknown.ok && unknown.args.usage) &&
+                         CK(!incomplete.ok && incomplete.args.usage);
+    Config saves;
+    std::string err;
+    const bool savesOk = CK(parseConfig("EconomySaveSeconds = 30\nMineSaveSeconds = 45\n", saves, &err)) &&
+                         CK(saves.economySaveSeconds == 30 && saves.mineSaveSeconds == 45);
+    bool savesRefused = true;
+    for (const char* key : {"EconomySaveSeconds", "MineSaveSeconds"})
+      for (const char* value : {"0", "abc", "1e9", "86401"}) {
+        Config c;
+        savesRefused = savesRefused && CK(!parseConfig(std::string(key) + " = " + value + "\n", c, &err));
+      }
+    serverArgsOk = goodOk && badRefused && otherOk && savesOk && savesRefused;
+  }
+  // A323: a database that refuses writes (disk full, locked) loses nothing - the refinery bonus (a booking) and a
+  // refinery's state are counted, logged and written once the database takes writes again, also across a restart
+  if (section({"dbWriteFail"})) {
+    using namespace sarac::server;
+    NetRig rig(0);
+    Config cfg;
+    std::vector<std::string> log;
+    bool bookedOnce = false, stateOnce = false, waitedWhileRefused = false, doneLater = false, keptAfterRestart = false;
+    int bonusWrites = 0, refineryWrites = 0;
+    size_t waitingWhileRefused = 0, rowsBefore = 0, rowsRefused = 0, rowsLater = 0, rowsAfterRestart = 0;
+    std::string netError;
+    const bool networking = sarac::net::initNetworking(&netError);
+    if (networking && rig.start(cfg, 36500)) {
+      rig.srv->setLog([&](const std::string& line) { log.push_back(line); });
+      sarac::db::Connection& db = *rig.db;
+      const auto bonusRows = [&] { return loadRefineryBonus(db).size(); };
+      const auto logged = [&](const std::string& part) {
+        return int(std::count_if(log.begin(), log.end(), [&](const std::string& l) { return l.find(part) != std::string::npos; }));
+      };
+      rowsBefore = bonusRows();
+      db.exec("PRAGMA query_only = ON");  // from here the database refuses every write
+      rig.srv->debugRefineryBonus(rig.wall);  // a booking: the bonus rows of the four cities
+      rig.srv->debugSaveRefinery(0);          // a state, twice: one waiting write for it
+      rig.srv->debugSaveRefinery(0);
+      bonusWrites = logged("refinery bonus not written");
+      refineryWrites = logged("refinery 0 not written");
+      waitingWhileRefused = rig.srv->pendingWrites();
+      rig.step = 1000;  // the retries run every 5 s
+      rig.pump([] { return false; }, 12);
+      rowsRefused = bonusRows();
+      waitedWhileRefused = CK(rig.srv->pendingWrites() == waitingWhileRefused) && CK(rowsRefused == rowsBefore);
+      db.exec("PRAGMA query_only = OFF");
+      rig.pump([&] { return rig.srv->pendingWrites() == 0; }, 12);
+      rowsLater = bonusRows();
+      doneLater = CK(rig.srv->pendingWrites() == 0) && CK(rowsLater == rowsBefore + 4) && CK(logged("delayed writes done") >= 1);
+      rig.pump([] { return false; }, 12);  // nothing is written twice
+      bookedOnce = CK(bonusRows() == rowsLater);
+      stateOnce = CK(waitingWhileRefused == 2);  // the bonus and refinery 0 (the second save replaced the first)
+      rig.srv->stop(rig.wall);
+      rig.srv.reset();
+      rig.stp = sarac::net::createTransport();
+      rig.srv = std::make_unique<Server>(cfg, db, *rig.stp);
+      rowsAfterRestart = rig.srv->start(rig.wall + 10, nullptr) ? bonusRows() : 0;
+      keptAfterRestart = CK(rowsAfterRestart == rowsLater);
+    }
+    rig.srv.reset();  // the server and its transport before the network library
+    rig.stp.reset();
+    if (networking) sarac::net::shutdownNetworking();
+    std::printf("dbWriteFail: refused bonus %d, refinery %d, waiting %zu; bonus rows %zu -> %zu refused -> %zu later, "
+                "%zu after a restart\n", bonusWrites, refineryWrites, waitingWhileRefused, rowsBefore, rowsRefused,
+                rowsLater, rowsAfterRestart);
+    dbWriteFailOk = CK(bonusWrites == 1) && CK(refineryWrites == 2) && stateOnce && waitedWhileRefused && doneLater &&
+                    bookedOnce && keptAfterRestart;
+  }
   if (section({"server"})) {
     using namespace sarac::net;
     using namespace sarac::server;
@@ -424,7 +517,7 @@ void runServerBasics() {
           old.version = 99;
           auto rv = raw(encode(old));
           version = rv && rv->reason == RejectReason::Version;
-          {  // I27: the answer names the server's protocol, version and download page
+          {  // A306: the answer names the server's protocol, version and download page
             const auto vr = rv ? parseVersionReject(rv->text) : std::nullopt;
             version = CK(version) && CK(vr && vr->protocol == kProtocolVersion && vr->program == OPENSARAC_VERSION &&
                                         vr->download == cfg.downloadUrl && !cfg.downloadUrl.empty());

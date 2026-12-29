@@ -144,8 +144,8 @@ void v10(Connection& c) {
 }
 
 // Version 11: the refinery's own name (REFINERY, the original server) and upgrade prices,
-// the torpedo towers' shots left and level mask ( records; -1 = stored before: a full tower) and the refinery
-// bonus of the cities per calculation (CITIES ring of 180 days, the original server).
+// the torpedo towers' shots left and level mask (in the refinery place records; -1 = stored before: a full tower) and
+// the refinery bonus of the cities per calculation (CITIES ring of 180 days, the original server).
 void v11(Connection& c) {
   const std::string I = c.typeName(ColumnType::Integer), B = c.typeName(ColumnType::BigInt), T = c.typeName(ColumnType::Text);
   c.exec("ALTER TABLE Refineries ADD COLUMN Name " + T + " NOT NULL DEFAULT ''");

@@ -30,7 +30,6 @@ float len2(float x, float z) { return std::sqrt(x * x + z * z); }
 
 
 namespace {
-using I3 = std::array<int, 3>;
 constexpr int kTurnFull = 0x7D000 / 50;   // DAT_006396f4: 180-degree turn (512 / 50 per second) = 10240 ms
 constexpr int kRate = 50;                 // DAT_005b7540 / DAT_005b7578 (1024ths of a turn per second)
 constexpr int kWait = 2000;               // DAT_005b75a0: new boat waits at the first docking point

@@ -4,6 +4,7 @@
 Built-in checks (always):
   - original game files: 'All in one!' containers, Windows executables (MZ/PE), MIDI files
   - non-English documentation is reported with --lang (umlauts / common German words in *.md)
+  - broken comment sentences in C/C++ (a word cut out after an opening bracket: "( = 3)", "( ring)", "its - heavy")
 
 Private patterns (only on the developer's machine; the files are never exported):
   - every line of the pattern file (default: re/public_check_patterns.txt) is a regular expression
@@ -19,6 +20,8 @@ import sys
 
 TEXT_EXT = {'.h', '.hpp', '.c', '.cc', '.cpp', '.inc', '.txt', '.md', '.cfg', '.py', '.sh', '.cmake', '.json', '.yml',
             '.yaml', '.toml', '.in', ''}
+CODE_EXT = {'.h', '.hpp', '.c', '.cc', '.cpp', '.inc'}
+COMMENT_RESIDUE = re.compile(r'\( [=a-z0-9+]|\bits - [a-z]')
 GERMAN = re.compile(r'[äöüÄÖÜß]|\b(und|der|die|das|nicht|mit|für|wird|eine?n?|auch|oder|wenn|bei)\b')
 
 
@@ -96,6 +99,11 @@ def main():
                 m = rx.search(line)
                 if m:
                     hit(kind, f'{f}:{n}: {m.group(0)}')
+            comment = line.find('//')
+            if comment >= 0 and os.path.splitext(f)[1].lower() in CODE_EXT:
+                m = COMMENT_RESIDUE.search(line, comment)
+                if m:
+                    hit('broken comment', f'{f}:{n}: {m.group(0)}')
             if a.lang and f.endswith('.md') and GERMAN.search(line):
                 hit('german text', f'{f}:{n}')
     for kind, where in sorted(found.items()):

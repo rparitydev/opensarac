@@ -1392,4 +1392,39 @@ void runShipCity() {
     std::printf("klp damage: good %d, tank %d cargo %d, leak %d units in 20 s, tank repair %d, broken launcher damage %d range %d\n",
                 goodD, tankD, cargoD, lost, price, sh.damage, sh.range);
   }
+  // A damaged tank leaks once per 20-ms player tick, together with the consumption (FUN_004b66a0: FUN_004b65d0, then
+  // FUN_00415f30 -> FUN_0042c980 / FUN_0042ccc0) - the same over two seconds at any frame rate.
+  if (section({"leakRate"})) {
+    FrontEnd fe(*vfs);
+    fe.newPlayer();
+    fe.installStartTanks();
+    Player& p = fe.player;
+    World w(*vfs);
+    w.setCargo(&p.cargo);
+    w.setPlayer(&p);
+    w.setShip(&p.ship);
+    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    ShipSystems::Tank* tank = nullptr;
+    for (int sl = 0; sl < int(p.ship.slots().size()); ++sl)
+      if (p.ship.tank(sl) && p.ship.tank(sl)->kind == 0) tank = p.ship.tank(sl);
+    // 95 % damage: (95 - 80) * 95 * 20 / 60000 * 0.01 = 0.00475 units per tick; 100 ticks stay below one unit
+    const double perTick = 15.0 * 95.0 * 20.0 / 60000.0 * 0.01;
+    struct Run { int framesPerSecond; double ticks; };
+    std::vector<Run> runs;
+    if (tank) {
+      tank->damage = tank->maxDamage * 95 / 100;
+      for (int framesPerSecond : {10, 30, 50, 60, 144}) {
+        tank->leak = 0;
+        const int fill = tank->fill;
+        for (int frame = 0; frame < 2 * framesPerSecond; ++frame) w.update(1.0f / float(framesPerSecond));
+        runs.push_back({framesPerSecond, tank->fill == fill ? tank->leak / perTick : -1.0});
+      }
+    }
+    bool everyRate = runs.size() == 5;
+    for (const Run& run : runs) {
+      everyRate = everyRate && CK(run.ticks >= 99 - 1e-6) && CK(run.ticks <= 101 + 1e-6);
+      std::printf("leak rate: %3d frames/s -> %.2f leak ticks in 2 s (expected 100)\n", run.framesPerSecond, run.ticks);
+    }
+    leakRateOk = CK(tank != nullptr) && everyRate;
+  }
 }

@@ -447,7 +447,7 @@ inline bool soakCheater(server::Server& srv, uint16_t port, uint8_t gameMode, in
   st.flags = SubState::Engine | SubState::Teleported;  // she appears (the first report)
   c.setOwnState(st);
   const uint16_t me = c.welcome().station;
-  // I23: with the start place check she is sent back to a gate of her start city and goes on from there
+  // A307: with the start place check she is sent back to a gate of her start city and goes on from there
   bool start = true;
   if (srv.config().checkStartPlace) {
     const int s0 = srv.refusedStarts();
@@ -790,6 +790,7 @@ inline bool infoOk = false, mapOk = false, playerInfoOk = false, sonarOk = false
 inline bool meetOk = false, armorOk = false, upgradeOk = false, cargoOk = false, tradeOk = false, tradeScreenOk = false;
 inline bool cityPricesOk = false, cityMissionsOk = false, salaryOk = false, scoresOk = false, refineryServerOk = false, accountOk = false;
 inline bool refillOk = false, lifeOk = false, weaponsOk = false, weaponUpOk = false, emitterOk = false, guidedOk = false;
+inline bool leakRateOk = false, serverArgsOk = false, dbWriteFailOk = false;
 inline bool klpOk = false, hudOk = false, torpOk = false, minesOk = false, netOk = false, animalsOk = false;
 inline bool huntOk = false, attackOk = false, faceOk = false, movesOk = false, conesOk = false, fishOk = false;
 inline bool refOk = false, refDockOk = false, refEcoOk = false, refTradeOk = false, refCustOk = false, towerOk = false;

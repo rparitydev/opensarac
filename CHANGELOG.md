@@ -5,7 +5,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.0.4] – 2026-12-28
+## [1.0.4] – 2026-12-29
 
 ### Fixed
 - A bleed reported by another player with a point that the animal's model does not have no longer makes the client
@@ -13,8 +13,20 @@ follow [Semantic Versioning](https://semver.org/).
 - The image viewer (`--viewer`) showed no images and the screenshot mode with `--asset` crashed (since 1.0.3).
 - Explosions, clouds and the other animated sprites of the sea lasted one tick (20 ms) longer than in the original, and
   some frames changed one tick late: their clock now counts whole milliseconds like the original.
+- Damaged oxygen and energy containers leaked faster than in the original at frame rates other than 50 per second
+  (20 % faster at 30 and 60 frames per second, almost three times as fast at 144): the leak now runs in the same
+  20-ms ticks as the consumption.
+- Numbers on the command line and in the server's configuration are checked: `sarac_server --port 70000` used port
+  4464 and `--port abc` port 0, `EconomySaveSeconds` and `MineSaveSeconds` turned any text into one second, and the
+  client's numeric options took any text as 0. Such values now stop the start with a message naming the option and
+  its range.
+- The server no longer loses credits, a refinery's state or the refinery bonus without a trace when the database
+  refuses a write (disk full, locked file): such writes are counted, logged and done again once the database takes
+  them (A323).
 
 ### Changed
+- The screenshot mode (`--shot` with `--fire`, `--capsule`, `--debris`, `--sim` and the other timed options) counts its
+  simulated time in whole ticks and runs exactly the given time; before it often ran one tick (20 ms) longer.
 - Code structure: the world (`World`) is broken into subsystems with their own state. Each was secured by a test of
   its behaviour before the move and has a test of its own that runs without game data; the game behaves the same.
   - Shared services: the world hands its clock, texts, messages, sound, submarine, terrain and objects to subsystems

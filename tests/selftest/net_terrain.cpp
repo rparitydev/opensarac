@@ -342,7 +342,7 @@ void runNetTerrain() {
         pump([&] { return !answers(0, ma).empty(); }, 2000);
         const auto a0 = answers(0, ma);
         const bool none = a0.size() == 1 && a0[0].last && a0[0].total == 0 && a0[0].pos.empty();
-        // I23: the first report after the login must be the exit of the gate the server chose in the own city: the
+        // A307: the first report after the login must be the exit of the gate the server chose in the own city: the
         // world's start place beside Gabriel is refused (corrected to a gate of the home city), so is another gate
         bool startPlace = false;
         {
@@ -384,7 +384,7 @@ void runNetTerrain() {
           const SubState janus = at(w.subPos());
           now += 2000;
           const bool direct = pump([&] { A.setOwnState(janus); return is(janus); }, 10000) && ada.exitSel == 0;
-          // a jump near the city that is no gate's exit is not a city exit (I23): the jump is refused (the speed check
+          // a jump near the city that is no gate's exit is not a city exit (A307): the jump is refused (the speed check
           // then decides about the way); first the answer to the last jump report clears the client's jump bit
           pump([] { return false; }, 300);
           SubState inside = janus;

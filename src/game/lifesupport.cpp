@@ -52,12 +52,18 @@ void LifeSupport::tick(ShipSystems& ship, const ShipClass& cls, const Input& in)
   // leaking of damaged containers (FUN_0042c980 / FUN_0042ccc0, > 80 % damage) - tanks take no damage yet
 }
 
-void LifeSupport::update(ShipSystems& ship, const ShipClass& cls, const Input& in, float dt) {
+int LifeSupport::dueTicks(float dt) {
+  int ticks = 0;
   tickAcc_ += dt;
   while (tickAcc_ >= 0.02f) {
     tickAcc_ -= 0.02f;
-    tick(ship, cls, in);
+    ++ticks;
   }
+  return ticks;
+}
+
+void LifeSupport::update(ShipSystems& ship, const ShipClass& cls, const Input& in, float dt) {
+  for (int ticks = dueTicks(dt); ticks > 0; --ticks) tick(ship, cls, in);
 }
 
 int LifeSupport::oxygenUnits(const ShipSystems& ship) const {

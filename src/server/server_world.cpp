@@ -47,11 +47,10 @@ bool Server::animalNear(const int32_t pos[3], int id) const {
 
 void Server::saveAnimalBoard(int64_t nowMs) {
   if (animals_.changes() == animalsSaved_) return;
-  try {
+  store("animals", Retry::NoRetry, [this, nowMs] {  // not saved: the counter stays behind, saved again later
     saveAnimals(db_, animals_, nowMs, int64_t{animalRules_.forgetSeconds} * 1000);
     animalsSaved_ = animals_.changes();
-  } catch (const db::Error&) {
-  }
+  });
 }
 
 // 0x12: station <= 299; the animal busy (an attacker, or its last attack / kill younger than 255 s)
@@ -416,11 +415,10 @@ int64_t Server::restoreSeconds(int itemId) const {
 
 void Server::saveTakenObjects() {
   if (taken_.changes() == takenSaved_) return;
-  try {
+  store("taken objects", Retry::NoRetry, [this] {  // not saved: the counter stays behind, saved again later
     saveTaken(db_, taken_);
     takenSaved_ = taken_.changes();
-  } catch (const db::Error&) {
-  }
+  });
 }
 
 // 0x36: the changes of the 61 cells around the position as 0x19 (and every 2.5 s with the coordinates).
@@ -567,7 +565,7 @@ void Server::onCitySaracs(Session& s, const std::vector<uint8_t>& data, int64_t 
   }
   part.last = true;
   part.total = total;
-  // **own addition** A307 (I23): the server draws the gate with the client's rule (World::exitGateChoices) and checks the exit there
+  // **own addition** A307: the server draws the gate with the client's rule (World::exitGateChoices) and checks the exit there
   std::vector<Vec3> others;
   for (const auto& [c, o] : sessions_)
     if (&o != &s && o.loggedIn && o.hasState && !o.destroyed && !o.inCity && nearCityAt(o.state.pos, m->city))

@@ -1,4 +1,4 @@
-// The setup at the first start (I13, A311): no usable game folder - the player picks it in a folder dialog
+// The setup at the first start (A311): no usable game folder - the player picks it in a folder dialog
 #pragma once
 
 #include <filesystem>

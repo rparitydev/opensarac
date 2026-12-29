@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "core/game_install.h"
 #include "core/vfs.h"
@@ -18,6 +19,7 @@
 #include "opensarac_version.h"
 #include "net/transport.h"
 #include "server/accounts.h"
+#include "server/args.h"
 #include "server/db/schema.h"
 #include "server/server.h"
 
@@ -29,36 +31,23 @@ void onSignal(int) { gStop = true; }
 int main(int argc, char** argv) {
   using namespace sarac;
   server::Config cfg;
-  std::string err, dataArg, resetName;
-  for (int i = 1; i < argc; ++i) {
-    const std::string a = argv[i];
-    const bool more = i + 1 < argc;
-    if (a == "--version") {
-      std::printf("sarac_server (OpenSARAC) %s, protocol %u\n", OPENSARAC_VERSION, unsigned(net::kProtocolVersion));
-      return 0;
-    }
-    if (a == "--config" && more) {
-      if (!server::loadConfig(argv[++i], cfg, &err)) {
-        std::fprintf(stderr, "config: %s\n", err.c_str());
-        return 2;
-      }
-    } else if (a == "--data" && more) {
-      dataArg = argv[++i];
-    } else if (a == "--port" && more) {
-      cfg.port = static_cast<uint16_t>(std::atoi(argv[++i]));
-    } else if (a == "--db" && more) {
-      cfg.database = argv[++i];
-    } else if (a == "--reset-password" && more) {
-      resetName = argv[++i];
-    } else if (a == "--mode" && more) {
-      cfg.gameMode = std::atoi(argv[++i]);
-    } else {
+  server::ServerArgs args;
+  std::string err;
+  if (!server::parseServerArgs(std::vector<std::string>(argv + 1, argv + argc), cfg, args, &err)) {
+    if (args.usage)
       std::fprintf(stderr, "usage: %s [--version] [--config <file>] [--data <game dir>] [--port <n>] [--db <url>] [--mode <game mode>]\n"
                            "       %s [--config <file>] [--db <url>] --reset-password <agent>\n",
                    argv[0], argv[0]);
-      return 2;
-    }
+    else
+      std::fprintf(stderr, "%s\n", err.c_str());
+    return 2;
   }
+  if (args.version) {
+    std::printf("sarac_server (OpenSARAC) %s, protocol %u\n", OPENSARAC_VERSION, unsigned(net::kProtocolVersion));
+    return 0;
+  }
+  const std::string& dataArg = args.dataDir;
+  const std::string& resetName = args.resetPassword;
   if (!resetName.empty()) {  // A303: works while the server runs, too (it reads the account at every login)
     try {
       auto db = db::open(cfg.database);
@@ -113,6 +102,10 @@ int main(int argc, char** argv) {
     auto db = db::open(cfg.database);
     auto transport = net::createTransport();
     server::Server srv(cfg, *db, *transport);
+    srv.setLog([](const std::string& line) {  // A323: failed database writes
+      std::fprintf(stderr, "%s\n", line.c_str());
+      std::fflush(stderr);
+    });
     if (!srv.start(std::time(nullptr), &err)) {
       std::fprintf(stderr, "start: %s\n", err.c_str());
       rc = 1;

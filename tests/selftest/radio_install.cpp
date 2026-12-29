@@ -1264,7 +1264,7 @@ void runRadioInstall() {
     const std::string stored = slurp(oc);
     o = install::chooseOnline("", "Bea", true, oc);
     onlineOk = onlineOk && CK(o.server.empty() && slurp(oc) == stored) && CK(stored == "Server = two:5\nName = Ada\n");
-    // I13 / A311: the setup finds the game in the picked folder or below it and stores it
+    // A311: the setup finds the game in the picked folder or below it and stores it
     bool setupOk = true;
     {
       const fs::path root = tmp / "picked";

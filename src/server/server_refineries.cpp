@@ -78,10 +78,7 @@ void Server::sendRefineries(Session& s, int64_t wallSeconds) {
 }
 
 void Server::refineryChanged(int r, int64_t wallSeconds) {
-  try {
-    saveRefineries(db_, refineries_, r);
-  } catch (const db::Error&) {
-  }
+  saveRefineryNow(r);
   // 0x51 / 0x54 to all (the original server); the owner bit is per receiver
   for (auto& [c, o] : sessions_)
     if (o.loggedIn && !o.closing) t_.send(o.conn, encode(refineryState(r, o.player.index, wallSeconds)), Delivery::Reliable);
@@ -241,11 +238,12 @@ void Server::applyRefineryDamage(int r, int k, int damage, int64_t nowMs, int64_
         saveCargo(o);
       }
     if (!online && lost.account > 0) {
-      try {
-        if (auto rec = players_.byIndex(lost.player))
-          players_.updateCargo(rec->index, rec->account + int(std::min<int64_t>(lost.account, 0x7FFFFFFF)), rec->cargoSpace);
-      } catch (const db::Error&) {
-      }
+      const uint32_t owner = lost.player;
+      const int amount = int(std::min<int64_t>(lost.account, 0x7FFFFFFF));
+      store("refinery account for player " + std::to_string(owner), Retry::Booking, [this, owner, amount] {
+        if (auto rec = players_.byIndex(owner))  // read when it is written: the amount is added exactly once
+          players_.updateCargo(rec->index, rec->account + amount, rec->cargoSpace);
+      });
     }
     // CITY -= 1, then the test with the refinery still counted as active (the original server comes later)
     supremacy(lost.city, refineries_.activeCount() + 1, false);
@@ -365,7 +363,7 @@ void Server::onRefineryOwnerAction(Session& s, const std::vector<uint8_t>& data,
   auto m = decodeRefineryOwnerAction(data);
   if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery owner action");
   const int r = m->refinery;
-  // the original server: only the owner ( station == sender); own (A255): the sale
+  // the original server: only the owner (the owner's station is the sender's); own (A255): the sale
   // with the client's rule canSellToCity (level > 3, a city of the refinery's OwnCity mask = the home city), the price
   // (cityPrice) and the refinery account booked on the server's credits
   bool ok = !cfg_.combat() && s.started && r < refineries_.count() && !refineries_.owner(r).cityOwned &&
@@ -388,10 +386,7 @@ void Server::onRefineryOwnerAction(Session& s, const std::vector<uint8_t>& data,
   if (m->action == 2) {  // automatic production on / off
     refineries_.setAutoProduction(r, m->value != 0);
     autoProduce(r);
-    try {
-      saveRefineries(db_, refineries_, r);
-    } catch (const db::Error&) {
-    }
+    saveRefineryNow(r);
     sendStock(s, r);
     sendSellInfo(r);
     return;
@@ -429,10 +424,7 @@ void Server::onRefineryPost(Session& s, const std::vector<uint8_t>& data, int64_
   }
   s.lastPostMs = nowMs;
   refineries_.addNote(r, {wallSeconds, s.player.name.substr(0, 32), text}, refRules_.mailboxLines);
-  try {
-    saveRefineries(db_, refineries_, r);
-  } catch (const db::Error&) {
-  }
+  saveRefineryNow(r);
   for (auto& [c, o] : sessions_)  // the owner's open mailbox (0x63, like the original's event 0x30)
     if (o.loggedIn && o.player.index == refineries_.owner(r).player && refineries_.owner(r).player) sendMailbox(o, r);
 }
@@ -553,10 +545,7 @@ void Server::onRefineryRegulators(Session& s, const std::vector<uint8_t>& data) 
     return;
   }
   refineries_.setRegulators(r, {m->regulators[0], m->regulators[1], m->regulators[2], m->regulators[3]});
-  try {
-    saveRefineries(db_, refineries_, r);
-  } catch (const db::Error&) {
-  }
+  saveRefineryNow(r);
   sendSellInfo(r);
 }
 
@@ -663,10 +652,7 @@ void Server::onRefineryGoods(Session& s, const std::vector<uint8_t>& data, int64
   s.player.account = p.credits;
   saveCargo(s);
   if (m->op == 0 || m->op == 3 || m->op == 6) autoProduce(r);  // the original server after Put / TakeOne
-  try {
-    saveRefineries(db_, refineries_, r);
-  } catch (const db::Error&) {
-  }
+  saveRefineryNow(r);
   // the answer to the sender and the owner (the original server), 0x5E to the visitors
   for (auto& [c, v] : sessions_)
     if (v.loggedIn && !v.closing && !o.cityOwned && o.player && v.player.index == o.player) sendStock(v, r);
@@ -713,10 +699,7 @@ void Server::onRefineryQueue(Session& s, const std::vector<uint8_t>& data) {
   }
   refineries_.stock(r).queue = std::move(queue);
   autoProduce(r);
-  try {
-    saveRefineries(db_, refineries_, r);
-  } catch (const db::Error&) {
-  }
+  saveRefineryNow(r);
   sendStock(s, r);
   sendSellInfo(r);
 }
@@ -751,10 +734,7 @@ void Server::onUpgradeLicence(Session& s, const std::vector<uint8_t>& data) {
   s.player.account -= int(price);
   if (added) saveCargo(s);
   s.player.upgradeLicense = m->bits;
-  try {
-    players_.update(s.player);
-  } catch (const db::Error&) {
-  }
+  savePlayerNow(s.player.index);
 }
 
 void Server::onCamera(Session& s, const std::vector<uint8_t>& data, int64_t wallSeconds) {
@@ -791,10 +771,8 @@ void Server::onCamera(Session& s, const std::vector<uint8_t>& data, int64_t wall
     ++refusedCameras_;
     return;
   }
-  try {
-    saveCameras(db_, s.player.index, list);
-  } catch (const db::Error&) {
-  }
+  store("cameras of player " + std::to_string(s.player.index), Retry::LatestState,
+        [this, index = s.player.index, list] { saveCameras(db_, index, list); });
 }
 
 }  // namespace sarac::server

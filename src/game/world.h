@@ -942,7 +942,7 @@ class World {
   void backgroundTick(float elapsedSeconds);
   void releaseInputs();  // FUN_0043eb80 (DAT_00643ce0..e8 = 0) when the sea frame is left
   void draw(uint16_t* fb);                // 640x480 RGB565: drawScene(fb, 640, 480) + drawOverlays(fb)
-  // I9 / A314: the 3D scene alone at W x H (Hor+: the vertical view of 640x480, wider screens see more to the sides;
+  // A314: the 3D scene alone at W x H (Hor+: the vertical view of 640x480, wider screens see more to the sides;
   // other sizes than 640x480 always use the full 3D window and full resolution), and the cockpit picture, its
   // displays and the small sonar on a 640x480 screen
   void drawScene(uint16_t* fb, int W, int H);
@@ -1653,10 +1653,10 @@ class World {
   // (FUN_0047b1f0(0, FUN_00422270() - 1)) = chooseExitGate(c, {})
   bool chooseExitGate(int c, const std::vector<Vec3>& saracs);
   // the gates chooseExitGate draws from for a SARAC of that radius and DockingCoord.z: the free ones, none free: all
-  // (shared with the server, which picks the gate online: I23)
+  // (shared with the server, which picks the gate online: A307)
   std::vector<std::pair<int, int>> exitGateChoices(int c, const std::vector<Vec3>& saracs, float radius,
                                                    float dockingReach) const;
-  // I23: the gate the server chose (instead of chooseExitGate); false = not a gate of city c (then none is set)
+  // A307: the gate the server chose (instead of chooseExitGate); false = not a gate of city c (then none is set)
   bool setExitGate(int c, int inst, int gate);
   // the radius of class cls's model (object +0x18; the own one: subRadius)
   float classRadius(int cls);

@@ -68,7 +68,7 @@ struct Reject {
   std::string text;
 };
 // RejectReason::Version: the text names the server's protocol and program version, since 1.0.0 as
-// "protocol version N (OpenSARAC x.y.z)", since 1.0.2 followed by "; download: <url>" (own, I27). Old clients show the
+// "protocol version N (OpenSARAC x.y.z)", since 1.0.2 followed by "; download: <url>" (own, A306). Old clients show the
 // text as it is; newer ones read it to say who has to update.
 struct VersionReject {
   int protocol = 0;      // the server's kProtocolVersion
@@ -787,7 +787,7 @@ std::optional<DockFlight> decodeDockFlight(const std::vector<uint8_t>& d);
 // client waits) -> the original server: every other SARAC not destroyed inside the city's area, 35 positions per
 // 0x3E (byte 3 city, 4 count, 12 bytes each; FUN_004c0ca0 marks the gates within 3 x radius busy), then 0x3F (byte 3
 // city, 16 bit count; FUN_004a5b10 checks it, FUN_004c0e10 picks a random free gate). Own form: the city selection
-// id (1..6), last = 0x3F with the total and (v53, own: I23) the gate the server chose with the client's rule (world
+// id (1..6), last = 0x3F with the total and (v53, own: A307) the gate the server chose with the client's rule (world
 // instance and gate, kNoGate: none - the client then picks one itself)
 struct CitySaracsRequest { uint8_t city = 0; };
 std::vector<uint8_t> encode(const CitySaracsRequest& m);

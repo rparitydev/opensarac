@@ -494,8 +494,13 @@ void World::update(float dt) {
     }
   }
   if (ship_ && !destroyed() && !combat_) {  // life support (FUN_004b66a0 -> FUN_00415f30), docs/gameplay/05_life_support.md
-    life_.update(*ship_, sub_.shipClass(), lifeInput(), dt);
-    for (float t = 0; t < dt - 1e-6f; t += 0.02f) ship_->leakTick();  // FUN_0042c980 / FUN_0042ccc0 per 20-ms tick
+    // each 20 ms player tick: consumption (FUN_004b65d0), then the leaks of damaged tanks (FUN_00415f30 ->
+    // FUN_0042c980 / FUN_0042ccc0)
+    const LifeSupport::Input lifeIn = lifeInput();
+    for (int ticks = life_.dueTicks(dt); ticks > 0; --ticks) {
+      life_.tick(*ship_, sub_.shipClass(), lifeIn);
+      ship_->leakTick();
+    }
     if (life_.outOfEnergy(*ship_)) {
       // FUN_004b66a0 0x4b7205..: +0x380 == 0 -> text 200 once per failure (+0x288, FUN_0043a880(1, 3000, ..)),
       // autopilot off without message (FUN_004c3ec0(0)), engines off (FUN_004be4e0(0)); leveling and sinking with

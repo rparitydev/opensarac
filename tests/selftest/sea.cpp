@@ -149,7 +149,7 @@ void runSea() {
     modeOk = CK(a == 5) && CK(b == 1) && CK(clicked) && CK(w.cockpitMode() == 4);
     std::printf("cockpit mode: %d %d click->%d\n", a, b, w.cockpitMode());
   }
-  // I9 / A314: screen sizes, rectangles, the mouse, base, overlay and the composed picture (no game data)
+  // A314: screen sizes, rectangles, the mouse, base, overlay and the composed picture (no game data)
   if (section({"screenSize"})) {
     using namespace sarac::screen;
     bool ok = CK(parse("640x480") && parse("640x480")->original()) && CK(parse("1920x1080") && parse("1920x1080")->w == 1920) &&
@@ -336,7 +336,7 @@ void runSea() {
                   CK(middle > (W / 4) * (H / 8) / 3) && CK(moved > 1000);
   }
 
-  // I9 / A314: the scene at other sizes - Hor+ (854x480 shows the 640x480 view in its middle, more at the sides),
+  // A314: the scene at other sizes - Hor+ (854x480 shows the 640x480 view in its middle, more at the sides),
   // twice the height shows the same view finer; draw() is drawScene(640x480) + drawOverlays
   if (section({"wideScene"})) {
     World w(*vfs);

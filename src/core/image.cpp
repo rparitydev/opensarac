@@ -33,7 +33,7 @@ std::vector<uint8_t> lzw16Decode(const uint8_t* data, size_t len, size_t expecte
   };
   for (;;) {
     uint32_t prev = code(pos++);
-    if (prev == kEnd || prev >= 256) break;  // stream end (block starting with 0x101)
+    if (prev >= 256) break;  // a block starts with a literal byte; any other code (0x101 = kEnd) ends the stream
     emit(prev);
     uint32_t next = kFirst;
     for (;;) {

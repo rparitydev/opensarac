@@ -447,7 +447,7 @@ void runLoad() {
         noiseLo = si ? noiseBounds(*si).first : 0;
         joined = connect();
         // each agent joins its city (the start capital and the start equipment are the server's), then leaves it
-        // through a gate (I23: the first report at a gate's exit; no 0x3D asked, so any gate of the city)
+        // through a gate (A307: the first report at a gate's exit; no 0x3D asked, so any gate of the city)
         for (Agent& a : ag) {
           const auto n0 = countOf(a, MsgType::CargoState);
           a.c->send(encode(Destroyed{0, CauseJoinCity, uint8_t(a.city)}), Delivery::Reliable);
@@ -1203,7 +1203,7 @@ void runLoad() {
         const ShipInfo* si = srv->mineField().ship(0);
         noiseLo = si ? noiseBounds(*si).first : 0;
         joined = connect();
-        // each agent joins its city, then leaves it through a gate (I23: the first report at a gate's exit)
+        // each agent joins its city, then leaves it through a gate (A307: the first report at a gate's exit)
         for (Agent& a : ag) {
           const auto n0 = countOf(a, MsgType::CargoState);
           sendMe(a, encode(Destroyed{0, CauseJoinCity, uint8_t(a.city)}));

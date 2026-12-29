@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -30,6 +31,7 @@
 #include "game/cheats.h"
 #include "game/socrates.h"
 #include "game/ui.h"
+#include "game/weapon_rules.h"
 #include "game/world.h"
 #include "net/address.h"
 #include "net/client.h"
@@ -266,22 +268,28 @@ void App::drawWorld() {
       front.player.debug = true;
       world->debugToggleBoxes();
     }
+    // runs the world for the given time in whole 20 ms ticks (counted in integers: the same number on every machine)
+    const auto simulateMs = [&](long long durationMs) {
+      constexpr int kTickMs = weapon_rules::kTickMs;
+      for (long long elapsedMs = 0; elapsedMs < durationMs; elapsedMs += kTickMs) world->update(kTickMs / 1000.0f);
+    };
+    const auto secondsToMs = [](float seconds) { return std::llround(double(seconds) * 1000.0); };
     if (shotDockDevice) {
-      for (float t = 0; t < 2.1f; t += 0.02f) world->update(0.02f);  // switching on needs 2000 ms (FUN_004bef40)
+      simulateMs(2100);  // switching on needs 2000 ms (FUN_004bef40)
       world->toggleDockingDevice();
-      for (float t = 0; t < 3.2f; t += 0.02f) world->update(0.02f);
+      simulateMs(3200);
     }
     if (shotCapsule >= 0) {
       world->releaseCapsule();
-      for (float t = 0; t < shotCapsule; t += 0.02f) world->update(0.02f);
+      simulateMs(secondsToMs(shotCapsule));
     }
     if (shotDebris >= 0) {  // headless: police boat debris 40 m ahead, n ms later
       world->debugDebris("object\\maat\\police\\maat.ob", 4000);
-      for (float t = 0; t < shotDebris / 1000.0f; t += 0.02f) world->update(0.02f);
+      simulateMs(std::llround(shotDebris));
     }
     if (shotOrbit >= 0) {  // headless: hold orbit key n (0..5 = keys 1..6) for 1 s (F4 camera)
       world->setOrbitKey(shotOrbit, true);
-      for (float t = 0; t < 1.0f; t += 0.02f) world->update(0.02f);
+      simulateMs(1000);
       world->setOrbitKey(shotOrbit, false);
     }
     if (!shotEffect.empty()) {
@@ -289,17 +297,18 @@ void App::drawWorld() {
       const float ms = comma == std::string::npos ? 0 : float(std::atof(shotEffect.c_str() + comma + 1));
       const Vec3 p = world->subPos() + Vec3{std::sin(world->subYaw()) * 1500.0f, 0, std::cos(world->subYaw()) * 1500.0f};
       world->spawnEffect(shotEffect.substr(0, comma), p);
-      for (float t = 0; t < ms / 1000.0f; t += 0.02f) world->update(0.02f);
+      simulateMs(std::llround(ms));
     }
     if (shotMode > 0) world->setCockpitMode(shotMode);
     if (shotFire >= 0) {
       world->update(0.05f);
       world->fireKey();
-      for (float t = 0; t < shotFire; t += 0.02f) world->update(0.02f);
+      simulateMs(secondsToMs(shotFire));
     }
     if (simSeconds > 0) {  // headless test drive: full throttle for simSeconds
       world->subAction(SubAction::ThrottleUp, true);
-      for (float t = 0; t < simSeconds; t += 1.0f / 30) world->update(1.0f / 30);
+      const long long frames = std::llround(double(simSeconds) * 30.0);  // 30 frames per second
+      for (long long frame = 0; frame < frames; ++frame) world->update(1.0f / 30);
       world->subAction(SubAction::ThrottleUp, false);
     }
     else if (front.homeCity >= 1 && !havePose) world->placeAtCity(front.homeCity == 1 ? 3 : front.homeCity == 2 ? 0

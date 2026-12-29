@@ -154,7 +154,7 @@ void runNetCargo() {
           return std::count_if(inbox[k].begin(), inbox[k].end(),
                                [](const auto& m) { return peekType(m) == MsgType::CargoState; });
         };
-        // F37: the city members (0x0E) come only with the login answer, so Bob logs in after Ada is online (both at
+        // the city members (0x0E) come only with the login answer, so Bob logs in after Ada is online (both at
         // once, Bob's login could be handled first under load: Ada not yet online in his members)
         const char* names[] = {"Ada", "Bob"};
         for (int i = 0; i < 2; ++i) {

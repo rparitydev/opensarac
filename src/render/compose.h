@@ -1,4 +1,4 @@
-// The screen in other sizes than 640x480 (own addition, I9 / A314): the 3D scene is drawn at the screen's size, the
+// The screen in other sizes than 640x480 (own addition, A314): the 3D scene is drawn at the screen's size, the
 // original's 640x480 picture (cockpit, displays, texts, dialogs) on top, scaled to the screen height in the 4:3 middle.
 // Which of its pixels belong on top is found by comparison: the scene is scaled down into the 640x480 picture first
 // (its base), everything drawn after that changes pixels. Unchanged pixels show the scene at full size.

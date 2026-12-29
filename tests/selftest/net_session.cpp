@@ -3,10 +3,10 @@
 
 void runNetSession() {
   // the client's online session (online/session.h, the same code as the program): login from NET_ENT.DLG, joining a
-  // city, the first exit from the home city with the server's jump check (F30) and one gate request per exit (F32),
+  // city, the first exit from the home city with the server's jump check and one gate request per exit,
   // docking again (0x01 exit code 3)
   if (section({"onlineSession"})) {
-    constexpr int kCity = 3;  // SEL_CITY with two gates: the server's choice matters (I23)
+    constexpr int kCity = 3;  // SEL_CITY with two gates: the server's choice matters (A307)
     using namespace sarac::net;
     using namespace sarac::server;
     std::string err;
@@ -81,9 +81,9 @@ void runNetSession() {
             }, 6000);
             exitOnce = leaving && CK(undocked) && CK(net.cityRequests() == 1) &&
                        CK(now - t0 < int64_t(OnlineSession::kCityLeaveWaitMs));
-            // the first report is the city's gate the server chose: accepted, no correction (F30, I23)
+            // the first report is the city's gate the server chose: accepted, no correction (A307)
             const Vec3 gate = world->subPos();
-            // I23: the server chose the gate (start place check on) and the client left through it
+            // A307: the server chose the gate (start place check on) and the client left through it
             const int chosenSel = ada->exitSel;
             const int64_t chosenOff = std::abs(int64_t{ada->exitAt[0] - wrapWorld(gate.x)}) +
                                       std::abs(int64_t{ada->exitAt[2] - wrapWorld(gate.z)});
@@ -110,9 +110,9 @@ void runNetSession() {
       shutdownNetworking();
     }
     onlineSessionOk = login && joined && exitOnce && accepted && docked;
-    std::printf("onlineSession: login, join, first exit (F30/F32), dock %s\n", onlineSessionOk ? "ok" : "FAIL");
+    std::printf("onlineSession: login, join, first exit (start gate, one gate request), dock %s\n", onlineSessionOk ? "ok" : "FAIL");
   }
-  // F6 / A308: the connection breaks while playing (the server stops): NET_EX.DLG with texts 183 / 184, "Exit" leads
+  // A308: the connection breaks while playing (the server stops): NET_EX.DLG with texts 183 / 184, "Exit" leads
   // back to the login, "Spiel" connects again to the restarted server
   if (section({"netLost"})) {
     using namespace sarac::net;
@@ -185,7 +185,7 @@ void runNetSession() {
     netLostOk = lost && back && again;
     std::printf("netLost: lost screen, back to the login, connected again %s\n", netLostOk ? "ok" : "FAIL");
   }
-  // I1 / A309: the server line of CODENAME and its prompt (F2 or a click on the line)
+  // A309: the server line of CODENAME and its prompt (F2 or a click on the line)
   if (section({"serverPrompt"})) {
     constexpr int kF2 = 0x4000003B, kUp = 0x40000052, kDown = 0x40000051, kDel = 0x7F, kRet = 13, kEsc = 27, kBack = 8;
     FrontEnd fe(*vfs);

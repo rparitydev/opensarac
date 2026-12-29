@@ -157,7 +157,7 @@ if(NOT MSVC)
 endif()
 target_include_directories(sarac_core PUBLIC src)
 # the program version from project(VERSION ...) for --version and the server's login answer; the release page named
-# when a login is refused for another version (I27; the server's DownloadUrl defaults to it)
+# when a login is refused for another version (A306; the server's DownloadUrl defaults to it)
 set(OPENSARAC_RELEASES_URL "https://github.com/RParityDev/OpenSARAC/releases" CACHE STRING "Download page of OpenSARAC")
 configure_file(src/version.h.in "${CMAKE_BINARY_DIR}/generated/opensarac_version.h" @ONLY)
 target_include_directories(sarac_core PUBLIC "${CMAKE_BINARY_DIR}/generated")
@@ -176,8 +176,10 @@ add_library(sarac_server STATIC
   src/server/db/sqlite.cpp
   src/server/db/schema.cpp
   src/server/players.cpp
+  src/server/args.cpp
   src/server/config.cpp
   src/server/server.cpp
+  src/server/server_store.cpp
   src/server/server_moves.cpp
   src/server/server_combat.cpp
   src/server/server_contact.cpp
