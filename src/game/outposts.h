@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+#include "game/blast_rules.h"
+
 namespace sarac {
 class Vfs;
 
@@ -57,6 +59,17 @@ int placeControlBox(Outpost& o, int place, int city, bool stopped);
 constexpr int kControlBoxMaxDamage = 250;  // DAT_005da974
 bool damageControlBox(Outpost& o, int place, int damage);
 
+// FUN_0051b830 after reach and facing: 0 docks, 1 out of order (no owner: texts 224 / 213), 2 refused - a city owns it
+// (owner 1..4), the SARAC is not in the capsule, carries no beacon of it and is banned from it (texts 111 / 115 / 110
+// with the city). Masks: bit c - 1 = city c.
+inline int outpostRefusal(int owner, bool inCapsule, int beaconMask, int bannedMask) {
+  if (owner == 0) return 1;
+  if (owner <= 4 && !inCapsule && !((beaconMask >> (owner - 1)) & 1) && ((bannedMask >> (owner - 1)) & 1)) return 2;
+  return 0;
+}
+// FUN_0051cca0: the text of the kind (47 SupplyShop, 282 Repair, 283 Upgrade)
+inline int outpostKindText(int kind) { return kind == Outpost::SupplyShop ? 47 : kind == Outpost::Repair ? 282 : 283; }
+
 // ---- outpost guns (A272), shared by client and server ----
 // FUN_0051d0d0 (Outpost_InAnyZone, per outpost): x and z strictly within kOutpostGunZone around the area
 // +0x10..+0x1C: o.x - 75000 < x < o.x + 75000 + sizeX, the same in z (immediates in the code)
@@ -84,6 +97,6 @@ int outpostPlacePoints(int playerCity, int boxCity, int home, bool recapture, bo
 // (FUN_004bfd10); without a city or not at the home -> 0x0F; a foreign box at the own home -> 0x11
 int outpostDestroyPoints(int playerCity, int boxCity, int home, bool* expel);
 // FUN_0051bd60: a lying mine's blast at a box within 2500 cm - full below 1500, else a third (integer division)
-inline int outpostBoxBlast(int damage, float dist) { return dist < 1500 ? damage : dist < 2500 ? damage / 3 : 0; }
+inline int outpostBoxBlast(int damage, float dist) { return blast_rules::thirdShare(damage, dist, 1500, 2500); }
 
 }  // namespace sarac

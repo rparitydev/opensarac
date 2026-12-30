@@ -399,11 +399,10 @@ void Server::sendDepositsNear(Session& s, const int32_t pos[3]) {
 
 void Server::saveDepositsNow() {
   if (deposits_.changes() == depositsSaved_) return;
-  try {
+  store("lost objects", Retry::NoRetry, [this] {  // not saved: the counter stays behind, saved again later
     saveDeposits(db_, deposits_);
     depositsSaved_ = deposits_.changes();
-  } catch (const db::Error&) {
-  }
+  });
 }
 
 void Server::onPickup(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {

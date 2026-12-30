@@ -41,10 +41,7 @@ void Server::leftCity(Session& s) {
   s.inCity = 0;
   if (s.player.currentCity == 0) return;
   s.player.currentCity = 0;
-  try {
-    players_.update(s.player);
-  } catch (const db::Error&) {
-  }
+  savePlayerNow(s.player.index);
 }
 
 // with the nearby stations. Own (A208): reports from the future and implausible moves are refused and
@@ -233,7 +230,7 @@ int Server::moveLimit(const Session& s) const {
 void Server::onSubState(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {
   auto m = decodeSubState(data);
   if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed state");
-  // I23: the first report of a session at the start city's (chosen) gate, else back there (not taken)
+  // A307: the first report of a session at the start city's (chosen) gate, else back there (not taken)
   if (int32_t to[3]; !s.hasState && !startPlaceOk(s, *m, to)) {
     ++refusedStarts_;
     ++s.refused;

@@ -103,7 +103,7 @@ uint16_t World::targetBracketColour(int t) const {
 std::vector<std::string> World::targetInfoLines() const {
   std::vector<std::string> out;
   Vec3 tp;
-  if (!beam_ && targetCand_ >= kSaracTarget && targetCand_ < kTransportTarget && targetPos(targetCand_, tp)) {
+  if (!beam_.on && targetCand_ >= kSaracTarget && targetCand_ < kTransportTarget && targetPos(targetCand_, tp)) {
     // FUN_004407c0 target DAT_00643cdc of type 0x4E22 (asm 0x44124c..0x441452): line 0 the name (+0x125; empty ->
     // no target, asm 0x441457); line 1 "%s: %s" text 108 "Rang" + Rank_Name FUN_004c5210(+0x2BF); line 2 (+0x130)
     // text 153 "Bürger von %s" with the city name (+0x2BC > 0, DAT_006396fc[city] + 0x120), else outside free for
@@ -133,11 +133,11 @@ std::vector<std::string> World::targetInfoLines() const {
     out.push_back(buf);
     return out;
   }
-  if (!beam_ && targetCand_ >= kTransportTarget && targetPos(targetCand_, tp)) {
+  if (!beam_.on && targetCand_ >= kTransportTarget && targetPos(targetCand_, tp)) {
     // FUN_004407c0 type 0x2724 (asm 0x441763): text 256 "Transportschiff", text 295 "Eigentümer: %s" with
     // FUN_00551410 (own ship +0x304 = 1: player name +0x3A0), text 258 "Zielort: %s" with the city +0x2B8, distance
     const Transport* tr = nullptr;
-    for (const Transport& x : transports_)
+    for (const Transport& x : transports_.ships)
       if (kTransportTarget + x.id == targetCand_) tr = &x;
     char buf[160];
     out.push_back(catalog_.text(256));
@@ -151,7 +151,7 @@ std::vector<std::string> World::targetInfoLines() const {
     out.push_back(buf);
     return out;
   }
-  if (!beam_ && targetCand_ >= 0 && targetCand_ < kTransportTarget && animalPos(targetCand_, tp)) {
+  if (!beam_.on && targetCand_ >= 0 && targetCand_ < kTransportTarget && animalPos(targetCand_, tp)) {
     // target DAT_00643cdc = an animal (FUN_004407c0, ANIMAL_OBJECT, single animal +0x2C == 0): "%s: %s" Name (138) +
     // name of the catch (FUN_004108f0(FUN_00401a90)), "%s: %i %s" Gewicht (129) kg (344), "%s %d%s" Entfernung (64)
     // m (60). Weight = DAT_00648f84[carcass]+0x10 (placement record FUN_00542120: 4th number of the KLP header line)
@@ -183,7 +183,7 @@ std::vector<std::string> World::targetInfoLines() const {
     out.push_back(buf);
     return out;
   }
-  if (!beam_) return out;  // nothing captured (selectors DAT_00643cd8/ccc/cdc all 0) -> player data (infoLines)
+  if (!beam_.on) return out;  // nothing captured (selectors DAT_00643cd8/ccc/cdc all 0) -> player data (infoLines)
   std::vector<Spawn> sp;
   spawnsNear(sp, 2);
   float best = 1e30f;
@@ -224,22 +224,11 @@ namespace {
 // Mapping from the KLP kind (factory FUN_004116c0, vtable +0x20 of the containers): Vegetable 4, Mineral 0,
 // MetStone 1 (METAL_CONTAINER), Meat/Crawling 3 (LARGE_ANIMAL_CONTAINER), SmallFish 2, RefinedFood 5 - confirmed.
 int goodsCode(const CatalogItem& it) { return goodsTypeCode(it); }
-constexpr int kHarvestCodes[5] = {4, 0, 2, 3, 1};         // FUN_00417be0 order
-constexpr int kHarvestTexts[5] = {103, 99, 101, 102, 100};  // Pflanze, Mineral, Fisch, Tier. Ressource, Erz
 }  // namespace
 
 // FUN_00441d00: per group a blank entry and a header entry (both 0x8000), then every KLP item of that type code;
 // +0x1C0[g] = index of the blank entry.
-void World::buildHarvestList() {
-  harvestList_.clear();
-  for (int g = 0; g < 5; ++g) {
-    harvestStart_[g] = int(harvestList_.size());
-    harvestList_.push_back(-1);
-    harvestList_.push_back(-1);
-    for (size_t i = 0; i < catalog_.items.size(); ++i)
-      if (goodsCode(catalog_.items[i]) == kHarvestCodes[g]) harvestList_.push_back(int(i));
-  }
-}
+void World::buildHarvestList() { harvest_.build(catalog_); }
 
 World::PriceList World::harvestPrices() const {
   PriceList p;
@@ -258,15 +247,15 @@ World::PriceList World::harvestPrices() const {
   p.colSell = catalog_.text(169);  // "Wir verkaufen" = our buy price
   p.colBuy = catalog_.text(170);   // "Wir kaufen"   = our sell price
   p.unit = catalog_.text(345);     // "je 100 kg"
-  const size_t n = harvestList_.size();
+  const size_t n = harvest_.list.size();
   for (size_t k = 0; k < n; ++k) {
-    const int e = harvestList_[k];
+    const int e = harvest_.list[k];
     if (e < 0) {
       // FUN_00441e70: an 0x8000 entry followed by an item is the header of the group whose start + 1 it is
       PriceRow r;
-      if (k + 1 < n && harvestList_[k + 1] >= 0)
+      if (k + 1 < n && harvest_.list[k + 1] >= 0)
         for (int g = 0; g < 5; ++g)
-          if (int(k) == harvestStart_[g] + 1) { r.name = catalog_.text(kHarvestTexts[g]); r.header = true; }
+          if (int(k) == harvest_.start[g] + 1) { r.name = catalog_.text(HarvestList::kTexts[g]); r.header = true; }
       r.blank = !r.header;
       p.rows.push_back(r);
       continue;
@@ -280,75 +269,31 @@ World::PriceList World::harvestPrices() const {
   return p;
 }
 
-std::vector<int> World::harvestWindow(int rows) {
-  harvestVisible_ = std::max(1, rows);  // +0x1E4 (computed from the display height in FUN_00441e70)
-  std::vector<int> out;
-  const int n = int(harvestList_.size());
-  if (n == 0) return out;
-  for (int i = 0; i < harvestVisible_; ++i) out.push_back((harvestTop_ + i) % n);  // circular list
-  if (harvestCursor_ > harvestVisible_ - 1) harvestCursor_ = harvestVisible_ - 1;
-  return out;
-}
+std::vector<int> World::harvestWindow(int rows) { return harvest_.window(rows); }
 
 // FUN_00442600 (-1) / FUN_00442660 (+1)
 void World::harvestStep(int dir) {
-  const int n = int(harvestList_.size());
-  if (n == 0) return;
+  if (harvest_.list.empty()) return;
   playOwn(Sfx::Beep, 0.5f);  // FUN_00442600 / FUN_00442660: BEEP
-  if (dir < 0) {
-    if (--harvestCursor_ < 0) {
-      harvestCursor_ = 0;
-      if (--harvestTop_ < 0) harvestTop_ = n - 1;
-    }
-  } else if (++harvestCursor_ > harvestVisible_ - 1) {
-    harvestCursor_ = harvestVisible_ - 1;
-    if (++harvestTop_ > n - 1) harvestTop_ -= n;
-  }
+  harvest_.step(dir);
 }
 
 // FUN_00460600 (-1) / FUN_00460620 (+1): jump to the previous/next group, cursor on its header row
-void World::harvestGroupStep(int dir) {
-  if (dir < 0) harvestGroup_ = harvestGroup_ == 0 ? 4 : harvestGroup_ - 1;
-  else harvestGroup_ = harvestGroup_ < 4 ? harvestGroup_ + 1 : 0;
-  harvestCursor_ = 1;
-  harvestTop_ = harvestStart_[harvestGroup_];
-}
+void World::harvestGroupStep(int dir) { harvest_.groupStep(dir); }
 
 // FUN_00460580 / FUN_004605c0: first press steps at once, then every 201 ms while held (accumulator
 // DAT_0063518c / DAT_00635190 >= 0xC9); only in mode 5.
 void World::setHarvestHeld(int dir, bool down) {
-  if (down) {
-    harvestHeld_ = dir;
-    harvestHoldMs_ = 0;
-    if (cockpitMode_ == 5) harvestStep(dir);
-  } else if (harvestHeld_ == dir) {
-    harvestHeld_ = 0;
-  }
+  if (harvest_.press(dir, down) && cockpitMode_ == 5) harvestStep(dir);
 }
 
-int World::harvestSelectedId() const {  // FUN_004429f0: id (+0x34) of the selected KLP goods, 0 on blank/header
-  const int n = int(harvestList_.size());
-  if (n == 0) return 0;
-  const int e = harvestList_[size_t((harvestTop_ + harvestCursor_) % n)];
-  if (e < 0) return 0;
-  const CatalogItem& it = catalog_.items[size_t(e)];
-  return organic(it) ? it.id : 0;
-}
+int World::harvestSelectedId() const { return harvest_.selectedId(catalog_); }  // FUN_004429f0
 
-int World::harvestSelectedCode() const {  // FUN_00442a50: type code of the selected row (header -> next item)
-  const int n = int(harvestList_.size());
-  if (n == 0) return 0xc;
-  int k = (harvestTop_ + harvestCursor_) % n;
-  if (harvestList_[size_t(k)] < 0) {
-    if (harvestList_[size_t((k + 1) % n)] < 0) return 0xc;
-    k = (k + 1) % n;
-  }
-  return goodsCode(catalog_.items[size_t(harvestList_[size_t(k)])]);
-}
+int World::harvestSelectedCode() const { return harvest_.selectedCode(catalog_); }  // FUN_00442a50
 
 bool World::reliefActive() const {
   // FUN_004be720: no capsule (+0x388), no silent running (+0x270), not dormant, energy
-  return sonarRelief_ && !inCapsule() && !(player_ && player_->capsule) && !silentRunning_ && !dormantRunning() &&
+  return sonar_.relief && !inCapsule() && !(player_ && player_->capsule) && !silentRunning_ && !dormantRunning() &&
          !(ship_ && life_.outOfEnergy(*ship_));
 }
 
@@ -358,27 +303,16 @@ World::Sensor World::sensorValues() const {  // FUN_004bfab0 / FUN_00415a10 (gam
 
 int World::sensorRange() const { return std::clamp(sensorValues().sensitivity, 25, 150) * 500; }
 
-void World::cycleSonarRange() {  // FUN_0043bc50(0)
-  sonarRange_ = sonarRange_ < 100000 ? sonarRange_ * 2 : 25000;
-  sonarLast_ = -1e9;
-}
+void World::cycleSonarRange() { sonar_.cycleRange(); }  // FUN_0043bc50(0)
 
-void World::cycleSonarView() {  // FUN_004bef00
-  if (sonarCircles_) {
-    sonarCircles_ = false;
-  } else {
-    sonarCircles_ = true;
-    sonarRelief_ = !sonarRelief_;
-  }
-  sonarLast_ = -1e9;
-}
+void World::cycleSonarView() { sonar_.cycleView(); }  // FUN_004bef00
 
 // FUN_0054d670 (one picture every > 0x200 ms, FUN_0043ba80). Integer re-implementation, see docs/gameplay/16_cockpit_hud_sonar.md.
 void World::renderSonar() {
-  const int w = sonW_, h = sonH_;
-  sonarPix_.assign(size_t(w) * size_t(h), 0);
-  sonarTexts_.clear();
-  remoteOnSonar_ = 0;
+  const int w = sonar_.width, h = sonar_.height;
+  sonar_.pix.assign(size_t(w) * size_t(h), 0);
+  sonar_.texts.clear();
+  sonar_.remotes = 0;
   if (!terrain_ || w < 8 || h < 8) return;
   const Terrain& t = *terrain_;
   auto rgb = [](int r, int g, int b) {
@@ -396,7 +330,7 @@ void World::renderSonar() {
   constexpr int kBase = 0x2e;  // +0x3C
   auto palIdx = [](int v) { return v < 0 ? 0 : v > 0x5c ? 0x5c : v; };
   const int hw = (w + 3) >> 1, hh = (h + 3) >> 1, half = std::max(hw, hh);
-  const int range = sonarRange_;
+  const int range = sonar_.range;
   // heading Player+0x80/+0x88, horizontal part renormalised to 1024 (FUN_00553290(10)); < 10 -> (0, 1024)
   int dx = int(std::lround(std::sin(sub_.yaw) * 1024.0)), dz = int(std::lround(std::cos(sub_.yaw) * 1024.0));
   if (std::abs(dx) + std::abs(dz) < 10) { dx = 0; dz = 1024; }
@@ -434,13 +368,13 @@ void World::renderSonar() {
   const int r = range / 50000;
   const int sh = r - hs + 8 + S;
   auto put = [&](int x, int y, uint16_t c) {
-    if (x >= 0 && y >= 0 && x < w && y < h) sonarPix_[size_t(y) * w + x] = c;
+    if (x >= 0 && y >= 0 && x < w && y < h) sonar_.pix[size_t(y) * w + x] = c;
   };
   if (reliefActive()) {  // FUN_004be720 != 0
     for (int y = 0; y < h; ++y)
       for (int x = 0; x < w; ++x) {
         const int c = B[size_t(y + 1) * bw + x + 1] >> sh, d = (B[size_t(y + 2) * bw + x + 2] >> sh) - (B[size_t(y) * bw + x] >> sh);
-        sonarPix_[size_t(y) * w + x] = pal[palIdx(kBase + c + d * 4)];
+        sonar_.pix[size_t(y) * w + x] = pal[palIdx(kBase + c + d * 4)];
       }
   }
   // static objects (DAT_00643bfc, types 3/4, |dx|+|dz| <= 150000, box > 500 x 500): FUN_0054ee50 stamps the box
@@ -456,18 +390,18 @@ void World::renderSonar() {
       const Refinery& rf = refs[r];
       const int owner = rf.state == 1 ? homeSelId_ : (rf.state == 2 || rf.state == 3) ? rf.ownerCity : -1;  // FUN_00517520
       const uint16_t col = owner == -1 ? rgb(8, 8, 8) : rf.state == 1 ? rgb(0, 0, 0xff) : cityColour(owner);
-      if (r < refineryMainInst_.size()) marks[refineryMainInst_[r]] = {2, col};
-      if (owner != -1 && r < refineryPlaceInst_.size())
-        for (size_t k = 0; k < rf.places.size() && k < refineryPlaceInst_[r].size(); ++k)
-          if (rf.places[k].torpedo && rf.places[k].level > 0) marks[refineryPlaceInst_[r][k]] = {1, col};  // +0x4C
+      if (r < refineryLinks_.mainInst.size()) marks[refineryLinks_.mainInst[r]] = {2, col};
+      if (owner != -1 && r < refineryLinks_.placeInst.size())
+        for (size_t k = 0; k < rf.places.size() && k < refineryLinks_.placeInst[r].size(); ++k)
+          if (rf.places[k].torpedo && rf.places[k].level > 0) marks[refineryLinks_.placeInst[r][k]] = {1, col};  // +0x4C
     }
     for (size_t i = 0; i < outposts_.size(); ++i) {
       const Outpost& o = outposts_[i];
-      if (i < outpostPlatformInst_.size())
-        for (size_t k = 0; k < o.platforms.size() && k < outpostPlatformInst_[i].size(); ++k)
-          if (o.platforms[k].box != 0) marks[outpostPlatformInst_[i][k]] = {1, cityColour(o.platforms[k].box)};
-      if (i < outpostBuildingInst_.size())
-        if (const int own = sarac::outpostOwner(o); own != 0) marks[outpostBuildingInst_[i]] = {3, cityColour(own)};
+      if (i < outpostLinks_.platformInst.size())
+        for (size_t k = 0; k < o.platforms.size() && k < outpostLinks_.platformInst[i].size(); ++k)
+          if (o.platforms[k].box != 0) marks[outpostLinks_.platformInst[i][k]] = {1, cityColour(o.platforms[k].box)};
+      if (i < outpostLinks_.buildingInst.size())
+        if (const int own = sarac::outpostOwner(o); own != 0) marks[outpostLinks_.buildingInst[i]] = {3, cityColour(own)};
     }
   }
   for (const Instance& in : instances_) {
@@ -524,7 +458,7 @@ void World::renderSonar() {
     }
   }
   int selId = -1, selCode = -1;
-  if (sonarRelief_ && (!ship_ || ship_->damagePercent(0x1c) <= 99)) {  // FUN_00415ee0 > 0
+  if (sonar_.relief && (!ship_ || ship_->damagePercent(0x1c) <= 99)) {  // FUN_00415ee0 > 0
     selId = harvestSelectedId();
     selCode = harvestSelectedCode();
   }
@@ -598,7 +532,7 @@ void World::renderSonar() {
         if (v.blind && col == rgb(0xff, 0, 0)) continue;
         for (int yy = 0; yy < 2; ++yy)
           for (int xx = 0; xx < 2; ++xx) put(ix + xx, iy + yy, col);
-        ++remoteOnSonar_;
+        ++sonar_.remotes;
         // asm 0x54e2db..0x54e342: with the copy bit (+0x280) three more blips in the same colour at pos - offset
         // (x, z; y unchanged), re-entering the picture position at 0x54dda7 - after the range test FUN_00528af0, so
         // only the picture bounds and the line of sight apply
@@ -608,7 +542,7 @@ void World::renderSonar() {
             if (!project(at, ix, iy, std::numeric_limits<long long>::max())) continue;
             for (int yy = 0; yy < 2; ++yy)
               for (int xx = 0; xx < 2; ++xx) put(ix + xx, iy + yy, col);
-            ++remoteOnSonar_;
+            ++sonar_.remotes;
           }
       }
     }
@@ -630,7 +564,7 @@ void World::renderSonar() {
         if (m.kind == 2 && !m.fixed && !m.stealth && !netMines_) dot(m.pos);
       for (const auto& [id, sm] : serverMines_)  // FUN_00522f50 for every depth charge, the foreign ones too
         if (sm.kind == 2 && !sm.fixed && !sm.stealth) dot(sm.pos);
-      for (const WeaponCopy& c : weaponCopies_)  // copies of foreign weapons are movers like the own ones
+      for (const WeaponCopy& c : weaponCopies_.list)  // copies of foreign weapons are movers like the own ones
         if (!c.hidden) dot(c.pos);
     }
     for (const AnimalPos& ap : animalsNear(float(range) * 1.5f)) {
@@ -681,13 +615,13 @@ void World::renderSonar() {
   }
   nearest = std::max(nearest, 625LL);
   const int q = int(5000 / nearest);
-  sonarNoise_ = q == 0 ? 0 : q * 4 + 1;
+  sonar_.noise = q == 0 ? 0 : q * 4 + 1;
   // own position: red cross +-2 at the picture centre
   const uint16_t red = rgb(0xff, 0, 0);
   for (int i = -2; i <= 2; ++i) { put(hw, hh + i, red); put(hw + i, hh, red); }
   // range circles (Player +0x280, FUN_0054ec20): two radii per range, (0,150,0), label "%d" metres in (0,255,0)
   const uint16_t green = rgb(0, 0xff, 0);
-  if (sonarCircles_) {
+  if (sonar_.circles) {
     const int r1 = range <= 25000 ? 10000 : range <= 50000 ? 20000 : 40000;
     const int len = int(std::sqrt(double(s2)));
     for (int R : {r1, 2 * r1}) {
@@ -705,11 +639,11 @@ void World::renderSonar() {
         lx = x;
         ly = y;
       }
-      sonarTexts_.push_back({sonX_ + hw, sonY_ + hh - rp - 1, std::to_string(R / 100), green, true});
+      sonar_.texts.push_back({sonar_.left + hw, sonar_.top + hh - rp - 1, std::to_string(R / 100), green, true});
     }
   }
   // map square of the player (FUN_0054f3a0): "%c%d%d" at (7, h - 13)
-  sonarTexts_.push_back({sonX_ + 7, sonY_ + h - 13, mapSquare(float(px), float(pz)), green, false});
+  sonar_.texts.push_back({sonar_.left + 7, sonar_.top + h - 13, mapSquare(float(px), float(pz)), green, false});
   // autopilot target (+0x30C, +0x314..+0x31C): cross (0,255,0) when |dx|+|dz| <= 150000 and |dy| <= 100000, distance
   // "%6ld" m at (w/2 - 30, h - 10) (FUN_0054d670 asm 0x54eb86: FUN_00465470 x, y-2..y+2 / FUN_00465570 x-2..x+2, y)
   if (navSet_ && terrain_) {
@@ -724,13 +658,11 @@ void World::renderSonar() {
         const int dist = fx::length3(-ddx, ty - py, -ddz);  // FUN_00575e72, / 100 towards zero
         char buf[16];
         std::snprintf(buf, sizeof buf, "%6ld", long(dist / 100));
-        sonarTexts_.push_back({sonX_ + w / 2 - 30, sonY_ + h - 10, buf, green, false});
+        sonar_.texts.push_back({sonar_.left + w / 2 - 30, sonar_.top + h - 10, buf, green, false});
       }
     }
   }
-  if (sonarTextRenderer_)  // the texts are part of the picture (FUN_0054d670) and are shifted with it
-    for (const SonarText& t : sonarTexts_)
-      sonarTextRenderer_(sonarPix_, w, h, t.x - sonX_, t.y - sonY_, t.text, t.color, t.centred);
+  sonar_.stampTexts();  // the texts are part of the picture (FUN_0054d670) and are shifted with it
 }
 
 // FUN_0043ba80: blit the last picture; with artifact disturbance (+0x48 > 0) rows 1..h-2 are shifted by
@@ -738,51 +670,10 @@ void World::renderSonar() {
 void World::drawMiniSonar(uint16_t* fb) { drawMiniSonarAt(fb, 535, 375, 100, 100); }
 
 void World::drawMiniSonarAt(uint16_t* fb, int x, int y, int w, int h) {
-  // swap the cockpit sonar state with the mini view's own picture, draw, swap back
-  std::swap(sonarPix_, miniPix_);
-  std::swap(sonarTexts_, miniTexts_);
-  std::swap(sonarLast_, miniLast_);
-  const int ox = sonX_, oy = sonY_, ow = sonW_, oh = sonH_;
-  if (miniRect_ != std::array<int, 4>{x, y, w, h}) {  // moved into / out of a dialog widget: new picture at once
-    miniRect_ = {x, y, w, h};
-    sonarLast_ = clockMs_ - 0x201;
-  }
-  sonX_ = x; sonY_ = y; sonW_ = w; sonH_ = h;
-  drawSonar(fb);
-  sonX_ = ox; sonY_ = oy; sonW_ = ow; sonH_ = oh;
-  std::swap(sonarPix_, miniPix_);
-  std::swap(sonarTexts_, miniTexts_);
-  std::swap(sonarLast_, miniLast_);
+  sonar_.drawMiniAt(fb, x, y, w, h, clockMs_, [this] { renderSonar(); });
 }
 
-void World::drawSonar(uint16_t* fb) {
-  if (clockMs_ - sonarLast_ > 0x200) {
-    renderSonar();
-    sonarLast_ = clockMs_;
-  }
-  const int w = sonW_, h = sonH_;
-  if (sonarPix_.size() != size_t(w) * size_t(h)) return;
-  const int n = int(sonarPix_.size());
-  const int k = (sonarNoise_ - 2) / 8 + 1;  // cdq / and 7 / sar 3: towards zero
-  for (int y = 0; y < h; ++y) {
-    int off = 0;
-    if (sonarNoise_ > 0 && y > 0 && y < h - 1) {
-      // FUN_0047b0e0(3t + 32y) = round(1024 sin(a * 2pi / 1024)) (table, by formula); * noise / 4096 towards zero;
-      // FUN_0047b1f0(-k, k) = rand() % (2k + 1) - k with MSVC rand (global state seeded from the system timer
-      // FUN_0047b230 and reseeded elsewhere - not reproducible in the original either; own state here)
-      const int a = int((uint32_t(clockMs_) * 3u + uint32_t(32 * y)) & 0x3ffu);
-      const int sn = int(std::lround(1024.0 * std::sin(double(a) * 2.0 * 3.14159265358979323846 / 1024.0)));
-      sonarRng_ = sonarRng_ * 0x343fdu + 0x269ec3u;
-      const int rnd = int((sonarRng_ >> 16) & 0x7fffu);
-      off = sn * sonarNoise_ / 4096 + rnd % (2 * k + 1) - k;
-    }
-    for (int x = 0; x < w; ++x) {
-      const int src = std::clamp(y * w + x + off, 0, n - 1);  // the original reads across row ends
-      const int sxp = sonX_ + x, syp = sonY_ + y;
-      if (sxp >= 0 && sxp < 640 && syp >= 0 && syp < 480) fb[syp * 640 + sxp] = sonarPix_[size_t(src)];
-    }
-  }
-}
+void World::drawSonar(uint16_t* fb) { sonar_.draw(fb, clockMs_, [this] { renderSonar(); }); }
 
 // FUN_00443e40: map section centred on the player, wrapping like the world (torus), city markers, player cross and
 // a 32 px heading line. Map pixel = cell * mapSize / 1024 (cells from FUN_00443be0/FUN_00443c60).

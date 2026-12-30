@@ -63,8 +63,19 @@ int main(int argc, char** argv) {
   runServerRules();
   runFrontEnd();
   runServerBasics();
-  runNetGame();
-  runNetWorld();
+  runNetCombat();
+  runNetMines();
+  runNetSubs();
+  runNetCargo();
+  runNetOutposts();
+  runNetAnimals();
+  runNetTerrain();
+  runNetLaunch();
+  runNetSaracInfo();
+  runNetPolice();
+  runNetTow();
+  runNetWeapons();
+  runNetSession();
   runLoad();
   runServerBooks();
   runRadioInstall();
@@ -104,7 +115,7 @@ int main(int argc, char** argv) {
       {"info", (infoOk)},
       {"map", (mapOk)},
       {"playerInfo", (playerInfoOk)},
-      {"sonar", (sonarOk)},
+      {"sonar", (sonarOk)}, {"sonarTrack", (sonarTrackOk)}, {"spriteTrack", (spriteTrackOk)}, {"ambientTrack", (ambientTrackOk)}, {"harvestTrack", (harvestTrackOk)}, {"beamTrack", (beamTrackOk)}, {"dockTrack", (dockTrackOk)}, {"policeTrack", (policeTrackOk)}, {"refineryTrack", (refineryTrackOk)}, {"animalTrack", (animalTrackOk)}, {"weaponTrack", (weaponTrackOk)}, {"blastBands", (blastBandsOk)}, {"laserTrack", (laserTrackOk)}, {"smokeTrack", (smokeTrackOk)}, {"bleedTrack", (bleedTrackOk)},
       {"blip", (blipOk)},
       {"yard", (yardOk)},
       {"meet", (meetOk)},
@@ -126,6 +137,7 @@ int main(int argc, char** argv) {
       {"emitter", (emitterOk)},
       {"guided", (guidedOk)},
       {"klp", (klpOk)},
+      {"leakRate", (leakRateOk)},
       {"hud", (hudOk)},
       {"torp", (torpOk)},
       {"mines", (minesOk)},
@@ -157,7 +169,8 @@ int main(int argc, char** argv) {
       {"camera", (cameraOk)},
       {"light", (lightOk)},
       {"capsule", (capsuleOk)},
-      {"dormant", (dormantOk)},
+      {"dormant", (dormantOk)}, {"messageWindow", (messageWindowOk)},
+      {"worldContext", (worldContextOk)},
       {"silent", (silentOk)},
       {"keyhelp", (keyhelpOk)},
       {"help", (helpOk)},
@@ -172,7 +185,9 @@ int main(int argc, char** argv) {
       {"cheats", (cheatsOk)},
       {"seaTimer", (seaTimerOk)},
       {"particles", (particlesOk)},
-      {"orbit", (orbitOk)},
+      {"orbit", (orbitOk)}, {"viewCameras", (viewCamerasOk)}, {"messageBox", (messageBoxOk)},
+      {"transportShips", (transportShipsOk)}, {"flightStep", (flightStepOk)},
+      {"weaponCopies", (weaponCopiesOk)}, {"sonarDisplay", (sonarDisplayOk)}, {"spriteEffects", (spriteEffectsOk)}, {"seaAmbient", (seaAmbientOk)}, {"harvestList", (harvestListOk)}, {"harvestBeam", (harvestBeamOk)}, {"dockRun", (dockRunOk)}, {"winchTow", (winchTowOk)}, {"policeNet", (policeNetOk)}, {"outpostLinks", (outpostLinksOk)}, {"refineryLinks", (refineryLinksOk)}, {"carcassPieces", (carcassPiecesOk)}, {"animalGrid", (animalGridOk)}, {"blastRules", (blastRulesOk)}, {"torpedoSteps", (torpedoStepsOk)}, {"outpostLasers", (outpostLasersOk)}, {"mineContact", (mineContactOk)}, {"serverMineReach", (serverMineReachOk)}, {"depthChargeReach", (depthChargeReachOk)}, {"smokeTrails", (smokeTrailsOk)}, {"animalBleeds", (animalBleedsOk)},
       {"depth", (depthOk)},
       {"artifact", (artifactOk)},
       {"cloak", (cloakOk)},
@@ -198,13 +213,14 @@ int main(int argc, char** argv) {
       {"version", (versionOk)},
       {"edition", (editionOk)},
       {"editionData", (editionDataOk)},
-      {"server", (serverOk)}, {"auth", (authOk)}, {"address", (addressOk)}, {"accounts", (accountsOk)},
+      {"serverArgs", (serverArgsOk)}, {"dbWriteFail", (dbWriteFailOk)}, {"server", (serverOk)}, {"auth", (authOk)}, {"address", (addressOk)}, {"accounts", (accountsOk)},
       {"substate", (substateOk)},
       {"remote", (remoteOk)},
       {"combat", (combatOk)},
       {"netCombat", (netCombatOk)},
       {"netMines", (netMinesOk)},
       {"netWeapons", (netWeaponsOk)},
+      {"weaponCopyTrack", (weaponCopyTrackOk)},
       {"netSubs", (netSubsOk)},
       {"netCargo", (netCargoOk)},
       {"netOutposts", (netOutpostsOk)},

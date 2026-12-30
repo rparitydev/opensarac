@@ -88,7 +88,9 @@ jobs:
 
       - name: Configure (macOS, Linux)
         if: runner.os != 'Windows'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DOPENSARAC_STATIC_PROTOBUF=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
+        # Linux with Ninja (as in tools/docker): with Makefiles, --parallel without a number is an unlimited make -j that
+        # starts one compiler per source file and exhausts the runner's memory
+        run: cmake -S . -B build ${{ runner.os == 'Linux' && '-G Ninja' || '' }} -DCMAKE_BUILD_TYPE=Release -DOPENSARAC_STATIC_PROTOBUF=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
       - name: Configure (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

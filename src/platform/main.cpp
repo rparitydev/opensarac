@@ -28,6 +28,7 @@
 #include <fstream>
 #include <iterator>
 #include <cstring>
+#include <optional>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -38,6 +39,7 @@
 #include "core/edition.h"
 #include "core/game_install.h"
 #include "core/own_texts.h"
+#include "core/parse_number.h"
 #include "core/image.h"
 #include "core/vfs.h"
 #include "game/hud.h"
@@ -102,6 +104,19 @@ std::string usageText() {
 
 // the options (the developer options of the headless screenshots are listed in the head of this file)
 int AppOptions::parse(int argc, char** argv) {
+  // the value of a numeric option must be a number within its bounds; otherwise a message and the start ends (status 2)
+  const auto intArg = [](const char* option, const char* text, long long lo, long long hi, int& out) {
+    const std::optional<long long> value = sarac::parseInteger(text, lo, hi);
+    if (value) out = static_cast<int>(*value);
+    else std::fprintf(stderr, "invalid value for %s: \"%s\" (%lld..%lld)\n", option, text, lo, hi);
+    return value.has_value();
+  };
+  const auto decimalArg = [](const char* option, const char* text, double lo, double hi, float& out) {
+    const std::optional<double> value = sarac::parseDecimal(text, lo, hi);
+    if (value) out = static_cast<float>(*value);
+    else std::fprintf(stderr, "invalid value for %s: \"%s\" (%g..%g)\n", option, text, lo, hi);
+    return value.has_value();
+  };
   for (int i = 1; i < argc; ++i) {
     if (!std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h") || !std::strcmp(argv[i], "-?")) {
       std::printf("%s", usageText().c_str());
@@ -113,7 +128,7 @@ int AppOptions::parse(int argc, char** argv) {
     }
     if (!std::strcmp(argv[i], "--stats")) { shotStats = true; continue; }  // headless: Strg D line
     if (!std::strcmp(argv[i], "--f12")) { shotHelp = true; continue; }  // headless: F12 help of the shown screen
-    if (!std::strcmp(argv[i], "--keyhelp") && i + 1 < argc) { shotKeyHelp = std::atoi(argv[++i]); continue; }  // F1 page
+    if (!std::strcmp(argv[i], "--keyhelp") && i + 1 < argc) { if (!intArg("--keyhelp", argv[++i], 0, 100, shotKeyHelp)) return 2; continue; }  // F1 page
     if (!std::strcmp(argv[i], "--data") && i + 1 < argc) dataArg = argv[++i];
     else if (!std::strcmp(argv[i], "--shot") && i + 1 < argc) shotPath = argv[++i];
     else if (!std::strcmp(argv[i], "--asset") && i + 1 < argc) shotAsset = argv[++i];
@@ -129,7 +144,7 @@ int AppOptions::parse(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--offline")) netOffline = true;
     else if (!std::strcmp(argv[i], "--name") && i + 1 < argc) netName = argv[++i];
     else if (!std::strcmp(argv[i], "--password-file") && i + 1 < argc) netPasswordFile = argv[++i];
-    else if (!std::strcmp(argv[i], "--arena") && i + 1 < argc) netArena = std::atoi(argv[++i]);
+    else if (!std::strcmp(argv[i], "--arena") && i + 1 < argc) { if (!intArg("--arena", argv[++i], 0, 10, netArena)) return 2; }
     else if (!std::strcmp(argv[i], "--view") && i + 1 < argc) shotView = argv[++i];   // cockpit|external|forward|seraphim
     else if (!std::strcmp(argv[i], "--effect") && i + 1 < argc) shotEffect = argv[++i];
     else if (!std::strcmp(argv[i], "--clicks") && i + 1 < argc) clicks = argv[++i];
@@ -137,20 +152,20 @@ int AppOptions::parse(int argc, char** argv) {
     else if (!std::strcmp(argv[i], "--dockdevice")) shotDockDevice = true;
     else if (!std::strcmp(argv[i], "--boxes")) shotBoxes = true;
     else if (!std::strcmp(argv[i], "--nocull")) shotNoCull = true;
-    else if (!std::strcmp(argv[i], "--orbit") && i + 1 < argc) shotOrbit = std::atoi(argv[++i]);
-    else if (!std::strcmp(argv[i], "--sonarview") && i + 1 < argc) shotSonarView = std::atoi(argv[++i]);
+    else if (!std::strcmp(argv[i], "--orbit") && i + 1 < argc) { if (!intArg("--orbit", argv[++i], 0, 5, shotOrbit)) return 2; }
+    else if (!std::strcmp(argv[i], "--sonarview") && i + 1 < argc) { if (!intArg("--sonarview", argv[++i], 0, 10, shotSonarView)) return 2; }
     else if (!std::strcmp(argv[i], "--school")) shotSchool = true;
-    else if (!std::strcmp(argv[i], "--debris") && i + 1 < argc) shotDebris = float(std::atof(argv[++i]));
-    else if (!std::strcmp(argv[i], "--capsule") && i + 1 < argc) shotCapsule = float(std::atof(argv[++i]));
-    else if (!std::strcmp(argv[i], "--damage") && i + 1 < argc) shotDamage = std::atoi(argv[++i]);
-    else if (!std::strcmp(argv[i], "--mode") && i + 1 < argc) shotMode = std::atoi(argv[++i]);
-    else if (!std::strcmp(argv[i], "--home") && i + 1 < argc) shotHome = std::atoi(argv[++i]);
-    else if (!std::strcmp(argv[i], "--armor") && i + 1 < argc) shotArmor = std::atoi(argv[++i]);
+    else if (!std::strcmp(argv[i], "--debris") && i + 1 < argc) { if (!decimalArg("--debris", argv[++i], 0, 600000, shotDebris)) return 2; }
+    else if (!std::strcmp(argv[i], "--capsule") && i + 1 < argc) { if (!decimalArg("--capsule", argv[++i], 0, 600, shotCapsule)) return 2; }
+    else if (!std::strcmp(argv[i], "--damage") && i + 1 < argc) { if (!intArg("--damage", argv[++i], 0, 10000000, shotDamage)) return 2; }
+    else if (!std::strcmp(argv[i], "--mode") && i + 1 < argc) { if (!intArg("--mode", argv[++i], 0, 5, shotMode)) return 2; }
+    else if (!std::strcmp(argv[i], "--home") && i + 1 < argc) { if (!intArg("--home", argv[++i], 0, 4, shotHome)) return 2; }
+    else if (!std::strcmp(argv[i], "--armor") && i + 1 < argc) { if (!intArg("--armor", argv[++i], 0, 100, shotArmor)) return 2; }
     else if (!std::strcmp(argv[i], "--launcher-type") && i + 1 < argc) shotLauncherKw = argv[++i];
-    else if (!std::strcmp(argv[i], "--fire") && i + 1 < argc) shotFire = float(std::atof(argv[++i]));
-    else if (!std::strcmp(argv[i], "--launcher") && i + 1 < argc) shotLaunchers = std::atoi(argv[++i]);
+    else if (!std::strcmp(argv[i], "--fire") && i + 1 < argc) { if (!decimalArg("--fire", argv[++i], 0, 600, shotFire)) return 2; }
+    else if (!std::strcmp(argv[i], "--launcher") && i + 1 < argc) { if (!intArg("--launcher", argv[++i], 0, 10, shotLaunchers)) return 2; }
     else if (!std::strcmp(argv[i], "--mouse") && i + 1 < argc) std::sscanf(argv[++i], "%d,%d", &mouseX, &mouseY);
-    else if (!std::strcmp(argv[i], "--sim") && i + 1 < argc) simSeconds = float(std::atof(argv[++i]));
+    else if (!std::strcmp(argv[i], "--sim") && i + 1 < argc) { if (!decimalArg("--sim", argv[++i], 0, 3600, simSeconds)) return 2; }
     else if (!std::strcmp(argv[i], "--pose") && i + 1 < argc)  // "cellX,cellZ,heightAboveGround,yawDeg,pitchDeg"
       havePose = std::sscanf(argv[++i], "%f,%f,%f,%f,%f", &pose[0], &pose[1], &pose[2], &pose[3], &pose[4]) == 5;
   }
@@ -203,7 +218,13 @@ int main(int argc, char** argv) {
     const std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     MidiSong song;
     if (!parseMidi(data, song)) { std::fprintf(stderr, "not a MIDI file: %s\n", argv[2]); return 1; }
-    const int rate = 44100, secs = argc > 4 ? std::atoi(argv[4]) : int(song.length) + 1;
+    const int rate = 44100;
+    int secs = int(song.length) + 1;
+    if (argc > 4) {
+      const std::optional<long long> given = sarac::parseInteger(argv[4], 1, 3600);
+      if (!given) { std::fprintf(stderr, "invalid length in seconds: \"%s\" (1..3600)\n", argv[4]); return 2; }
+      secs = static_cast<int>(*given);
+    }
     MidiSynth syn(rate);
     syn.load(std::move(song));
     std::vector<int16_t> pcm(size_t(rate) * 2 * size_t(secs));
@@ -222,7 +243,7 @@ int main(int argc, char** argv) {
   // the user's own installation of the original game (core/game_install.h)
   install::Located where = install::locate(o.dataArg, argv[0]);
   install::Check inst = install::check(where.dir);
-  // I13 / A311: nothing usable found and the choice was not the command line's or the environment's: the player picks it
+  // A311: nothing usable found and the choice was not the command line's or the environment's: the player picks it
   if (!inst.ok && o.shotPath.empty() && where.source != "command line" && where.source != "OPENSARAC_DATA") {
     if (!runSetup(where, inst, ownTextDir(argv[0]))) return 1;
     where = install::locate(o.dataArg, argv[0]);

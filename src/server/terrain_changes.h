@@ -19,7 +19,7 @@ struct TerrainRules {
   int requestReach = 0;        // own: |dx| + |dz| between the asked position and the asker's report
   int requestMinMs = 0;        // the original server: at most every 0x9C4 ms (the periodic one)
   int restoreUnitSeconds = 0;  // the original server: _2AI_CurrentTimeSeconds >> 10
-  int effectMinMs = 0;         // own: one weapon effect of a kind per this time ( = 2000 ms)
+  int effectMinMs = 0;         // own: one weapon effect of a kind per this time (default 2000 ms)
   int dockReach = 0;           // own: |dx| + |dz| between the gate and the reporter of a docking flight
   int dockMinMs = 0;           // own: one docking flight report per this time
   int citySaracsMinMs = 0;     // own: one answer to 0x3D per this time

@@ -256,11 +256,10 @@ void Server::endTow(Session& s) {
 // artifacts only from verified pickups and their used time never lower than the server's.
 CityInfo Server::cityInfo() {
   CityInfo ci;
-  try {
+  store("read the members per city", Retry::NoRetry, [&] {
     const auto n = players_.membersPerCity(cfg_.gameMode);
     for (int c = 1; c <= 4; ++c) ci.members[c] = n[size_t(c)];
-  } catch (const db::Error&) {
-  }
+  });
   for (const auto& [c, o] : sessions_)
     if (o.loggedIn && o.player.city >= 1 && o.player.city <= 4) ++ci.online[o.player.city];
   return ci;
@@ -355,7 +354,7 @@ void Server::onReportPlayer(Session& s, const std::vector<uint8_t>& data, int64_
 }
 
 // the original server: the stations in order, the asker skipped; the first with the name (strncmp 0x20)
-// answers 0xB4 with its station when its memories 4 / 5 ( private room, trade room, set by 0x16) are
+// answers 0xB4 with its station when its memories 4 / 5 (private room and trade room, set by 0x16) are
 // free, else 0xB5 with 1; nobody: 0xB5 with 0
 void Server::onChatFind(Session& s, const std::vector<uint8_t>& data) {
   auto m = decodeChatFind(data);

@@ -1052,6 +1052,737 @@ void runSeaMore() {
   // Every gate of every city (FUN_00420e20 for each object with a Docking list, whatever its flag; gate k = k-th
   // element of the head-inserted StoreFacet list): start 40 m in front facing the gate, one short burst of thrust,
   // no collision on the way (tag 0x88 boxes), docking reaches this gate and finishes
+  // fingerprint of the dock run (--verbose): every city gate as in dockAll; per tick of the glide the pose (position,
+  // angles in 1/10000 rad), the gate states, then the pose after undocking
+  // fingerprint of the police on the world side (--verbose): 400 pseudo-random events - server states, attacks,
+  // returns, wrecks, escorts, the server's shots, hits by the player, explosions - offline and online, with world
+  // ticks; per event all boats (state, active, remote, pose), the outgoing messages, escorts, wrecks and points
+  if (section({"policeTrack"})) {
+    FrontEnd fe(*vfs);
+    fe.newPlayer();
+    World w(*vfs);
+    w.setCargo(&fe.player.cargo);
+    w.setPlayer(&fe.player);
+    w.setShip(&fe.player.ship);
+    w.setShipClass(fe.player.shipClass);
+    w.setOwnStation(4);
+    w.setHomeCity("Gabriel", 2);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    auto mixv = [&](const Vec3& v) { mix(int64_t(v.x * 16)); mix(int64_t(v.y * 16)); mix(int64_t(v.z * 16)); };
+    uint32_t r = 11;
+    auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
+    int msgs = 0, escorts = 0;
+    const int nBoats = int(w.police().boats().size());
+    for (int e = 0; e < 400 && nBoats >= 32; ++e) {
+      const int city = 1 + rnd(4), boat = rnd(8), op = rnd(10);
+      const PoliceBoat& b = w.police().boats()[size_t((city - 1) * 8 + boat)];
+      const Vec3 at = b.pos + Vec3{float(rnd(4000) - 2000), float(rnd(400) - 200), float(rnd(4000) - 2000)};
+      const Vec3 dir{std::sin(float(rnd(628)) / 100), 0, std::cos(float(rnd(628)) / 100)};
+      if (e == 200) w.setNetRefineries(true);
+      if (op == 0) w.applyPoliceState(0, city, boat, rnd(5), uint16_t(rnd(3) == 0 ? 4 : rnd(8)), at, dir, rnd(3000));
+      else if (op == 1) w.applyPoliceState(1, city, boat, 0, uint16_t(rnd(8)), at, dir, rnd(3000));
+      else if (op == 2) w.applyPoliceState(2, city, boat, 0, uint16_t(rnd(8)), at, dir, rnd(3000));
+      else if (op == 3) w.policeDestroyed(city, boat, rnd(3000));
+      else if (op == 4) w.policeEscort(uint16_t(rnd(8)), city, boat, at, dir, rnd(8000));
+      else if (op == 5) w.policeFire(city, boat, at, dir);
+      else if (op == 6) w.debugHitPolice((city - 1) * 8 + boat, rnd(1200));
+      else if (op == 7) w.setSubWorldPose(b.pos.x + 3000, b.pos.y, b.pos.z, 0);
+      for (int t = 0, n = rnd(30); t < n; ++t) w.update(0.02f);
+      for (const PoliceBoat& q : w.police().boats()) {
+        mix(q.state); mix(q.active); mix(q.remote); mix(q.damage); mixv(q.pos); mixv(q.dir);
+      }
+      for (const auto& m : w.takePoliceNet()) {
+        ++msgs;
+        mix(m.kind); mix(m.city); mix(m.boat); mix(m.mask); mix(m.damage); mixv(m.pos);
+      }
+      for (const auto& es : w.policeEscorts()) { ++escorts; mix(es.city); mix(es.boat); mixv(es.pos); }
+      mix(w.policeWrecks());
+      mix(fe.player.points);
+      for (int c = 0; c < 4; ++c) mix(w.attacker(c));
+    }
+    std::printf("policeTrack: %d boats, %d messages, %d escorts, %d wrecks, %016llx\n", nBoats, msgs, escorts,
+                w.policeWrecks(), (unsigned long long)h);
+    policeTrackOk = CK(nBoats == 32) && CK(msgs > 10) && CK(w.policeWrecks() > 0);
+  }
+  // fingerprint of the refineries on the world side (--verbose): 300 pseudo-random events - unit levels with ages
+  // (level checks, sale questions with Y / N / timeout), repairs offline and online, attacks, wall time and ticks; per
+  // event the question, messages, lifts (raised, height), outgoing messages and the attack times in the city news
+  if (section({"refineryTrack"})) {
+    World w(*vfs);
+    w.debugFreezeWall(1798000000);  // the wall clock moves only with the events (no second boundary of the real one)
+    Player pl;
+    pl.ship.load(*vfs);
+    w.setCargo(&pl.cargo);
+    w.setPlayer(&pl);
+    w.setShip(&pl.ship);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    auto mixs = [&](const std::string& m) { for (const char c : m) mix(c); mix(-1); };
+    uint32_t r = 5;
+    auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
+    auto& refs = w.refineries().refineries;
+    const int n = int(refs.size());
+    int asked = 0, sold = 0, msgs = 0;
+    for (int e = 0; e < 300 && n > 0; ++e) {
+      const int k = rnd(n), op = rnd(9);
+      Refinery& rf = refs[size_t(k)];
+      if (e == 150) w.setNetRefineries(true);
+      if (op == 0 || op == 1) {  // units with ages: up to five levels, the next one ready soon
+        int home = 1 + rnd(4);
+        rf.ownerMask |= 1 << (home - 1);
+        if (rnd(2)) w.setHomeCity("", home);
+        rf.state = rnd(3) == 0 ? 0 : 1;
+        const long long now = w.wallS();
+        int lv = 0;
+        const int top = 1 + rnd(6);
+        for (auto& p : rf.places)
+          if (!p.torpedo) {
+            p.level = ++lv <= top ? lv : 0;
+            p.placedS = lv < top ? now - 100000 : now - 5400 + rnd(4);
+            p.damage = rnd(3) == 0 ? rnd(200) : 0;
+          }
+        w.noteRefineryLevel(k);
+      } else if (op == 2) {
+        if (w.sellQuestionOpen()) { const int a = w.answerSellQuestion(rnd(2) == 0); sold += a >= 0; mix(a); }
+      } else if (op == 3) {
+        w.repairTower(k, rnd(4));
+      } else if (op == 4) {
+        w.repairUnit(k, 1 + rnd(5));
+      } else if (op == 5) {
+        w.refineryAttacked(k);
+      } else if (op == 6) {
+        w.debugAdvanceWall(1 + rnd(3));
+      }
+      for (int t = 0, m = rnd(60); t < m; ++t) w.update(0.02f);
+      asked += w.sellQuestionOpen();
+      mix(w.sellQuestionOpen());
+      if (const std::string m = w.popMessage(); !m.empty()) { ++msgs; mixs(m); mix(w.messageMs()); }
+      for (int i = 0; i < n; ++i) { mix(w.refineryRaised(i)); mix(int64_t(w.refineryMainY(i) * 16)); }
+      for (const auto& q : w.takeRefineryNet()) { mix(q.kind); mix(q.refinery); mix(q.place); mix(q.level); mix(q.damage); }
+      for (const auto& p : rf.places) mix(p.damage);
+      for (int c = 1; c <= 4; ++c) { const Radio::News nw = w.cityNewsFor(c); for (const auto& l : nw.lines) mixs(l); mix(nw.newestAttackMs); }
+    }
+    std::printf("refineryTrack: %d refineries, %d open, %d sold, %d messages, %016llx\n", n, asked, sold, msgs,
+                (unsigned long long)h);
+    refineryTrackOk = CK(n > 0) && CK(asked > 0) && CK(msgs > 0);
+  }
+  // fingerprint of the animal square index (--verbose): the SARAC at 300 pseudo-random places, offline then online,
+  // with ticks; per place the animals near (count for three radii, radius of each type) and the outgoing animal
+  // messages (the square question 0x37 and whatever the attackers send)
+  if (section({"animalTrack"})) {
+    World w(*vfs);
+    Player pl;
+    pl.ship.load(*vfs);
+    w.setCargo(&pl.cargo);
+    w.setPlayer(&pl);
+    w.setShip(&pl.ship);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    uint32_t r = 9;
+    auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
+    const auto& d = w.animalData();
+    int msgs = 0, near = 0;
+    for (int e = 0; e < 300 && !d.animals().empty(); ++e) {
+      if (e == 150) w.setNetRefineries(true);
+      const Animal& an = d.animals()[size_t(rnd(int(d.animals().size())))];
+      const float x = an.cx + float(rnd(60000) - 30000), z = an.cz + float(rnd(60000) - 30000);
+      w.setPose(w.worldToCellX(x), w.worldToCellZ(z), 500 + rnd(3000), float(rnd(360)), 0);
+      for (int t = 0, n = 1 + rnd(5); t < n; ++t) w.update(0.02f);
+      for (const float rad : {5000.0f, 25000.0f, 140000.0f}) { const int c = w.animalsNearCount(rad); near += c; mix(c); }
+      for (const auto& m : w.takeAnimalNet()) { ++msgs; mix(m.kind); mix(m.animal); mix(m.value); }
+    }
+    for (int i = 0; i < int(d.animals().size()); i += 7) mix(int64_t(w.debugAnimalRadius(i) * 16));
+    std::printf("animalTrack: %zu animals, %d near, %d messages, %016llx\n", d.animals().size(), near, msgs,
+                (unsigned long long)h);
+    animalTrackOk = CK(!d.animals().empty()) && CK(near > 0) && CK(msgs > 0);
+  }
+  // fingerprint of the outposts' energy guns (--verbose): 240 pseudo-random events - control boxes of random cities on
+  // the platforms of a random outpost, direct hits that set the attack flags, the SARAC near or far (also beyond the
+  // 90000 cm of the guns and the 50000 cm of a shot, on either side of the building), foreign SARACs with gun flags,
+  // positions and velocities; per tick the lasers (place, direction, way, seen only), the guns' clocks and round
+  // robin, the hull
+  if (section({"laserTrack"})) {
+    World w(*vfs);
+    w.debugFreezeWall(1798000000);
+    Player pl;
+    pl.ship.load(*vfs);
+    w.setCargo(&pl.cargo);
+    w.setPlayer(&pl);
+    w.setShip(&pl.ship);
+    w.setHomeCity("Gabriel", 2);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    auto mixv = [&](const Vec3& v) { mix(int64_t(v.x * 16)); mix(int64_t(v.y * 16)); mix(int64_t(v.z * 16)); };
+    uint32_t r = 17;
+    auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
+    const int n = int(w.outposts().size());
+    int shots = 0, seen = 0, own = 0, hits = 0, most = 0, ticks = 0;
+    std::vector<RemoteSubs::View> proxies;
+    int oi = 0;
+    for (int e = 0; e < 240 && n > 0; ++e) {
+      if (e % 30 == 0) {  // another outpost with new boxes, sometimes attacked
+        oi = rnd(n);
+        for (OutpostPart& p : w.outpostsMutable()[size_t(oi)].platforms) p.box = rnd(5);
+        if (rnd(2) && !w.outposts()[size_t(oi)].platforms.empty()) w.debugHitOutpostPlatform(oi, 0, 1);
+      }
+      const Outpost& o = w.outposts()[size_t(oi)];
+      const int op = rnd(4);
+      const float range = op == 0 ? 120000.0f : op == 1 ? 60000.0f : 30000.0f;
+      if (op != 3) {
+        const float x = float(o.building.x) + (float(rnd(2000)) / 1000 - 1) * range;
+        const float z = float(o.building.z) + (float(rnd(2000)) / 1000 - 1) * range;
+        w.setPose(w.worldToCellX(x), w.worldToCellZ(z), 300 + rnd(3000), float(rnd(360)), 0);
+      } else {  // foreign SARACs near the guns
+        proxies.clear();
+        for (int k = 0, m = rnd(4); k < m; ++k) {
+          RemoteSubs::View pv;
+          pv.station = uint16_t(1 + rnd(9));
+          pv.fresh = rnd(5) != 0;
+          pv.guns = uint8_t(rnd(16));
+          pv.pos = Vec3{float(o.building.x + rnd(60000) - 30000), w.subPos().y + float(rnd(2000) - 1000),
+                        float(o.building.z + rnd(60000) - 30000)};
+          pv.vel = Vec3{float(rnd(2000) - 1000), float(rnd(200) - 100), float(rnd(2000) - 1000)};
+          proxies.push_back(pv);
+        }
+      }
+      for (int t = 0, m = 1 + rnd(120); t < m; ++t) {
+        w.setRemoteSubs(proxies);
+        const int before = int(w.debugLaserList().size()), hull0 = pl.ship.hullPercent();
+        w.update(0.02f);
+        hits += pl.ship.hullPercent() != hull0;
+        for (int sl = 0; sl < int(pl.ship.slots().size()); ++sl) {  // the raw damage of every device and armour
+          if (const auto* dv = pl.ship.device(sl)) mix(dv->damage);
+          if (const auto* ar = pl.ship.armor(sl)) mix(ar->damage);
+        }
+        ++ticks;
+        const auto& ls = w.debugLaserList();
+        shots += std::max(0, int(ls.size()) - before);
+        most = std::max(most, int(ls.size()));
+        mix(int64_t(ls.size()));
+        for (const auto& l : ls) { mixv(l.pos); mixv(l.dir); mix(int64_t(l.travelled * 16)); mix(l.visual); seen += l.visual; own += !l.visual; }
+        mix(pl.ship.hullPercent());
+      }
+      for (const Outpost& q : w.outposts()) {
+        mix(q.gunsActive);
+        for (const OutpostPart& g : q.guns) { mix(int64_t(g.lastShotMs)); mix(int64_t(g.remoteShotMs)); mix(g.remoteLast); }
+      }
+      mix(w.attackedCities());
+      pl.ship.repairAll();
+    }
+    std::printf("laserTrack: %d outposts, %d ticks, %d shots, at most %d, %d own / %d seen-only laser ticks, %d hits, "
+                "%016llx\n", n, ticks, shots, most, own, seen, hits, (unsigned long long)h);
+    laserTrackOk = CK(n > 0) && CK(shots > 20) && CK(own > 0) && CK(seen > 0) && CK(hits > 0);
+  }
+  // fingerprint of the bleeding animals (--verbose): 150 events - bleeds at animals near the SARAC (hit points around
+  // the body, delays 0..3000 ms), foreign bleeds, a kill now and then, moving away, jumps to the end; per tick the number of bleeds and every blood
+  // sprite with its place
+  // an armed depth charge goes off only within mine radius + 1999 of the SARAC (FUN_00522a90), even where the gap to
+  // the SARAC's box is below 2000 (game/mine_sim.h mineReach)
+  if (section({"depthChargeReach"})) {
+    World w(*vfs);
+    const Vec3 s0 = w.subPos();
+    w.setSubWorldPose(std::round(s0.x), std::round(s0.y), std::round(s0.z), 0);
+    const Vec3 me = w.subPos();
+    const int r = w.debugMineRadius();
+    const Vec3 fwd{0, 0, 1};
+    const Vec3 in = me + fwd * float(r + 1999), out = me + fwd * float(r + 2000);
+    const int gapIn = w.debugSubMineGap(in), gapOut = w.debugSubMineGap(out);
+    w.debugClearMines();
+    w.debugArmedDepthCharge(out, 0);
+    const bool spared = CK(w.debugMineCount() == 1);
+    w.debugClearMines();
+    w.debugArmedDepthCharge(in, 0);
+    const bool hit = CK(w.debugMineCount() == 0);
+    std::printf("depthChargeReach: mine radius %d, gaps %d / %d\n", r, gapIn, gapOut);
+    depthChargeReachOk = CK(r > 0) && CK(gapIn >= 0 && gapIn < 2000) && CK(gapOut >= 0 && gapOut < 2000) && spared && hit;
+  }
+  if (section({"bleedTrack"})) {
+    World w(*vfs);
+    w.debugFreezeWall(1798000000);
+    const auto& d = w.animalData();
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    uint32_t r = 23;
+    auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
+    int started = 0, maxBleeds = 0, bloodTicks = 0, target = -1;
+    for (int e = 0; e < 150 && !d.animals().empty(); ++e) {
+      const int op = rnd(6);
+      Vec3 a;
+      if (op == 0 || target < 0) {  // next animal (alive): the SARAC 6000 cm beside it
+        for (int k = 0; k < 20; ++k) {
+          const int c = rnd(int(d.animals().size()));
+          if (!d.animals()[size_t(c)].dead && w.animalPos(c, a)) { target = c; break; }
+        }
+        if (target >= 0 && w.animalPos(target, a)) w.setSubWorldPose(a.x + 6000, a.y, a.z, 0);
+      } else if (op <= 3 && w.animalPos(target, a)) {
+        const Vec3 at = a + Vec3{float(rnd(4000) - 2000), float(rnd(1000) - 500), float(rnd(4000) - 2000)};
+        w.debugStartBleed(target, rnd(4) * 1000, at);
+        ++started;
+      } else if (op == 4 && rnd(4) == 0) {
+        w.debugHitAnimal(target, 100000, a);  // kills every animal; amount * 10000 stays within int
+      } else if (op == 4 && w.animalPos(target, a)) {  // a foreign station's bleed (0x35): from now, at point 0
+        w.applyAnimalEvent(0, target, 7, 0, 0);
+        ++started;
+      } else if (op == 5 && rnd(3) == 0) {
+        w.setSubWorldPose(a.x + 40000, a.y, a.z, 0);  // out of the 25000-cm reach
+      } else if (op == 5 && rnd(2) == 0) {
+        w.debugAdvanceClock(899000.0 + rnd(3) * 1000.0);  // just before / at / after the 900000-ms end
+      }
+      for (int t = 0, n = 20 + rnd(150); t < n; ++t) {
+        w.update(0.02f);
+        maxBleeds = std::max(maxBleeds, w.debugBleeds());
+        mix(w.debugBleeds());
+        int blood = 0;
+        for (const auto& ef : w.debugEffects())
+          if (ef.op == 2 && ef.frameMs == 200) {
+            ++blood;
+            mix(ef.size); mix(int64_t(ef.y * 16));
+          }
+        bloodTicks += blood > 0;
+        for (const auto& ef : w.debugEffects())
+          if (ef.op == 2 && ef.frameMs == 200)
+            for (const Vec3& q : w.debugEffectPositions(ef.size, 200)) { mix(int64_t(q.x * 16)); mix(int64_t(q.z * 16)); }
+      }
+    }
+    std::printf("bleedTrack: %d started, max %d at once, %d ticks with blood, %016llx\n", started, maxBleeds, bloodTicks,
+                (unsigned long long)h);
+    // A322: a foreign bleed with a point outside the model's list is dropped, one that got in anyway ends at the next
+    // tick (the original reads past the list); a fresh world with only these bleeds
+    bool badPoint = false;
+    {
+      World w2(*vfs);
+      const auto& d2 = w2.animalData();
+      int alive = -1;
+      Vec3 q;
+      for (int k = 0; k < int(d2.animals().size()) && alive < 0; ++k)
+        if (!d2.animals()[size_t(k)].dead && w2.animalPos(k, q)) alive = k;
+      if (alive >= 0) {
+        w2.setSubWorldPose(q.x + 6000, q.y, q.z, 0);
+        w2.update(0.02f);
+        w2.applyAnimalEvent(0, alive, 7, 60000, 0);
+        w2.applyAnimalEvent(0, alive, 7, -1, 0);
+        const int net = w2.debugBleeds();
+        w2.debugAddBleed(alive, 60000);
+        w2.debugAddBleed(alive, -1);
+        w2.debugAddBleed(alive, 0);  // a valid one stays
+        const int stored = w2.debugBleeds();
+        w2.update(0.02f);
+        badPoint = CK(net == 0) && CK(stored == 3) && CK(w2.debugBleeds() == 1);
+      }
+    }
+    bleedTrackOk = CK(started > 30) && CK(maxBleeds >= 2) && CK(bloodTicks > 100) && badPoint;
+  }
+  // fingerprint of smoke and sparks (--verbose): 200 pseudo-random events - the sonic emitter near animals, police
+  // boats and a transport ship (smoke of the own SARAC and of every object in reach), the effects of a foreign SARAC's
+  // emitter (smoke around it) and anti-artefact weapon (sparks while the own SARAC is in reach), inside and outside
+  // views; per tick the clocks, the smoking objects and every sprite
+  if (section({"smokeTrack"})) {
+    FrontEnd fe(*vfs);
+    fe.newPlayer();
+    fe.installStartTanks();
+    const Catalog& cat = fe.catalog();
+    Player& p = fe.player;
+    std::fill(p.cargo.begin(), p.cargo.end(), -1);
+    p.cargoAnchor.clear(); p.cargoFill.clear(); p.cargoState.clear(); p.cargoAmmo.clear(); p.cargoPacked.clear();
+    p.cargoUpgrades.clear();
+    bool placed = false;
+    for (const auto& it : cat.items)
+      if (it.keyword == "SONIC_RESONATOR") placed = cargo::place(p, it, -1, 2) && weapons::select(p, cat, 1);
+    World w(*vfs);
+    w.debugFreezeWall(1798000000);
+    w.setCargo(&p.cargo);
+    w.setPlayer(&p);
+    w.setShip(&p.ship);
+    w.setHomeCity("Gabriel", 2);
+    int ri = -1;
+    for (int i = 0; i < int(w.refineries().refineries.size()) && ri < 0; ++i)
+      for (const RefineryPlace& rp : w.refineries().refineries[size_t(i)].places)
+        if (rp.torpedo) ri = i;
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    auto mixv = [&](const Vec3& v) { mix(int64_t(v.x * 16)); mix(int64_t(v.y * 16)); mix(int64_t(v.z * 16)); };
+    uint32_t r = 19;
+    auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
+    const auto& d = w.animalData();
+    const auto& boats = w.police().boats();
+    const World::View views[4] = {World::View::Cockpit, World::View::External, World::View::Forward, World::View::Photo};
+    int smokeTicks = 0, sparkTicks = 0, smokerTicks = 0, puffs = 0;
+    for (int e = 0; e < 200 && placed && ri >= 0 && !d.animals().empty() && boats.size() >= 32; ++e) {
+      if (w.transportsActive() == 0 && e % 25 == 0 && w.startTransport(ri, "Gabriel")) w.debugRunTransports(700);
+      for (int sl = 0; sl < int(p.ship.slots().size()); ++sl)  // power for the emitter
+        if (ShipSystems::Tank* t = p.ship.tank(sl); t && t->kind == 1) t->fill = t->max;
+      const int op = rnd(8);
+      const Vec3 off{float(rnd(6000) - 3000), float(rnd(1000) - 500), float(rnd(6000) - 3000)};
+      if (op == 0) {
+        const Vec3 b = boats[size_t(rnd(32))].pos + off;
+        w.setSubWorldPose(b.x, b.y, b.z, float(rnd(628)) / 100);
+        for (int t = 0; t < 5; ++t) w.update(0.02f);  // the boats near become active
+      } else if (op == 1) {
+        Vec3 a;
+        if (w.animalPos(rnd(int(d.animals().size())), a)) w.setSubWorldPose(a.x + off.x, a.y + off.y, a.z + off.z, 0);
+      } else if (op == 2 && w.transportsActive() > 0) {
+        const Vec3 t = w.transportPos(0) + off;
+        w.setSubWorldPose(t.x, t.y, t.z, float(rnd(628)) / 100);
+      } else if (op == 3 || op == 4) {
+        mix(w.fireEmitter());
+      } else if (op == 5 || op == 6) {  // a foreign SARAC's emitter (1) or anti-artefact weapon (2)
+        RemoteSubs::View pv;
+        pv.station = 7;
+        pv.fresh = true;
+        pv.pos = w.subPos() + off * 2.0f;
+        w.setRemoteSubs({pv});
+        w.applyWeaponEffect(op == 5 ? 1 : 2, 7, 2000 + rnd(20000));
+      } else {
+        w.setView(views[rnd(4)]);
+      }
+      for (int t = 0, n = rnd(80); t < n; ++t) {
+        const size_t fx0 = w.debugEffects().size();
+        w.update(0.02f);
+        smokeTicks += w.smokeMs() > 0;
+        sparkTicks += w.debugSparkMs() > 0;
+        smokerTicks += w.debugSmokers();
+        puffs += int(w.debugEffects().size()) > int(fx0);
+        mix(w.smokeMs()); mix(w.debugSparkMs()); mix(w.debugSmokers());
+        for (const auto& ef : w.debugEffects()) { mix(ef.emit); mix(ef.op); mix(ef.size); mix(ef.frameMs); mix(int64_t(ef.y * 16)); }
+        for (const auto& ef : w.debugEffects())  // the place of every sprite (by its size and frame time)
+          for (const Vec3& q : w.debugEffectPositions(ef.size, ef.frameMs)) mixv(q);
+      }
+      while (!w.popMessage().empty()) {}
+      p.ship.repairAll();
+    }
+    std::printf("smokeTrack: %d smoke ticks, %d spark ticks, %d smoker ticks, %d ticks with new sprites, %016llx\n",
+                smokeTicks, sparkTicks, smokerTicks, puffs, (unsigned long long)h);
+    smokeTrackOk = CK(placed) && CK(ri >= 0) && CK(smokeTicks > 0) && CK(sparkTicks > 0) && CK(smokerTicks > 0);
+  }
+  // the damage bands at their limits in the world (game/blast_rules.h): FUN_00533320 on police boats and animals (gap =
+  // distance - radius as a float: full up to 0, a quarter up to 500, an eighth up to 1000), the band of 0x98 for a
+  // server mine's blast at a boat, a lying mine's blast at an outpost box (full below 1500, a third below 2500) and the
+  // sonic emitter (reach 7500, damage 20: 3x up to 2500, 2x up to 5000, 1x up to 7500 beyond both radii)
+  if (section({"blastBands"})) {
+    FrontEnd fe(*vfs);
+    fe.newPlayer();
+    fe.installStartTanks();
+    const Catalog& cat = fe.catalog();
+    Player& pl = fe.player;
+    World w(*vfs);
+    w.setCargo(&pl.cargo);
+    w.setPlayer(&pl);
+    w.setShip(&pl.ship);
+    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    w.update(0.02f);
+    const std::vector<float> gaps{-1.0f, 0.0f, 0.5f, 499.5f, 500.5f, 999.5f, 1000.5f};
+    const std::vector<int> bands16{16, 16, 4, 4, 2, 2, 0};
+    PoliceBoat& b = w.policeForTests().boats()[0];
+    b.active = true;
+    b.state = 0;
+    b.pos = w.subPos() + Vec3{20000, 0, 0};
+    const float pr = w.debugPoliceRadius();
+    std::vector<int> boat;
+    for (const float gap : gaps) {
+      const int d0 = b.damage;
+      w.debugAreaBlast(b.pos + Vec3{pr + gap, 0, 0}, 16);
+      boat.push_back(b.damage - d0);
+    }
+    const auto& d = w.animalData();
+    int ai = -1;  // a living animal that survives the seven blasts (8 points each), radius below 900 (search 2000)
+    for (int i = 0; i < int(d.animals().size()) && ai < 0; ++i)
+      if (!d.animals()[size_t(i)].dead && d.animals()[size_t(i)].hp / 10000 >= 50 && w.debugAnimalRadius(i) < 900) ai = i;
+    std::vector<int> animal;
+    Vec3 ap;
+    if (ai >= 0 && w.animalPos(ai, ap)) {
+      const float r = w.debugAnimalRadius(ai);
+      for (const float gap : gaps) {
+        const int d0 = d.animals()[size_t(ai)].damage;
+        w.debugAreaBlast(ap + Vec3{0, 0, r + gap}, 8);
+        animal.push_back((d.animals()[size_t(ai)].damage - d0) / 10000);
+      }
+    }
+    // a control box on platform 0 of outpost 0, a lying mine 1499 / 1500 / 2499 / 2500 cm from it (damage 9)
+    std::vector<int> box;
+    if (!w.outposts().empty() && !w.outposts()[0].platforms.empty()) {
+      w.applyOutpostBox(0, 0, 1, 0, 1, 1, "Ada");
+      const Vec3 q = w.debugOutpostPartPoint(0, 0);
+      for (const float dist : {1499.0f, 1500.0f, 2499.0f, 2500.0f}) {
+        const int d0 = w.outposts()[0].platforms[0].boxDamage;
+        w.debugMineBlast(q + Vec3{0, dist, 0}, 9);
+        box.push_back(w.outposts()[0].platforms[0].boxDamage - d0);
+      }
+    }
+    // the sonic emitter at the boat 2498 .. 7503 cm beyond both radii (integer gap)
+    const CatalogItem* em = nullptr;
+    for (const auto& it : cat.items) if (it.keyword == "SONIC_RESONATOR") em = &it;
+    std::fill(pl.cargo.begin(), pl.cargo.end(), -1);
+    pl.cargoAnchor.clear(); pl.cargoFill.clear(); pl.cargoState.clear(); pl.cargoAmmo.clear(); pl.cargoPacked.clear();
+    pl.cargoUpgrades.clear();
+    std::vector<int> sonic;
+    if (em && cargo::place(pl, *em, -1, 2) && weapons::select(pl, cat, 1)) {
+      const float own = float(int(w.debugSubRadius())) + float(int(pr));
+      for (const int gap : {2498, 2503, 4998, 5003, 7498, 7503}) {
+        const Vec3 s = w.subPos();
+        b.pos = {s.x, s.y, std::floor(s.z) + own + float(gap) + 0.25f};
+        const int d0 = b.damage;
+        w.fireEmitter();
+        sonic.push_back(b.damage - d0);
+      }
+    }
+    // online: a server mine's blast reports the band of each boat in reach (0x98)
+    w.setNetRefineries(true);
+    w.takePoliceNet();
+    std::vector<int> net;
+    b.pos = w.subPos() + Vec3{20000, 0, 0};
+    for (const float gap : gaps) {
+      w.serverMineGone(77, b.pos + Vec3{0, 0, pr + gap}, true);
+      int band = -1;
+      for (const auto& m : w.takePoliceNet()) if (m.kind == 5 && m.mineId == 77) band = m.band;
+      net.push_back(band);
+    }
+    auto show = [](const std::vector<int>& v) { std::string t; for (int x : v) t += std::to_string(x) + " "; return t; };
+    std::printf("blast bands: boat %s| animal %s| box %s| sonic %s| 0x98 %s\n", show(boat).c_str(), show(animal).c_str(),
+                show(box).c_str(), show(sonic).c_str(), show(net).c_str());
+    blastBandsOk = CK(boat == bands16) && CK((animal == std::vector<int>{8, 8, 2, 2, 1, 1, 0})) && CK((box == std::vector<int>{9, 3, 3, 0})) &&
+                   CK((sonic == std::vector<int>{60, 40, 40, 20, 20, 0})) &&
+                   CK((net == std::vector<int>{0, 0, 1, 1, 2, 2, -1}));
+  }
+  // fingerprint of the weapons on the world side (--verbose): 300 pseudo-random events - own torpedoes (light, heavy,
+  // shock, harpoon) at police boats, animals, outpost platforms, refinery towers, a transport ship and a foreign SARAC,
+  // guided ones at a locked animal, police and tower torpedoes at the SARAC, lying mines, depth charges, lasers and
+  // blasts, offline and online; per event the flights, mines, lasers, the damage of every target, effects, messages
+  // and the outgoing reports
+  if (section({"weaponTrack"})) {
+    const Catalog cat = loadCatalog(*vfs);
+    Player pl;
+    pl.ship.load(*vfs);
+    for (const auto& it : cat.items)
+      if (it.keyword == "LIGHT_TORPEDO_LAUNCHER") cargo::place(pl, it);
+    weapons::applyUpgrade(pl, cat, 0, 4);
+    weapons::select(pl, cat, 1);
+    World w(*vfs);
+    w.debugFreezeWall(1798000000);
+    w.setCargo(&pl.cargo);
+    w.setPlayer(&pl);
+    w.setShip(&pl.ship);
+    w.setHomeCity("Gabriel", 2);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    auto mixv = [&](const Vec3& v) { mix(int64_t(v.x * 16)); mix(int64_t(v.y * 16)); mix(int64_t(v.z * 16)); };
+    auto mixs = [&](const std::string& m) { for (const char c : m) mix(c); mix(-1); };
+    uint32_t r = 13;
+    auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
+    auto unit = [](Vec3 d) { const float l = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z); return l > 0 ? d * (1.0f / l) : Vec3{0, 0, 1}; };
+    int ri = -1, pi = -1;
+    for (int i = 0; i < int(w.refineries().refineries.size()) && ri < 0; ++i)
+      for (int k = 0; k < int(w.refineries().refineries[size_t(i)].places.size()); ++k)
+        if (w.refineries().refineries[size_t(i)].places[size_t(k)].torpedo) { ri = i; pi = k; break; }
+    if (ri >= 0 && w.startTransport(ri, "Gabriel")) w.debugRunTransports(700);
+    w.setPose(489, 330.5f, 600, 0, 0);
+    w.update(0.02f);
+    const auto& d = w.animalData();
+    const auto& boats = w.police().boats();
+    const uint8_t kinds[4] = {1, 2, 0x13, 3};
+    int fired = 0, gone = 0, envHits = 0, remoteHits = 0, msgs = 0, maxMines = 0, maxLasers = 0;
+    Vec3 home = w.subPos();
+    for (int e = 0; e < 300 && ri >= 0 && !d.animals().empty() && boats.size() >= 32; ++e) {
+      if (e == 150) { w.setNetRefineries(true); w.setNetDepth(true); }
+      if (e == 60 || e == 120) w.setDockingDevice(e == 60);  // torpedoes at the SARAC roll an aim mode (chaff)
+      const Vec3 me = w.subPos();
+      RemoteSubs::View pv;  // a foreign SARAC 6000 cm ahead of the starting place
+      pv.station = 7;
+      pv.pos = home + Vec3{0, 0, 6000};
+      pv.pos.y = w.groundHeight(pv.pos.x, pv.pos.z) + 300;
+      pv.fresh = true;
+      if (e % 50 == 0) w.setRemoteSubs({pv});
+      if (w.transportsActive() == 0 && e % 20 == 0 && w.startTransport(ri, "Gabriel")) w.debugRunTransports(700);
+      const int op = rnd(14);
+      const Vec3 off{float(rnd(16000) - 8000), float(rnd(1600) - 800), float(rnd(16000) - 8000)};
+      const uint8_t kind = kinds[rnd(4)];
+      const int dmg = 5 + rnd(120);
+      auto shootAt = [&](const Vec3& at, float dist = 4000.0f) {
+        const Vec3 from = at + unit(off) * dist;
+        w.debugFireTorpedo(from, unit(at - from), dmg, kind);
+        ++fired;
+      };
+      if (op == 0) {
+        size_t k = size_t(rnd(32));  // an active boat if there is one
+        for (size_t j = 0; j < 32 && !boats[k].active; ++j) k = (k + 1) % 32;
+        shootAt(boats[k].pos);
+      } else if (op == 1) {
+        Vec3 a;
+        if (w.animalPos(rnd(int(d.animals().size())), a)) shootAt(a);
+      } else if (op == 2 && !w.outposts().empty()) {
+        const Outpost& o = w.outposts()[size_t(rnd(int(w.outposts().size())))];
+        if (!o.platforms.empty()) {
+          const OutpostPart& p = o.platforms[size_t(rnd(int(o.platforms.size())))];
+          shootAt({float(p.x), w.groundHeight(float(p.x), float(p.z)) + 300, float(p.z)});
+        }
+      } else if (op == 3) {
+        const Refinery& rf = w.refineries().refineries[size_t(rnd(int(w.refineries().refineries.size())))];
+        if (!rf.places.empty()) {
+          const RefineryPlace& p = rf.places[size_t(rnd(int(rf.places.size())))];
+          shootAt({float(p.x), w.groundHeight(float(p.x), float(p.z)) + 300, float(p.z)});
+        }
+      } else if (op == 4) {
+        if (w.transportsActive() > 0 && rnd(2)) shootAt(w.transportPos(0), 300.0f);
+        else if (!w.remoteSubs().empty()) shootAt(w.remoteSubs()[0].pos);
+      } else if (op == 5) {
+        w.debugPoliceTorpedo(me + Vec3{off.x, std::fabs(off.y), off.z} * 0.3f);
+      } else if (op == 6) {
+        if (rnd(2)) w.debugTowerTorpedo(me + Vec3{off.x, std::fabs(off.y), off.z} * 0.3f);
+        else mix(w.towerFire(ri, pi, rnd(8)));
+      } else if (op == 7) {
+        const Vec3 at = w.transportsActive() > 0 && rnd(3) == 0 ? w.transportPos(0) + Vec3{off.x * 0.5f, -1000, off.z * 0.5f}
+                                                                 : me + off * 0.4f;
+        w.debugLyingMine(at, dmg, rnd(3) == 0, rnd(2) == 0);
+      } else if (op == 8) {
+        w.debugArmedDepthCharge(me + off * 0.3f, dmg);
+      } else if (op == 9) {
+        const Vec3 from = me + off * 2.0f;
+        w.debugAddLaser(from, unit(me - from));
+      } else if (op == 10) {  // move the SARAC: to a police boat, an animal, the transport ship or back
+        const int where = rnd(4);
+        Vec3 to = home;
+        if (where == 0) to = boats[size_t(rnd(2) ? 0 : rnd(32))].pos + Vec3{3000, 0, 0};
+        else if (where == 1) w.animalPos(rnd(int(d.animals().size())), to);
+        else if (where == 2 && w.transportsActive() > 0) to = w.transportPos(0) + Vec3{0, 0, -5000};
+        w.setSubWorldPose(to.x, to.y, to.z, float(rnd(628)) / 100);
+      } else if (op == 11) {  // a guided torpedo at a locked animal 120 m ahead
+        Vec3 a;
+        const int target = rnd(int(d.animals().size()));
+        for (int k = 0; k < 60 && w.animalPos(target, a); ++k) {
+          w.setPose(w.worldToCellX(a.x), w.worldToCellZ(a.z - 12000), a.y - w.groundHeight(a.x, a.z - 12000), 0, 0);
+          w.update(0.02f);
+        }
+        mix(w.lockedTarget());
+        w.fireKey();
+      } else if (op == 12) {  // blasts and direct hits
+        const int which = rnd(3);
+        if (which == 0 && w.transportsActive() > 0) w.debugTransportBlast(w.transportPos(0) + off * 0.1f, dmg);
+        else if (which == 1) {  // a lying mine's blast near a refinery place or an outpost platform
+          Vec3 at = me + off * 0.2f;
+          const Refinery& rf = w.refineries().refineries[size_t(rnd(int(w.refineries().refineries.size())))];
+          const Outpost& o = w.outposts()[size_t(rnd(int(w.outposts().size())))];
+          if (rnd(2) && !rf.places.empty()) {
+            const RefineryPlace& p = rf.places[size_t(rnd(int(rf.places.size())))];
+            at = {float(p.x), 0, float(p.z)};
+          } else if (!o.platforms.empty()) {
+            const OutpostPart& p = o.platforms[size_t(rnd(int(o.platforms.size())))];
+            at = {float(p.x), 0, float(p.z)};
+          }
+          at = at + Vec3{off.x * 0.3f, 0, off.z * 0.3f};
+          at.y = w.groundHeight(at.x, at.z) + float(rnd(1500));
+          w.debugMineBlast(at, dmg);
+        } else {
+          w.debugHitPolice(rnd(32), dmg * 4);
+        }
+      } else {  // a near miss: a torpedo straight down to the ground 300..1500 cm beside a target near the ground
+        const int which = rnd(4);
+        Vec3 tp = me;
+        if (which == 0) {
+          for (int k = 0; k < 200; ++k) {
+            Vec3 a;
+            if (w.animalPos(rnd(int(d.animals().size())), a) && a.y - w.groundHeight(a.x, a.z) < 1500) { tp = a; break; }
+          }
+        } else if (which == 1) {
+          for (const PoliceBoat& b : boats)
+            if (b.active) { tp = b.pos; break; }
+        } else if (which == 2 && !w.remoteSubs().empty()) {
+          tp = w.remoteSubs()[0].pos;
+        }
+        const float a = float(rnd(628)) / 100, dist = float(300 + rnd(1200));
+        Vec3 at{tp.x + std::sin(a) * dist, 0, tp.z + std::cos(a) * dist};
+        at.y = std::max(w.groundHeight(at.x, at.z), tp.y - 1200) + 400;
+        w.debugFireTorpedo(at, {0, -1, 0}, dmg, kinds[rnd(3)]);
+        ++fired;
+      }
+      for (int t = 0, n = rnd(60); t < n; ++t) {
+        w.update(0.02f);
+        maxMines = std::max(maxMines, w.debugMineCount());
+        maxLasers = std::max(maxLasers, w.debugLasers());
+      }
+      for (size_t i = 0; const torpedo_sim::Flight* f = w.debugTorpedoFlight(i); ++i) {
+        mixv(f->pos); mixv(f->dir); mix(int64_t(f->travelled)); mix(int64_t(f->speed));
+      }
+      mix(w.debugTorpedoAim());
+      mix(w.policeTorpedoesOnBurst()); mix(w.towerTorpedoes());
+      mix(w.debugMineCount());
+      for (int i = 0; i < w.debugMineCount(); ++i) mix(w.mineFixed(i));
+      mix(w.debugLasers());
+      mix(pl.ship.hullPercent());
+      for (int s = 0; s < int(pl.ship.slots().size()); ++s) mix(pl.ship.damagePercent(s));
+      for (const PoliceBoat& b : boats) { mix(b.active); mix(b.damage); mix(b.state); }
+      mix(w.policeWrecks());
+      mix(w.transportsActive());
+      for (int i = 0; i < w.transportsActive(); ++i) { mix(w.transportDamage(i)); mixv(w.transportPos(i)); }
+      for (const Animal& an : d.animals()) { mix(an.damage); mix(an.dead); }
+      for (const Outpost& o : w.outposts())
+        for (const OutpostPart& p : o.platforms) { mix(p.box); mix(p.boxDamage); }
+      for (const Refinery& rf : w.refineries().refineries)
+        for (const RefineryPlace& p : rf.places) { mix(p.level); mix(p.damage); }
+      const auto fx = w.debugEffects();
+      mix(int64_t(fx.size()));
+      for (const auto& ef : fx) { mix(ef.emit); mix(ef.op); mix(ef.size); mix(ef.frameMs); mix(int64_t(ef.y * 16)); }
+      for (const WeaponGone& g : w.takeWeaponsGone()) { ++gone; mix(g.type); mixv(g.pos); }
+      for (const auto& eh : w.takeEnvHits()) { ++envHits; mix(eh.source); mix(eh.ref); mix(eh.kind); mix(eh.zone); mix(eh.amount); }
+      for (const auto& rh : w.takeRemoteHits()) { ++remoteHits; mix(rh.station); mix(rh.kind); mix(rh.origin); mix(rh.zone); mix(rh.amount); }
+      for (const auto& m : w.takePoliceNet()) { mix(m.kind); mix(m.city); mix(m.boat); mix(m.damage); }
+      for (std::string m; !(m = w.popMessage()).empty();) { ++msgs; mixs(m); }
+      mix(w.harpoonEnds()); mix(w.debugBleeds()); mix(w.carcassCount()); mix(pl.points);
+      for (int c = 0; c < 4; ++c) mix(w.attacker(c));
+      if (w.inCapsule()) w.recoverFromCapsule();
+      pl.ship.repairAll();  // the SARAC stays a target
+      home = e % 40 == 39 ? w.subPos() : home;
+    }
+    std::printf("weaponTrack: %d fired, %d gone, %d env hits, %d remote hits, %d messages, mines <= %d, lasers <= %d, "
+                "%016llx\n", fired, gone, envHits, remoteHits, msgs, maxMines, maxLasers, (unsigned long long)h);
+    weaponTrackOk = CK(ri >= 0) && CK(fired > 50) && CK(envHits > 0) && CK(gone > 20) && CK(remoteHits > 0) && CK(maxMines > 0) &&
+                    CK(maxLasers > 0);
+  }
+  if (section({"dockTrack"})) {
+    FrontEnd fe(*vfs);
+    fe.newPlayer();
+    World w(*vfs);
+    w.setCargo(&fe.player.cargo);
+    w.setPlayer(&fe.player);
+    w.setShip(&fe.player.ship);
+    w.setShipClass(fe.player.shipClass);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    auto pose = [&]() {
+      const Submarine& s = w.sub();
+      mix(int64_t(s.pos.x * 16)); mix(int64_t(s.pos.y * 16)); mix(int64_t(s.pos.z * 16));
+      mix(std::lround(s.yaw * 10000)); mix(std::lround(s.pitch * 10000)); mix(std::lround(s.roll * 10000));
+    };
+    int n = 0, docked = 0, glideTicks = 0;
+    for (const World::DebugGate& g : w.debugCityGates()) {
+      ++n;
+      Vec3 nh = g.normal;
+      nh.y = 0;
+      nh = nh * (1.0f / std::hypot(nh.x, nh.z));
+      const Vec3 p = g.centre + nh * 4000.0f;
+      w.setSubWorldPose(p.x, std::max(g.centre.y, w.groundHeight(p.x, p.z) + 800), p.z, std::atan2(-nh.x, -nh.z));
+      w.subAction(SubAction::ThrottleUp, true);
+      for (int t = 0; t < 600 && !w.canDock(); ++t) {
+        w.update(0.02f);
+        if (t == 30) w.subAction(SubAction::ThrottleUp, false);
+      }
+      w.subAction(SubAction::ThrottleUp, false);
+      pose();
+      if (w.startDockingIfPossible()) {
+        mix(w.debugDockInst());
+        mix(w.debugDockGate());
+        for (int k = 0; w.dockableCity() < 0 && k < 200; ++k, ++glideTicks) {
+          w.update(0.02f);
+          pose();
+        }
+        docked += w.dockableCity() == g.city;
+      }
+      w.undock(g.city);
+      pose();
+      for (int k = 0; k < 10; ++k) { w.update(0.02f); pose(); }
+    }
+    std::printf("dockTrack: %d gates, %d docked, %d glide ticks, %016llx\n", n, docked, glideTicks, (unsigned long long)h);
+    dockTrackOk = CK(n == 26) && CK(docked == n);
+  }
   if (section({"dockAll"})) {
     FrontEnd fe(*vfs);
     fe.newPlayer();

@@ -189,6 +189,7 @@ const Server::Session* Server::station(uint16_t s) const {
 
 void Server::tick(int64_t nowMs, int64_t wallSeconds) {
   tickNowMs_ = nowMs;
+  retryWrites(nowMs);  // A323
   if (taken_.changes() != takenSaved_ && nowMs - takenSavedMs_ >= 60000) {  // the original server 60 s
     takenSavedMs_ = nowMs;
     saveTakenObjects();
@@ -292,21 +293,19 @@ void Server::tick(int64_t nowMs, int64_t wallSeconds) {
 // own (A217): the whole mine list in one transaction; a failure is tried again at the next interval
 void Server::saveMines() {
   if (!mines_.ready() || mines_.changes() == minesSaved_) return;
-  try {
+  store("mines", Retry::NoRetry, [this] {  // not saved: the counter stays behind and the next tick saves again
     sarac::server::saveMines(db_, mines_.mines());
     minesSaved_ = mines_.changes();
-  } catch (const db::Error&) {
-  }
+  });
 }
 
 // the cities' state in one transaction; a failure is tried again at the next interval
 void Server::saveEconomy() {
   if (!economy_.loaded() || economy_.changes() == economySaved_) return;
-  try {
+  store("city economy", Retry::NoRetry, [this] {  // not saved: the counter stays behind, saved again later
     sarac::server::saveEconomy(db_, economy_);
     economySaved_ = economy_.changes();
-  } catch (const db::Error&) {
-  }
+  });
 }
 
 void Server::stop(int64_t wallSeconds) {
@@ -316,16 +315,18 @@ void Server::stop(int64_t wallSeconds) {
   saveEconomy();
   // the killed animals are stored with their age; saved with each change, that age is older at the stop - the
   // next process (its clock starts at 0) would bring them back too late. Saved again with the clock of the stop.
-  try {
+  store("animals", Retry::NoRetry, [this] {
     saveAnimals(db_, animals_, std::max(lastNowMs_, tickNowMs_), int64_t{animalRules_.forgetSeconds} * 1000);
     animalsSaved_ = animals_.changes();
-  } catch (const db::Error&) {
-  }
+  });
   for (auto& [c, s] : sessions_) {
     if (s.loggedIn) t_.send(c, encodeBye(), Delivery::Reliable);
     logout(s, wallSeconds);
     t_.close(c, "server shutdown");
   }
+  retryWrites(lastNowMs_, true);  // A323: a last try; what still fails is lost and says so
+  if (log_ && pendingWrites() > 0)
+    log_("database: " + std::to_string(pendingWrites()) + " writes could not be done before the stop");
   sessions_.clear();
 }
 
@@ -797,13 +798,12 @@ void Server::authReply(Session& s, const std::vector<uint8_t>& data, int64_t now
     sendTransports(s, lastWallS_);  // the original server (the client asks with 0x68)
     // player (Players.UpgradeLicense) like the login data (FUN_004a2380 -> FUN_00516560)
     t_.send(s.conn, encode(UpgradeLicence{uint8_t(s.player.upgradeLicense & 0x3F)}), Delivery::Reliable);
-    try {  // the original server (0x9E)
+    store("read the cameras of player " + std::to_string(s.player.index), Retry::NoRetry, [&] {  // the original server (0x9E)
       net::Camera list;
       list.kind = 2;
       list.cameras = loadCameras(db_, s.player.index);
       t_.send(s.conn, encode(list), Delivery::Reliable);
-    } catch (const db::Error&) {
-    }
+    });
   }  // the client asks per refinery (0x4A) - OpenSARAC: all at once
   // player list: the newcomer gets everybody, everybody gets the newcomer
   for (size_t i = 0; i < stations_.size(); ++i)

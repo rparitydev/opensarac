@@ -43,7 +43,7 @@ bool Server::nearCity(const Session& s, int city) const {
   return home >= 1 && home <= 4 ? city == home : city == 2 || city == 4;
 }
 
-// I23 (own): a SARAC leaving city sel appears at the exit of the gate the server chose in its 0x3F (the client's rule,
+// A307 (own): a SARAC leaving city sel appears at the exit of the gate the server chose in its 0x3F (the client's rule,
 // World::exitGateChoices); without a choice (the client got no answer and drew a gate itself) at the exit of any gate
 // of the city. Horizontal distance, JumpReachCm (the client raises the place above the ground: World::leaveGate).
 bool Server::atCityExit(const Session& s, int sel, const int32_t pos[3], int32_t to[3]) const {
@@ -69,7 +69,7 @@ bool Server::atCityExit(const Session& s, int sel, const int32_t pos[3], int32_t
   return ok || first;  // a city without gates: not checked
 }
 
-// I23 (own): the first report of a session lies at the exit of a gate of the city the session starts in (A305: the
+// A307 (own): the first report of a session lies at the exit of a gate of the city the session starts in (A305: the
 // home city, without one Gabriel or Demeter) - the chosen one when the client asked (0x3D). Before 1.0.2 the server
 // took it anywhere. Not in the combat games (the arena respawn) and without CheckStartPlace. **own addition** A307
 bool Server::startPlaceOk(Session& s, const SubState& m, int32_t to[3]) const {
@@ -175,10 +175,7 @@ void Server::onPurchase(Session& s, const std::vector<uint8_t>& data) {
   s.player.saracType = p.shipClass;
   ++purchases_;
   saveCargo(s);
-  try {
-    players_.update(s.player);
-  } catch (const db::Error&) {
-  }
+  savePlayerNow(s.player.index);
 }
 
 // the original server: byte 3 <= 1, int32 amount, name 0x20 of the receiver. Online -> echo to the
@@ -205,10 +202,7 @@ void Server::onMoneyTransfer(Session& s, const std::vector<uint8_t>& data, int64
     t_.send(to->conn, encode(MoneyTransfer{1, m->amount, s.player.name.substr(0, 32)}), Delivery::Reliable);
   } else {
     std::optional<PlayerRecord> rec;
-    try {
-      rec = players_.find(m->name, cfg_.gameMode);
-    } catch (const db::Error&) {
-    }
+    store("read the player " + m->name, Retry::NoRetry, [&] { rec = players_.find(m->name, cfg_.gameMode); });
     if (!rec || rec->index == s.player.index) {
       t_.send(s.conn, encode(MoneyTransfer{2, m->amount, m->name}), Delivery::Reliable);
       return;
@@ -324,10 +318,7 @@ bool Server::startTransport(Session* asker, int r, int city, bool automatic, int
   t.asker = asker ? asker->station : 0;
   const ShipTransport& added = transports_.add(std::move(t));
   saveTransportList();
-  try {
-    saveRefineries(db_, refineries_, r);
-  } catch (const db::Error&) {
-  }
+  saveRefineryNow(r);
   sendTransportsToAll(added, 0, wallSeconds);
   if (asker) t_.send(asker->conn, encode(transportInfo(added, 2, asker->player.index, wallSeconds)), Delivery::Reliable);
   for (auto& [c, v] : sessions_)  // the owner's stock display (empty now) and account
@@ -370,10 +361,8 @@ void Server::transportArrived(uint16_t id, int64_t wallSeconds) {
       t_.send(o.conn, encode(Money{0x25, 4, amount, 0, {}}), Delivery::Reliable);
       return;
     }
-  try {
-    players_.addMoneyTransaction(MoneyTransaction{t.owner, 4, amount, wallSeconds, {}});
-  } catch (const db::Error&) {
-  }
+  store("transport revenue of player " + std::to_string(t.owner), Retry::Booking,
+        [this, record = MoneyTransaction{t.owner, 4, amount, wallSeconds, {}}] { players_.addMoneyTransaction(record); });
 }
 
 // the original server (every 900 s and with 0x68): a ship whose way time is over arrives. OpenSARAC checks
@@ -547,7 +536,7 @@ void Server::towerTick(int64_t nowMs) {
   const int64_t gap = int64_t{std::max(refRules_.towerFireSeconds, refRules_.towerShotSeconds)} * 1000;
   for (int r = 0; r < refineries_.count(); ++r) {
     const RefineryOwner& o = refineries_.owner(r);
-    if (!o.player && !o.cityOwned) continue;  // ( == 0 && == 0) -> refused
+    if (!o.player && !o.cityOwned) continue;  // neither a player nor the city owns it -> no tower shots
     const Refinery& rf = refineries_.refinery(r);
     for (int k = 0; k < int(rf.places.size()); ++k) {
       const RefineryPlace& p = rf.places[size_t(k)];
@@ -614,16 +603,15 @@ void Server::onTowerKill(Session& s, const std::vector<uint8_t>& data, int64_t n
     if (w.loggedIn && !w.closing && w.player.index == o.player) {
       addScore(w, 0, vrank, false);
       ++w.player.kills;  // owner
-      try {
-        players_.update(w.player);
-      } catch (const db::Error&) {
-      }
+      savePlayerNow(w.player.index);
       t_.send(w.conn, encode(TowerKill{uint8_t(r), s.station}), Delivery::Reliable);
       return;
     }
-  try {
-    if (scores_.loaded()) players_.addKillsScore(o.player, scores_.scoreByAction(0, vrank));
-  } catch (const db::Error&) {
+  if (scores_.loaded()) {
+    const uint32_t owner = o.player;
+    const int score = scores_.scoreByAction(0, vrank);
+    store("tower kill score of player " + std::to_string(owner), Retry::Booking,
+          [this, owner, score] { players_.addKillsScore(owner, score); });
   }
 }
 
@@ -667,10 +655,7 @@ void Server::onRefineryUpgradePrices(Session& s, const std::vector<uint8_t>& dat
   std::array<int, 6> v{};
   for (int i = 0; i < 6; ++i) v[size_t(i)] = m->prices[size_t(i)];
   refineries_.setUpgradePrices(r, v);
-  try {
-    saveRefineries(db_, refineries_, r);
-  } catch (const db::Error&) {
-  }
+  saveRefineryNow(r);
   t_.send(s.conn, encode(*m), Delivery::Reliable);  // own: the stored prices back to the owner
   sendUpgradePrices(r);
 }
@@ -686,8 +671,8 @@ void Server::sendUpgradePrices(int r) {
 
 // the original server (when a day has passed since the last one, CITIES): u whole days; per city c of
 // the four the bonus round(u * RefineryBonus * 100 * refineries_c / sum), refineries_c = CITY (refineries of its
-// players); stored for the absent players ( ring) and paid to every online player of c ( account, 0x25
-// kind 3). The clock advances by whole days.
+// players); stored for the absent players (in the ring of past bonuses, paid at their next login) and paid to every
+// online player of c (to the account, message 0x25 kind 3). The clock advances by whole days.
 void Server::refineryBonusTick(int64_t wallSeconds, bool force) {
   if (cfg_.combat() || bonus_.empty() || !economy_.loaded()) return;
   const int64_t day = std::max(economy_.params.bonusSeconds, 1);
@@ -709,10 +694,7 @@ void Server::refineryBonusTick(int64_t wallSeconds, bool force) {
   const int64_t keep = int64_t{economy_.params.bonusKeepDays} * day;
   bonus_.insert(bonus_.end(), rows.begin(), rows.end());
   std::erase_if(bonus_, [&](const RefineryBonusRow& b) { return b.time < now - keep; });
-  try {
-    addRefineryBonus(db_, rows, now - keep);
-  } catch (const db::Error&) {
-  }
+  store("refinery bonus", Retry::Booking, [this, rows, before = now - keep] { addRefineryBonus(db_, rows, before); });
   if (sum <= 0) return;  // local_204 == 0: nobody is paid
   for (auto& [c, v] : sessions_) {
     const int city = v.player.city;

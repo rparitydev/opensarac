@@ -4,6 +4,7 @@
 #pragma once
 #include <array>
 #include <deque>
+#include <functional>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -136,7 +137,7 @@ public:
     int64_t terrainAskMs = -1000000, dockFlightMs = -1000000;
     int64_t effectMs[3] = {-1000000, -1000000, -1000000};
     int64_t citySaracsMs = -1000000;  // the last answer to 0x3D
-    // I23: the gate the server chose in its last 0x3F (city selection id, world instance / gate) and the place after
+    // A307: the gate the server chose in its last 0x3F (city selection id, world instance / gate) and the place after
     // undocking there (net coordinates); exitSel 0 = none
     int exitSel = 0, exitInst = -1, exitGate = -1;
     int32_t exitAt[3]{};
@@ -303,14 +304,14 @@ public:
   int refusedCityEntries() const { return refusedCityEntries_; }  // CityEntered refused (not at that city)
   int towedIntoCity() const { return towedIntoCity_; }        // towed ones taken into a city (0x01 code 3)
   int refusedJumps() const { return refusedJumps_; }          // jump reports without a known jump (A259)
-  int refusedStarts() const { return refusedStarts_; }        // first reports away from the start gate (I23)
+  int refusedStarts() const { return refusedStarts_; }        // first reports away from the start gate (A307)
   int refusedPasswordChanges() const { return refusedPasswordChanges_; }  // malformed password changes (A310)
   int refusedUnsealed() const { return t_.refused(); }  // A312: messages without a valid seal of the session
   int passwordChanges() const { return passwordChanges_; }
   int keyLogins() const { return keyLogins_; }      // A313: logins with a device key
   int keysAdded() const { return keysAdded_; }      // device keys registered
   int refusedKeys() const { return refusedKeys_; }  // unknown or invalid device keys, keys over the limit
-  // I23: pos is the exit place of the gate chosen for city sel (none chosen: of any gate of it), within JumpReachCm;
+  // A307: pos is the exit place of the gate chosen for city sel (none chosen: of any gate of it), within JumpReachCm;
   // `to` gets the place to correct to
   bool atCityExit(const Session& s, int sel, const int32_t pos[3], int32_t to[3]) const;
   int refusedPasswords() const { return refusedPasswords_; }  // wrong password (A303)
@@ -387,6 +388,11 @@ public:
   int correctedEscortPaths() const { return correctedEscortPaths_; }  // escort places beyond the movement  // escort entries of boats not attacking the reporter
   // tests: run the bonus calculation as if `days` days had passed since the last one
   void debugRefineryBonus(int64_t wallSeconds) { refineryBonusTick(wallSeconds, true); }
+  // A323 (own): database writes that failed - counted, written to the log and done again later (retryWrites)
+  int dbErrors() const { return dbErrors_; }
+  size_t pendingWrites() const { return pendingStates_.size() + pendingBookings_.size(); }
+  void setLog(std::function<void(const std::string&)> log) { log_ = std::move(log); }  // empty: no log
+  void debugSaveRefinery(int r) { saveRefineryNow(r); }  // tests: the handlers' save of refinery r
   ReportStore& reports() { return reports_; }
   int droppedWeapons() const { return droppedWeapons_; }  // stepInfo entries outside the sight range (A215)
   int refusedWeapons() const { return refusedWeapons_; }
@@ -546,7 +552,7 @@ private:
   int refineryScores_ = 0, refusedCityEntries_ = 0, towedIntoCity_ = 0;  // A276
   int refusedJumps_ = 0, refusedStarts_ = 0, refusedPasswordChanges_ = 0, passwordChanges_ = 0;
   int keyLogins_ = 0, keysAdded_ = 0, refusedKeys_ = 0;  // A313
-  uint32_t exitDraw_ = 0;  // the gate draw (I23): seeded from the clock at the start
+  uint32_t exitDraw_ = 0;  // the gate draw (A307): seeded from the clock at the start
   int refusedArena_ = 0;
   bool jumpAllowed(Session& s, const net::SubState& to);
   bool startPlaceOk(Session& s, const net::SubState& m, int32_t to[3]) const;
@@ -652,6 +658,21 @@ private:
   std::vector<RefineryBonusRow> bonus_;
   int64_t bonusPaid_ = 0;
   void refineryBonusTick(int64_t wallSeconds, bool force = false);
+  // A323: every database write goes through store(). `what` names the write in the log and, for LatestState, is its
+  // key: the write is done again until it succeeds, a later write of the same key replaces it, and the write reads the
+  // state it stores when it runs (never an old copy). A Booking (credits, a money record, a score) is done again
+  // exactly once, in order. NoRetry: only counted and logged (writes that run again by themselves, reads).
+  enum class Retry { NoRetry, LatestState, Booking };
+  bool store(const std::string& what, Retry retry, const std::function<void()>& write);
+  void retryWrites(int64_t nowMs, bool force = false);  // every kRetryMs, and at the stop
+  void saveRefineryNow(int r);                         // refinery r with its places, stock and towers
+  void savePlayerNow(uint32_t playerIndex);            // the record of an online player (from his session)
+  static constexpr int64_t kRetryMs = 5000;
+  int dbErrors_ = 0;
+  int64_t nextRetryMs_ = 0;
+  std::map<std::string, std::function<void()>> pendingStates_;
+  std::vector<std::pair<std::string, std::function<void()>>> pendingBookings_;
+  std::function<void(const std::string&)> log_;
   void sendLoginBonus(Session& s, int64_t wallSeconds);             // the original server at the start information
   int64_t centreDistance(int r, const int32_t pos[3]) const;
   // A263: police boats (as in the original server)

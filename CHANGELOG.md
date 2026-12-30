@@ -3,6 +3,61 @@
 All notable changes to OpenSARAC. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [1.0.4] – 2026-12-29
+
+### Fixed
+- A bleed reported by another player with a point that the animal's model does not have no longer makes the client
+  read past the model's point list; the server refuses such a report (A322).
+- The image viewer (`--viewer`) showed no images and the screenshot mode with `--asset` crashed (since 1.0.3).
+- Explosions, clouds and the other animated sprites of the sea lasted one tick (20 ms) longer than in the original, and
+  some frames changed one tick late: their clock now counts whole milliseconds like the original.
+- Damaged oxygen and energy containers leaked faster than in the original at frame rates other than 50 per second
+  (20 % faster at 30 and 60 frames per second, almost three times as fast at 144): the leak now runs in the same
+  20-ms ticks as the consumption.
+- Numbers on the command line and in the server's configuration are checked: `sarac_server --port 70000` used port
+  4464 and `--port abc` port 0, `EconomySaveSeconds` and `MineSaveSeconds` turned any text into one second, and the
+  client's numeric options took any text as 0. Such values now stop the start with a message naming the option and
+  its range.
+- The server no longer loses credits, a refinery's state or the refinery bonus without a trace when the database
+  refuses a write (disk full, locked file): such writes are counted, logged and done again once the database takes
+  them (A323).
+
+### Changed
+- The screenshot mode (`--shot` with `--fire`, `--capsule`, `--debris`, `--sim` and the other timed options) counts its
+  simulated time in whole ticks and runs exactly the given time; before it often ran one tick (20 ms) longer.
+- Code structure: the world (`World`) is broken into subsystems with their own state. Each was secured by a test of
+  its behaviour before the move and has a test of its own that runs without game data; the game behaves the same.
+  - Shared services: the world hands its clock, texts, messages, sound, submarine, terrain and objects to subsystems
+    as one context (`game/world_context.h`, `game/world_objects.h`); the HUD message window and the scene object types
+    are their own types.
+  - Cameras: the orbit camera of the external view and the view of a remote camera (`game/view_cameras.*`).
+  - Displays: the sonar display and its second view (`game/sonar_display.*`), the cockpit's Ernte (harvest) list
+    (`game/harvest_list.*`).
+  - Effects: the animated sprites of the sea with their emitters (`game/sprite_effects.*`), floating particles and
+    ground bubbles (`game/sea_ambient.*`), the debris of destroyed objects (`game/debris_field.*`), the smoke and spark
+    trails (`game/smoke_trails.h`).
+  - Devices: the harvest beam (`game/harvest_beam.*`, carcass type `game/carcass.h`), the glide through a docking gate
+    and docking to another player (`game/dock_run.*`), the winch and the tow with a towed SARAC
+    (`game/winch_tow.*`), devices in flight such as the torpedo tower, control box and refinery unit
+    (`game/flights.*`).
+  - Weapons: the damage rules of hits and blasts (`game/blast_rules.h`), a torpedo's type and its own steps
+    (`game/torpedoes.*`), the outposts' energy gun lasers (`game/outpost_lasers.*`), the mines' contact rules, now
+    shared by the world and the server (`game/mine_sim.h`), the copies of other players' weapons
+    (`game/weapon_copies.*`).
+  - Animals: the square index for near searches and online squares (`game/animal_grid.*`), the pieces of a carcass
+    (`game/carcass_pieces.*`), bleeding (`game/animal_bleeds.h`).
+  - Places and ships: the transport ships (`game/transports.*`), the world side of refineries
+    (`game/refinery_links.*`) and outposts (`game/outpost_links.*`; the refusal rule is shared in `game/outposts.h`),
+    the police boats' network rules (`Police`).
+- Screenshots (`--shot`) place the animals the same way every time; the full test now also runs the program in this
+  mode.
+- Self test: the network tests are split into one file per area (`net_combat.cpp`, `net_cargo.cpp`, … in
+  `tests/selftest/`) and share one rig for the server and the scripted clients (`NetRig`).
+- Self test: the cargo test logs its second client in only after the first is online (the city members come with
+  the login answer only); before, it failed rarely under load.
+
 ## [1.0.3] – 2026-12-25
 
 ### Fixed

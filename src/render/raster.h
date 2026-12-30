@@ -89,7 +89,7 @@ class Rasterizer {
   float focal() const { return focal_; }
   float centerX() const { return cx0_; }  // projection centre (DAT_005fe954 / DAT_005fe958)
   float centerY() const { return cy0_; }
-  void resize(int w, int h) {  // I9 / A314: another screen size (the z buffer follows)
+  void resize(int w, int h) {  // A314: another screen size (the z buffer follows)
     if (w == w_ && h == h_) return;
     w_ = w;
     h_ = h;

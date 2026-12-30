@@ -57,18 +57,18 @@ void World::hitOutposts(const Vec3& at, int damage, int hitInst, bool area) {
       return std::sqrt((at.x - q.x) * (at.x - q.x) + (at.y - q.y) * (at.y - q.y) + (at.z - q.z) * (at.z - q.z));
     };
     int hitPlatform = -1;  // FUN_0051cf90: the platform whose object was hit
-    for (int k = 0; hitInst >= 0 && k < int(o.platforms.size()) && k < int(outpostPlatformInst_[size_t(oi)].size()); ++k)
-      if (outpostPlatformInst_[size_t(oi)][size_t(k)] == hitInst) hitPlatform = k;
-    for (int gi = 0; hitInst >= 0 && gi < int(o.guns.size()) && gi < int(outpostGunInst_[size_t(oi)].size()); ++gi) {
+    for (int k = 0; hitInst >= 0 && k < int(o.platforms.size()) && k < int(outpostLinks_.platformInst[size_t(oi)].size()); ++k)
+      if (outpostLinks_.platformInst[size_t(oi)][size_t(k)] == hitInst) hitPlatform = k;
+    for (int gi = 0; hitInst >= 0 && gi < int(o.guns.size()) && gi < int(outpostLinks_.gunInst[size_t(oi)].size()); ++gi) {
       const OutpostPart& g = o.guns[size_t(gi)];
-      if (outpostGunInst_[size_t(oi)][size_t(gi)] == hitInst && o.platforms[size_t(g.platform)].box)
+      if (outpostLinks_.gunInst[size_t(oi)][size_t(gi)] == hitInst && o.platforms[size_t(g.platform)].box)
         attackedCities_ |= 1u << o.platforms[size_t(g.platform)].box;  // FUN_0051cfd0 -> FUN_0051c210
     }
     if (hitPlatform < 0 && !area) continue;
     if (netRefineries_) {  // FUN_0051bce0 / FUN_0051bd60 online: own direct hits go to the server (0x46), blasts are
       if (hitPlatform >= 0 && o.platforms[size_t(hitPlatform)].box) {  // the server's (0xA2)
         attackedCities_ |= 1u << o.platforms[size_t(hitPlatform)].box;
-        outpostNet_.push_back({2, oi, hitPlatform, o.platforms[size_t(hitPlatform)].box, std::min(damage, 255), {}, {}});
+        outpostLinks_.out.push_back({2, oi, hitPlatform, o.platforms[size_t(hitPlatform)].box, std::min(damage, 255), {}, {}});
       }
       continue;
     }
@@ -79,8 +79,8 @@ void World::hitOutposts(const Vec3& at, int damage, int hitInst, bool area) {
       if (k == hitPlatform) {
         attackedCities_ |= 1u << p.box;
         dmg = damage;
-      } else if (const float d = dist(k); area && d < 2500) {
-        dmg = d < 1500 ? damage : damage / 3;
+      } else if (area) {
+        dmg = outpostBoxBlast(damage, dist(k));
       }
       if (dmg > 0 && damageControlBox(o, k, dmg)) changed = true;
     }
@@ -89,9 +89,9 @@ void World::hitOutposts(const Vec3& at, int damage, int hitInst, bool area) {
       remember(oi);
       if (ownerBefore != 0 && sarac::outpostOwner(o) == 0) {  // FUN_0051cbf0: "%s %s" + kind + 255 "ist deaktiviert"
         const int kindText = o.kind == Outpost::SupplyShop ? 47 : o.kind == Outpost::Repair ? 282 : 283;
-        message_ = cityNameBySel(ownerBefore) + " " + catalog_.text(281) + " " +
+        msg_.text = cityNameBySel(ownerBefore) + " " + catalog_.text(281) + " " +
                    catalog_.text(kindText) + " " + catalog_.text(255);
-        nextMessageMs_ = 5000;  // FUN_0043a880(1, 5000, ..) asm 0x51cc61
+        msg_.nextMs = 5000;  // FUN_0043a880(1, 5000, ..) asm 0x51cc61
       }
     }
   }
@@ -123,17 +123,14 @@ void World::updateGunFlags() {
 
 void World::updateOutpostGuns() {
   const float tick = 0.02f;
-  for (size_t i = 0; i < lasers_.size();) {  // lasers: 5000 cm/s, 50000 cm, 10 damage on the SARAC
+  for (size_t i = 0; i < lasers_.size();) {  // lasers (game/outpost_lasers.h)
     Laser& l = lasers_[i];
-    const float step = 5000.0f * tick;
-    l.pos = l.pos + l.dir * step;
-    l.travelled += step;
-    const Vec3 d = sub_.pos - l.pos;
-    bool end = l.travelled >= 50000.0f || l.pos.y <= groundHeight(l.pos.x, l.pos.z);
+    bool end = laserStep(l, tick);
+    end = end || l.pos.y <= groundHeight(l.pos.x, l.pos.z);
     if (!end && sub_.insideBox(l.pos)) {  // collision with the SARAC box (FUN_0054a240 / vtable +0x1C)
       end = true;
       // a laser at a proxy does no damage here (A272: the target's own client fires its own lasers at it)
-      if (!l.visual && ship_ && !destroyed()) damageShip(10, sub_.hitFace(l.pos, l.dir, int(subRadius())));
+      if (!l.visual && ship_ && !destroyed()) damageShip(kLaserDamage, sub_.hitFace(l.pos, l.dir, int(subRadius())));
     }
     if (!end && l.visual && remoteHitBy(l.pos, 0) >= 0) end = true;  // ends at the proxy (its client applies hits)
     if (end) lasers_.erase(lasers_.begin() + long(i));
@@ -145,17 +142,13 @@ void World::updateOutpostGuns() {
   // the proxies get a second round robin on another 2000 ms clock whose lasers are only seen (they end at the proxy
   // without damage) - the target's client fires at it itself, so every SARAC is still shot at once per 2000 ms and gun
   // as in the original, without double hits
-  const auto proxyFlag = [](const RemoteSubs::View& v, int city) {
-    return city == 5 || (city >= 1 && city <= 4 && (v.guns & (1u << (city - 1))) != 0);
-  };
   bool anyProxy = false;
   for (const RemoteSubs::View& v : remote_) anyProxy |= v.fresh;
   if (attackedCities_ == 0 && !anyProxy) return;  // nobody to shoot at (only movers with the city flag are targets)
   for (size_t oi = 0; oi < outposts_.size(); ++oi) {
     Outpost& o = outposts_[oi];
     const float dp = std::hypot(sub_.pos.x - o.building.x, sub_.pos.z - o.building.z);
-    if (!o.gunsActive && dp < 90001) o.gunsActive = true;      // FUN_0051ca00 (FUN_0054d600 distance)
-    else if (o.gunsActive && dp > 90000) o.gunsActive = false;
+    o.gunsActive = gunsActiveAfter(o.gunsActive, dp);
     if (!o.gunsActive) continue;
     for (size_t gi = 0; gi < o.guns.size(); ++gi) {
       OutpostPart& g = o.guns[gi];
@@ -164,38 +157,23 @@ void World::updateOutpostGuns() {
       // FUN_0051bfc0 (once at the set-up, FUN_0051c9b0): gun object position +0x74.. (ground - smallest y, FUN_0054c8c0)
       // with y + 0x21C
       Vec3 muzzle{float(g.x), groundHeight(float(g.x), float(g.z)) + 0x21c, float(g.z)};
-      if (oi < outpostGunInst_.size() && gi < outpostGunInst_[oi].size())
-        muzzle = instances_[size_t(outpostGunInst_[oi][gi])].pos + Vec3{0, float(0x21c), 0};
-      // one shot at a target: distance <= 50000, lead = velocity * dist / 5000 (+0x160..), no shot when gun and target
-      // lie on opposite sides of the building in x and z
+      if (oi < outpostLinks_.gunInst.size() && gi < outpostLinks_.gunInst[oi].size())
+        muzzle = instances_[size_t(outpostLinks_.gunInst[oi][gi])].pos + Vec3{0, float(0x21c), 0};
+      // one shot at a target (the velocity +0x160.. for the lead)
       const auto shoot = [&](const Vec3& tpos, const Vec3& vel, bool visual) {
-        const Vec3 dv = tpos - muzzle;
-        const float dist = std::sqrt(dv.x * dv.x + dv.y * dv.y + dv.z * dv.z);
-        if (dist > 50000) return false;
-        const Vec3 aim = tpos + vel * (dist / 5000.0f);
-        if ((muzzle.x - o.building.x) * (aim.x - o.building.x) < 0 && (muzzle.z - o.building.z) * (aim.z - o.building.z) < 0)
-          return false;
-        const Vec3 dir = aim - muzzle;
-        const float l = std::sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
-        if (l <= 0) return false;
+        Vec3 dir;
+        if (!laserAim(muzzle, float(o.building.x), float(o.building.z), tpos, vel, dir)) return false;
         if (!laserModel_) laserModel_ = model("object\\weapon\\laser\\laser.ob");
-        Laser ls{muzzle, dir * (1.0f / l), 0};
+        Laser ls{muzzle, dir, 0};
         ls.visual = visual;
         lasers_.push_back(ls);
         return true;
       };
-      if (clockMs_ - g.lastShotMs >= 2000 && (attackedCities_ & (1u << city)) && shoot(sub_.pos, sub_.velocity(), false))
+      if (clockMs_ - g.lastShotMs >= kGunIntervalMs && (attackedCities_ & (1u << city)) &&
+          shoot(sub_.pos, sub_.velocity(), false))
         g.lastShotMs = clockMs_;
-      if (clockMs_ - g.remoteShotMs < 2000) continue;
-      // the next proxy with the flag after the last one (by station), else the first one (+0x44)
-      const RemoteSubs::View* next = nullptr;
-      const RemoteSubs::View* first = nullptr;
-      for (const RemoteSubs::View& v : remote_) {
-        if (!v.fresh || !proxyFlag(v, city)) continue;
-        if (!first || v.station < first->station) first = &v;
-        if (v.station > g.remoteLast && (!next || v.station < next->station)) next = &v;
-      }
-      if (!next) next = first;
+      if (clockMs_ - g.remoteShotMs < kGunIntervalMs) continue;
+      const RemoteSubs::View* next = nextLaserTarget(remote_, city, g.remoteLast);
       if (!next) continue;
       g.remoteLast = next->station;
       if (shoot(next->pos, next->vel, true)) g.remoteShotMs = clockMs_;
@@ -231,7 +209,7 @@ LifeSupport::Input World::lifeInput() const {
   in.engines = sub_.engines;
   in.throttlePct = sub_.throttlePercent();
   in.lightMode = lightMode_;  // 1 full (0.1 per minute), 2 half (0.05), 3 marker only (0)
-  in.docked = towedBy_ != 0;  // Player +0x1BC (towed): no base load, no engine energy
+  in.docked = tow_.towedBy != 0;  // Player +0x1BC (towed): no base load, no engine energy
   if (player_)
     for (int b = 0; b < int(player_->cargo.size()); ++b)
       if (cargo::anchorOf(*player_, b) == b && b < int(player_->cargoState.size()) && player_->cargoState[size_t(b)] == 2)
@@ -249,7 +227,7 @@ void World::startCapsule(bool oxygen) {
   if (ffOption_) { ffStopAll(); ffCmd(0x80, 1); }  // FUN_004be760: FUN_004c4720 + effect 0x80
   capsuleTimer_ = 0;
   wreckPos_ = sub_.pos;  // FUN_004be760 copies position + matrix into the wreck; FUN_004bb330 the capsule
-  particlesReset_ = true;  // FUN_004be760 -> FUN_00458b40 (view of the capsule)
+  ambient_.reset = true;  // FUN_004be760 -> FUN_00458b40 (view of the capsule)
   spawnEffect("OBJECT\\EXPL\\EXPL.BI", sub_.pos);  // FUN_004be760 -> FUN_0052b1f0(expl.bi, pos, 100)
   {  // FUN_004bb330: the capsule at the player position, direction = forward row +0x80 with y = 0, normalised
     // (|(x, z)| < 10 -> (0, 0, 1024)), up (0, 1024, 0); state 1 after FUN_004bb400 has no motion case in FUN_004bb610
@@ -271,7 +249,7 @@ void World::startCapsule(bool oxygen) {
   }
   // FUN_004bb400: 201 "Fluchtkapsel aktiviert" + [202 "wegen Sauerstoffmangels"] + 175 "Bereitmachen zur Rückkehr" +
   // 176 "nach" + home city name
-  message_ = catalog_.text(201) + (oxygen ? " " + catalog_.text(202) : "") + " - " + catalog_.text(175) + " " +
+  msg_.text = catalog_.text(201) + (oxygen ? " " + catalog_.text(202) : "") + " - " + catalog_.text(175) + " " +
              catalog_.text(176) + " " + homeCity_;
   lightMode_ = 3;  // FUN_004beb10(3) in capsule mode
   // FUN_004be760(1) (destroyed, not the capsule release Alt+P) in the full game: a BEACON (FUN_005596c0) with the
@@ -314,10 +292,7 @@ void World::dropFrom(Carcass c, const Vec3& p, const std::array<int, 3>& d, int 
   // FUN_00521ab0: 100 cm below the object; param 7 = 0 -> CARGO_UNVISIBLE_OBJECT (vtable 0x592e98); +0x238 = vs;
   // FUN_00522110(hi, lo): drift direction FUN_0047b1f0(0, 0x3FF) -> (sin, 0, cos) (FUN_0047b0e0 / FUN_0047b060),
   // drift speed FUN_0047b1f0(lo, hi) (own rand state)
-  auto rnd = [this](int a, int b) {
-    pieceSeed_ = pieceSeed_ * 0x343FDu + 0x269EC3u;
-    return int((pieceSeed_ >> 16) & 0x7FFF) % (b - a + 1) + a;
-  };
+  auto rnd = [this](int a, int b) { return pieceRand_.range(a, b); };
   const int a = rnd(0, 0x3FF);
   c.ddir = {fx::sin1024(a), 0, fx::cos1024(a)};
   c.ds = rnd(lo, hi);
@@ -328,20 +303,7 @@ void World::dropFrom(Carcass c, const Vec3& p, const std::array<int, 3>& d, int 
 
 void World::updateOrbit(float dt) {
   if (view_ != View::External) return;  // the handlers act only in view mode 3 (DAT_00634450 == 3)
-  const int ms = int(dt * 1000.0f);
-  auto wrap = [](int& v) { if (v >= 0x400) v -= 0x400; else if (v < -0x400) v += 0x400; };
-  if (orbitHeld_[0]) orbitYaw_ -= ms >> 2;  // 1: clockwise (FUN_0045fb70)
-  if (orbitHeld_[1]) orbitYaw_ += ms >> 2;  // 2: counter-clockwise (FUN_0045fba0)
-  if (orbitHeld_[2]) orbitDist_ -= ms << 2; // 3: zoom in (FUN_0045fbd0)
-  if (orbitHeld_[3]) orbitDist_ += ms << 2; // 4: zoom out (FUN_0045fc00)
-  if (orbitHeld_[4]) orbitPitch_ += ms >> 2;  // 5: from above (FUN_0045fc30)
-  if (orbitHeld_[5]) orbitPitch_ -= ms >> 2;  // 6: from below (FUN_0045fc60)
-  wrap(orbitYaw_);
-  wrap(orbitPitch_);
-  // FUN_00456d00 (asm 0x457027): minimum distance (r * 14) / 10 with r = object +0x18 (largest point distance of the
-  // model, Ob_ReadVertices); FUN_0045fc00 / FUN_00458d90: at most 20000
-  const int r = int(subRadius());
-  orbitDist_ = std::clamp(orbitDist_, r * 14 / 10, 20000);
+  orbit_.step(int(dt * 1000.0f), int(subRadius()));
 }
 
 void World::startDormant() {  // FUN_004c07a0: state 1 (3 for a capsule +0x388 - no dormant there here)
@@ -355,126 +317,21 @@ void World::startDormant() {  // FUN_004c07a0: state 1 (3 for a capsule +0x388 -
   if (first && mixer_) mixer_->play(Sfx::Warning, 0.8f);  // first tick (+0x29C == 0): FUN_00459790(0x12) = WARNING
 }
 
-void World::updateBubbles() {  // FUN_00535b20 (per frame, FUN_00533070)
-  if (!gfx_.visualEffects || !terrain_) { bubbles_.clear(); return; }  // FUN_00532ef0
-  static const char* const kFile[3] = {"object\\bubbles\\bubl_b.ob", "object\\bubbles\\bubl.ob",
-                                       "object\\bubbles\\bubl_e.ob"};  // FUN_00535e60 kinds 0 / 1 / 2
-  for (int k = 0; k < 3; ++k)
-    if (!bubbleModel_[k]) bubbleModel_[k] = model(kFile[k]);
-  auto rand15 = [&]() { particleRng_ = particleRng_ * 0x343FD + 0x269EC3; return int((particleRng_ >> 16) & 0x7FFF); };
-  auto range = [&](int a, int b) { if (a > b) std::swap(a, b); return rand15() % (b - a + 1) + a; };  // FUN_0047b1f0
-  const uint32_t now = uint32_t(clockMs_);
-  // FUN_004495e0 on the first facet: the flick (8 x 120 ms from the first draw, +0x70) has shown its last frame;
-  // never drawn (+0x70 = 0) -> not finished
-  auto finished = [&](const Bubble& b) {
-    const Model* m = b.in.model;
-    if (!m || m->facetFlick.empty() || m->facetFlick[0].frames.empty() || b.in.flickFirst.empty()) return false;
-    const Model::Flick& fl = m->facetFlick[0];
-    const uint32_t first = b.in.flickFirst[0];
-    if (first == 0) return false;
-    const int nf = int(fl.frames.size());
-    if (fl.ms < 0) return nf <= int((now - first) / uint32_t(-fl.ms)) + 1;
-    if (fl.ms == 0) return nf <= b.in.flickFrame[0] + 1;
-    return nf <= int(now / uint32_t(fl.ms)) + 1;
-  };
-  auto make = [&](int kind, Vec3 p) {
-    Bubble b;
-    b.kind = kind;
-    b.in = Instance{bubbleModel_[kind], p, 1, 0, 0, 1};  // FUN_00466fa0(name, x, y, z, 0, 0, 0x400)
-    return b;
-  };
-  // FUN_00459590(ECX = bubble, EDX = 2 BUBBLE) at the object; FUN_00459b40 stops it when the object goes
-  auto sound = [&](Bubble& b) {
-    if (!mixer_) return;
-    const float q[3] = {b.in.pos.x, b.in.pos.y, b.in.pos.z};
-    b.voice = mixer_->play3d(Sfx::Bubble, q, 0.8f);
-  };
-  auto drop = [&](size_t i) {
-    if (mixer_ && bubbles_[i].voice) mixer_->stop(bubbles_[i].voice);
-    bubbles_.erase(bubbles_.begin() + long(i));
-  };
-  // The list DAT_00643bd8 is walked with the next pointer read first: a successor (removed, appended at the end with
-  // FUN_00425630) is reached in the same pass unless the old one was the last
-  for (size_t i = 0; i < bubbles_.size();) {
-    Bubble& b = bubbles_[i];
-    const bool last = i + 1 == bubbles_.size();
-    const Vec3 d = b.in.pos - cam_.pos;
-    const float dist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);  // FUN_00575e72
-    if (dist > 5000) { drop(i); continue; }
-    int next = -1;
-    if (b.kind == 2) {
-      if (finished(b)) { drop(i); continue; }
-    } else if (b.kind == 1) {
-      // +0x24 < 500 or rand(0, 3000) < frame time -> the end animation
-      if (b.projDist < 500 || range(0, 3000) < int(frameMs_)) next = 2;
-    } else if (finished(b)) {
-      next = 1;
-    }
-    if (next < 0) { ++i; continue; }
-    const Vec3 at = b.in.pos;  // the successor keeps the position (no ground placement, vtable +0x60 only)
-    // **assumption** (A166): +0x24 of the new object is uninitialised heap memory in the original (operator new); it
-    // is read in this pass when the successor is reached before its first draw. We take the predecessor's last drawn
-    // distance: same position, same camera, so it is what the first draw would store.
-    const float inherited = b.projDist;
-    drop(i);
-    bubbles_.push_back(make(next, at));
-    bubbles_.back().projDist = inherited;
-    if (bubbleStarts_.size() < 256) {
-      const Vec3 dd = at - cam_.pos;
-      bubbleStarts_.push_back({inherited, bubbles_.back().projDist, std::sqrt(dd.x * dd.x + dd.y * dd.y + dd.z * dd.z)});
-    }
-    sound(bubbles_.back());
-    if (last) break;
-  }
-  const Terrain& t = *terrain_;
-  // no limit in the original: it retries until 4 stand or a try lands on ground texture 10; ours stops after 10000
-  // tries of one frame (own safety net against a hang, never reached in practice)
-  for (int tries = 0; bubbles_.size() < 4 && tries < 10000; ++tries) {
-    const int dist = range(3000, 6000), ang = range(0, 0x3FF);
-    const float a = float(ang) * 6.2831853f / 1024.0f;
-    Vec3 p{cam_.pos.x + float(int(std::sin(a) * 1024.0f) * dist >> 10), 0,
-           cam_.pos.z + float(int(std::cos(a) * 1024.0f) * dist >> 10)};  // FUN_0047b0e0 / FUN_0047b060
-    // the map index is masked (+0x30 / +0x34) - the map wraps
-    const int cx = ((int(worldToCellX(p.x)) % t.width) + t.width) % t.width;
-    const int cz = ((int(worldToCellZ(p.z)) % t.depth) + t.depth) % t.depth;
-    if ((t.a[size_t(cz * t.width + cx)] >> 12) == 0xA) return;  // ground texture 10: no bubbles (and none this frame)
-    const float ground = groundHeight(p.x, p.z);
-    p.y = ground + 200;
-    if (insideObject(p)) continue;  // FUN_0054b3c0 at ground + 200
-    // vtable +0x28 = FUN_004b04e0 (terrain +0x6C): y = ground - lowest part y
-    p.y = ground - (bubbleModel_[0] ? float(bubbleModel_[0]->ob.minY) : 0.0f);
-    bubbles_.push_back(make(0, p));
-    sound(bubbles_.back());
-  }
-}
+void World::updateBubbles() { ambient_.updateBubbles(gfx_.visualEffects, cam_.pos, frameMs_); }  // FUN_00535b20
 
 void World::drawParticles(uint16_t* fb) {
-  particlesDrawn_ = 0;
-  if (!gfx_.visualEffects) { particles_.clear(); return; }  // FUN_00532ef0 frees them when switched off
+  ambient_.drawn = 0;
+  if (!gfx_.visualEffects) { ambient_.particles.clear(); return; }  // FUN_00532ef0 frees them when switched off
   // FUN_00531580: only when the player is deeper than 10000 (+0x214; remote camera: sea level - camera y + 30000)
   const int d = view_ == View::Photo ? int(seaLevel() - cam_.pos.y) + 30000 : depth();
   if (d <= 10000) return;
   constexpr int kSize = 0x1000;  // DAT_00643bf8
-  auto rand15 = [&]() { particleRng_ = particleRng_ * 0x343FD + 0x269EC3; return int((particleRng_ >> 16) & 0x7FFF); };
-  auto range = [&](int a, int b) { if (a > b) std::swap(a, b); return rand15() % (b - a + 1) + a; };  // FUN_0047b1f0
+  auto range = [&](int a, int b) { return ambient_.range(a, b); };  // FUN_0047b1f0
   const int cx = int(cam_.pos.x), cy = int(cam_.pos.y), cz = int(cam_.pos.z);
   // re-scattered only on DAT_00643c84 (view FUN_00458b40, teleport FUN_004c2e70 / FUN_004db770, return to the sea
   // FUN_005321a0 -> FUN_00532e50, debug jumps FUN_00460a20 / FUN_00460a40); otherwise far particles wrap back by
   // 2 * 0x1000 per axis and frame (FUN_00536050)
-  if (particles_.empty()) { particles_.resize(20000 / 9); particlesReset_ = true; }
-  if (particlesReset_) {  // FUN_00536490 + FUN_00535ff0
-    for (Particle& q : particles_) {
-      q.p[0] = range(-kSize, kSize) + cx;
-      q.p[1] = range(-kSize, kSize) + cy;
-      q.p[2] = range(-kSize, kSize) + cz;
-      for (int k = 0; k < 8; ++k) {
-        const int a = range(-12, 12), b = range(-12, 12);
-        q.ox[k] = a > 0 ? a + 8 : a - 8;
-        q.oy[k] = b > 0 ? b + 8 : b - 8;
-      }
-    }
-    particlesReset_ = false;
-  }
+  ambient_.scatter(cx, cy, cz);
   const int step = std::max(1, int(frameMs_) >> 5);  // DAT_00640e70 >> 5
   // FUN_0044fd80: level = depth / 256 + DAT_006202a4 / 16 (+ headlight mask byte / 16; the original table is stored
   // column by column: [(x & ~1) * 0x80 + (y + DAT_006202c8) >> 1]); > 15 -> not drawn; colour RGB(50,150,250) fogged
@@ -490,7 +347,7 @@ void World::drawParticles(uint16_t* fb) {
       for (int k = 0; k < w * u; ++k)
         if (x + k >= 0 && x + k < W && y + dy >= 0 && y + dy < H) fb[size_t(y + dy) * W + x + k] = c;
   };
-  for (Particle& q : particles_) {  // FUN_00536050
+  for (Particle& q : ambient_.particles) {  // FUN_00536050
     bool wrapped = false;
     for (int a = 0; a < 3 && !wrapped; ++a) {  // one axis per frame, then nothing else
       if (q.p[a] < c0[a] - kSize) { q.p[a] += 2 * kSize; wrapped = true; }
@@ -526,7 +383,7 @@ void World::drawParticles(uint16_t* fb) {
       const int ck = colourAt(x, y);
       if (ck >= 0) put(x + x0, y, w, uint16_t(ck));
     }
-    ++particlesDrawn_;
+    ++ambient_.drawn;
     const int r = range(-step, step);  // drift after drawing: the same random step on all three axes
     q.p[0] = px + step + r;
     q.p[1] = py + r;
@@ -719,8 +576,8 @@ void World::updateJammed() {
   jammedByOthers_ = by;
   if (by && !jamming_ && !jammedShown_) {
     jammedShown_ = true;
-    message_ = catalog_.text(199);
-    nextMessageMs_ = 3000;
+    msg_.text = catalog_.text(199);
+    msg_.nextMs = 3000;
   }
   if (!by && !jamming_) jammedShown_ = false;
 }
@@ -742,8 +599,8 @@ void World::toggleJammer() {
   if (!ship_ || !ship_->usePower(2)) return;
   jamming_ = true;
   jamStart_ = clockMs_;
-  message_ = catalog_.text(198);
-  nextMessageMs_ = 3000;
+  msg_.text = catalog_.text(198);
+  msg_.nextMs = 3000;
 }
 
 bool World::releaseCapsule() {

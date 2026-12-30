@@ -149,7 +149,7 @@ void runSea() {
     modeOk = CK(a == 5) && CK(b == 1) && CK(clicked) && CK(w.cockpitMode() == 4);
     std::printf("cockpit mode: %d %d click->%d\n", a, b, w.cockpitMode());
   }
-  // I9 / A314: screen sizes, rectangles, the mouse, base, overlay and the composed picture (no game data)
+  // A314: screen sizes, rectangles, the mouse, base, overlay and the composed picture (no game data)
   if (section({"screenSize"})) {
     using namespace sarac::screen;
     bool ok = CK(parse("640x480") && parse("640x480")->original()) && CK(parse("1920x1080") && parse("1920x1080")->w == 1920) &&
@@ -336,7 +336,7 @@ void runSea() {
                   CK(middle > (W / 4) * (H / 8) / 3) && CK(moved > 1000);
   }
 
-  // I9 / A314: the scene at other sizes - Hor+ (854x480 shows the 640x480 view in its middle, more at the sides),
+  // A314: the scene at other sizes - Hor+ (854x480 shows the 640x480 view in its middle, more at the sides),
   // twice the height shows the same view finer; draw() is drawScene(640x480) + drawOverlays
   if (section({"wideScene"})) {
     World w(*vfs);
@@ -464,6 +464,195 @@ void runSea() {
   }
   // Sonar (FUN_0054d670): range/view cycles, red own-position cross at the picture centre, Ernte selection marks
   // matching resources (0,255,255); Ernte cursor wraps around the circular list.
+  // fingerprint of the sonar display (--verbose): picture and labels of the cockpit sonar and of the second view for
+  // every range and view, in a dialog widget too; compared before and after moving code, it must not change
+  if (section({"sonarTrack"})) {
+    World w(*vfs);
+    FrontEnd fa(*vfs);
+    fa.newPlayer();
+    fa.installStartTanks();
+    w.setCargo(&fa.player.cargo);
+    w.setPlayer(&fa.player);
+    w.setShip(&fa.player.ship);
+    w.setPose(489, 330.5f, 600, 0.7f, 0);
+    w.setNavPoint(w.subPos().x + 30000, w.subPos().z + 20000, 10);
+    int stamped = 0;
+    w.setSonarTextRenderer([&](std::vector<uint16_t>& buf, int bw, int, int x, int y, const std::string& s, uint16_t c, bool) {
+      ++stamped;
+      if (x >= 0 && y >= 0 && size_t(y * bw + x) < buf.size()) buf[size_t(y * bw + x)] = uint16_t(c ^ s.size());
+    });
+    w.setView(World::View::Cockpit);
+    std::vector<uint16_t> fb(640 * 480, 0);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint64_t x) { h = (h ^ x) * 1099511628211ull; };
+    auto region = [&](int x0, int y0, int rw, int rh) {
+      for (int y = y0; y < y0 + rh; ++y)
+        for (int x = x0; x < x0 + rw; ++x) mix(fb[size_t(y) * 640 + x]);
+    };
+    auto texts = [&](const std::vector<World::SonarText>& v) {
+      for (const auto& t : v) {
+        mix(uint64_t(t.x) * 1000 + uint64_t(t.y));
+        for (char ch : t.text) mix(uint8_t(ch));
+        mix(t.color);
+        mix(t.centred);
+      }
+    };
+    for (int r = 0; r < 3; ++r) {
+      for (int v = 0; v < 4; ++v) {
+        w.update(0.6f);
+        std::fill(fb.begin(), fb.end(), 0);
+        w.draw(fb.data());
+        region(512, 302, 112, 94);
+        texts(w.sonarTexts());
+        w.drawMiniSonarAt(fb.data(), 535, 375, 100, 100);
+        w.drawMiniSonarAt(fb.data(), 300, 200, 80, 60);
+        region(535, 375, 100, 100);
+        region(300, 200, 80, 60);
+        texts(w.miniSonarTexts());
+        mix(uint64_t(w.remoteOnSonar()));
+        w.cycleSonarView();
+      }
+      w.cycleSonarRange();
+    }
+    std::printf("sonarTrack: range %d, relief %d, circles %d, stamped %d, %016llx\n", w.sonarRange(), w.sonarRelief(),
+                w.sonarCircles(), stamped, (unsigned long long)h);
+    sonarTrackOk = CK(stamped > 0) && CK(w.sonarRange() == 25000);
+  }
+  // fingerprint of the sprite effects (--verbose): explosion (both options), cloud, blood, a smoking and a bleeding
+  // emitter, a rising one; 200 ticks of 20 ms through the world update; compared before and after moving code
+  if (section({"spriteTrack"})) {
+    World w(*vfs);
+    Player pl;
+    pl.ship.load(*vfs);
+    w.setCargo(&pl.cargo);
+    w.setPlayer(&pl);
+    w.setShip(&pl.ship);
+    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    w.update(0.02f);
+    const Vec3 at = w.subPos() + Vec3{0, 0, 30000};
+    w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at);
+    w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at + Vec3{500, 0, 0}, 200, 300, true);
+    w.spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", at + Vec3{0, 500, 0}, 250, 120);
+    w.spawnEffect("OBJECT\\BLOOD\\BLOOD.BI", at + Vec3{0, 0, 500});
+    if (auto* e = w.spawnEffect("OBJECT\\EXPL\\BLEXPL.BI", at + Vec3{-500, 0, 0}, 300, 400)) e->emit = decltype(e->emit)::Bleed;
+    if (auto* e = w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at + Vec3{0, -500, 0}, 400, 200)) {
+      e->speed = 500;
+      e->maxSpeed = 1000;
+      e->inc = 7;
+      e->drift = {3, 0, -2};
+    }
+    const int n0 = w.effectsActive();
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    int most = 0;
+    for (int t = 0; t < 200; ++t) {
+      w.update(0.02f);
+      most = std::max(most, w.effectsActive());
+      for (const auto& d : w.debugEffects()) {
+        mix(d.emit);
+        mix(d.op);
+        mix(d.size);
+        mix(d.frameMs);
+        mix(int64_t(d.y * 16));
+        mix(d.animSize);
+      }
+      mix(-1);
+    }
+    std::printf("spriteTrack: %d at start, most %d, %d left, %016llx\n", n0, most, w.effectsActive(), (unsigned long long)h);
+    spriteTrackOk = CK(n0 == 6) && CK(most > n0);
+  }
+  // fingerprint of the Ernte list (--verbose): 400 pseudo-random key events (row / group steps, held keys with world
+  // ticks in and outside mode 5, window sizes); per event the window rows, the cursor and the selected row's name
+  if (section({"harvestTrack"})) {
+    World w(*vfs);
+    Player pl;
+    pl.ship.load(*vfs);
+    w.setCargo(&pl.cargo);
+    w.setPlayer(&pl);
+    w.setShip(&pl.ship);
+    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    w.update(0.02f);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    auto mixs = [&](const std::string& s) { for (char c : s) mix(c); mix(0); };
+    uint32_t r = 7;
+    auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
+    const World::PriceList prices = w.harvestPrices();
+    int rows = 5, steps = 0;
+    for (int e = 0; e < 400; ++e) {
+      const int op = rnd(8);
+      if (op == 0) w.harvestStep(-1);
+      else if (op == 1) w.harvestStep(1);
+      else if (op == 2) w.harvestGroupStep(rnd(2) ? 1 : -1);
+      else if (op == 3) rows = 1 + rnd(12);
+      else if (op == 4 || op == 5) {
+        const int dir = rnd(2) ? 1 : -1;
+        w.setCockpitMode(op == 4 ? 5 : 1 + rnd(4));
+        w.setHarvestHeld(dir, true);
+        for (int t = 0, n = rnd(40); t < n; ++t) w.update(0.02f);
+        w.setHarvestHeld(dir, false);
+        w.update(0.02f);
+      } else if (op == 6) w.setHarvestHeld(-1, false);
+      const std::vector<int> win = w.harvestWindow(rows);
+      for (int i : win) mix(i);
+      mix(w.harvestCursor());
+      if (!win.empty() && size_t(w.harvestCursor()) < win.size()) {
+        const size_t row = size_t(win[size_t(w.harvestCursor())]);
+        if (row < prices.rows.size()) mixs(prices.rows[row].name);
+      }
+      steps += !win.empty();
+    }
+    std::printf("harvestTrack: %zu rows, %d windows, cursor %d, %016llx\n", prices.rows.size(), steps, w.harvestCursor(),
+                (unsigned long long)h);
+    harvestTrackOk = CK(prices.rows.size() > 10) && CK(steps == 400);
+  }
+  // fingerprint of beam, single catch and "Ernte alles" (--verbose): beam on, mouse moves and Alt keys, beam points,
+  // a single catch flying in, then "Ernte alles" until it ends; per tick the beam state, point, flyer and cargo
+  if (section({"beamTrack"})) {
+    World w(*vfs);
+    std::vector<int> cargo(24, -1);
+    w.setCargo(&cargo);
+    w.setPose(489, 330.5f, 600, 0, 0);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    auto mixv = [&](const Vec3& v) { mix(int64_t(v.x * 16)); mix(int64_t(v.y * 16)); mix(int64_t(v.z * 16)); };
+    auto state = [&]() {
+      Vec3 q;
+      mix(w.beamOn());
+      mix(w.beamLocked());
+      mix(w.beamTarget());
+      mix(w.catching());
+      mix(w.harvestAllOn());
+      mix(int64_t(w.harvestAllList().size()));
+      if (w.beamPoint(q)) mixv(q);
+      if (w.flyerPos(q)) mixv(q);
+      for (int c : cargo) mix(c);
+    };
+    int ticks = 0, caught = 0;
+    Vec3 p;
+    const bool found = w.nearestSpawn(p);
+    if (found) {
+      w.setView(World::View::Cockpit);
+      w.toggleBeam();
+      state();
+      for (int k = 0; k < 4; ++k) {
+        w.setBeamMoveHeld(k, true);
+        for (int i = 0; i < 7; ++i) { w.update(0.02f); state(); }
+        w.setBeamMoveHeld(k, false);
+      }
+      for (int m = 0; m < 12; ++m) { w.setMouse(53 * m, 40 * m); w.update(0.02f); state(); }
+      w.debugAimBeam(p);
+      w.harvest(false);
+      for (; ticks < 400 && w.catching(); ++ticks) { w.update(0.02f); state(); }
+      w.harvest(true);
+      state();
+      for (int t = 0; t < 20000 && w.catching(); ++t, ++ticks) { w.update(0.02f); state(); }
+      for (int c : cargo) caught += c >= 0;
+      mix(int64_t(std::hash<std::string>{}(w.popMessage())));
+    }
+    std::printf("beamTrack: %d ticks, %d caught, %016llx\n", ticks, caught, (unsigned long long)h);
+    beamTrackOk = CK(found) && CK(caught >= 2);
+  }
   if (section({"sonar"})) {
     World w(*vfs);
     int ranges[4];
@@ -984,7 +1173,28 @@ void runSea() {
     // they fall, land and stay 5 s (meat class 60..69) before becoming harvestable ground objects (FUN_00543460)
     int landed = 0, pieces = w.debugPieces(&landed), ticks = 0;
     const int piecesAtDeath = pieces + w.carcassCount();
-    while (w.debugPieces() > 0 && ticks < 3000) { w.update(0.02f); ++ticks; }
+    // fingerprint (--verbose): per tick the pieces, landed ones, carcasses and blood clouds (op 2, 100 ms); then every
+    // carcass place
+    uint64_t fp = 1469598103934665603ull;
+    auto fmix = [&](int64_t x) { fp = (fp ^ uint64_t(x)) * 1099511628211ull; };
+    int clouds = 0;
+    while (w.debugPieces() > 0 && ticks < 3000) {
+      w.update(0.02f);
+      ++ticks;
+      int ld = 0;
+      fmix(w.debugPieces(&ld));
+      fmix(ld);
+      fmix(w.carcassCount());
+      for (const auto& e : w.debugEffects())
+        if (e.op == 2 && e.frameMs == 100) { ++clouds; fmix(e.size); fmix(int64_t(e.y * 16)); }
+    }
+    for (int i = 0; i < w.carcassCount(); ++i) {
+      Vec3 cp;
+      w.carcassPos(i, cp);
+      fmix(w.carcassItem(i));
+      fmix(int64_t(cp.x * 16)); fmix(int64_t(cp.y * 16)); fmix(int64_t(cp.z * 16));
+    }
+    if (gVerbose) std::printf("piecesTrack: %d ticks, %d cloud frames, %016llx\n", ticks, clouds, (unsigned long long)fp);
     int meat = 0, first = -1;
     for (int i = 0; i < w.carcassCount(); ++i)
       if (w.carcassItem(i) == 64) { ++meat; if (first < 0) first = i; }

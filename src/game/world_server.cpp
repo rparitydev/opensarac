@@ -54,21 +54,21 @@ void World::applyRefinery(int ri, int state, int city, const std::string& ownerN
   for (size_t i = 0; i < towerAwait_.size(); ++i)  // FUN_004a70b0: own tower set -> FUN_0043a880(1, 3000, 301, 239)
     if (towerAwait_[i].first == ri && towerAwait_[i].second < int(r.places.size()) &&
         r.places[size_t(towerAwait_[i].second)].level > 0) {
-      message_ = catalog_.text(301) + "\n" + catalog_.text(239);
-      nextMessageMs_ = 3000;
+      msg_.text = catalog_.text(301) + "\n" + catalog_.text(239);
+      msg_.nextMs = 3000;
       towerAwait_.erase(towerAwait_.begin() + long(i));
       break;
     }
   if (!player_) return;
   if (state == 1 && before != 1) {  // FUN_0051a110: 10 s message 233 / 234
-    message_ = catalog_.text(233) + "\n" + catalog_.text(234);
-    nextMessageMs_ = 10000;
+    msg_.text = catalog_.text(233) + "\n" + catalog_.text(234);
+    msg_.nextMs = 10000;
   } else if (before == 1 && state != 1 && state != 3) {  // FUN_005148d0: text 557 (a sale to the city: no loss)
     const std::string sq = mapSquare(float(r.x), float(r.z));
     char buf[256];
     std::snprintf(buf, sizeof buf, catalog_.text(557).c_str(), r.name.c_str(), sq.size() > 0 ? sq[0] : ' ',
                   sq.size() > 1 ? sq[1] - '0' : 0, sq.size() > 2 ? sq[2] - '0' : 0);
-    message_ = buf;
+    msg_.text = buf;
   }
   if (state == 1 || before == 1) rememberRefinery(ri);
   if (state == 1) {
@@ -86,14 +86,14 @@ void World::refineryBoxRefused(int ri, int place, int level) {
       place >= int(refineries_.refineries[size_t(ri)].places.size()))
     return;
   // the unit is lost for the server; on the client it falls into the sea at its place (FUN_00519e70)
-  for (size_t i = 0; i < unitFlights_.size(); ++i)
-    if (unitFlights_[i].refinery == ri && unitFlights_[i].place == place) {
-      unitFlights_.erase(unitFlights_.begin() + long(i));
+  for (size_t i = 0; i < flights_.units.size(); ++i)
+    if (flights_.units[i].refinery == ri && flights_.units[i].place == place) {
+      flights_.units.erase(flights_.units.begin() + long(i));
       break;
     }
   const Vec3 at = placePoint(ri, place);
   if (refineries_.refineries[size_t(ri)].places[size_t(place)].torpedo) {  // 0x56 / 0x58: the tower device (A254)
-    std::erase_if(towerFlights_, [&](const TowerFlight& f) { return f.refinery == ri && f.place == place; });
+    std::erase_if(flights_.towers, [&](const TowerFlight& f) { return f.refinery == ri && f.place == place; });
     std::erase_if(towerAwait_, [&](const std::pair<int, int>& a) { return a.first == ri && a.second == place; });
     dropDevice("WEAPON_TORPEDO_TOWER", {at.x, at.y + 300.0f, at.z}, {0, 0, 1}, 100.0f, 0.0f, 200, 0);
     return;
@@ -103,8 +103,8 @@ void World::refineryBoxRefused(int ri, int place, int level) {
 
 void World::refineryAttacked(int r) {
   if (r < 0 || r >= int(refineries_.refineries.size())) return;
-  if (refineryAttackedMs_.size() < refineries_.refineries.size()) refineryAttackedMs_.resize(refineries_.refineries.size(), 0);
-  refineryAttackedMs_[size_t(r)] = std::max<int64_t>(int64_t(clockMs_), 1);  // +0x160 = now (0 means never)
+  if (refineryLinks_.attackedMs.size() < refineries_.refineries.size()) refineryLinks_.attackedMs.resize(refineries_.refineries.size(), 0);
+  refineryLinks_.attackedMs[size_t(r)] = std::max<int64_t>(int64_t(clockMs_), 1);  // +0x160 = now (0 means never)
   radio_.refreshNews();  // Radio_RefreshNews FUN_0041f9f0
 }
 
@@ -192,7 +192,9 @@ void World::applyAnimalEvent(int kind, int animal, uint16_t station, int value, 
   const uint32_t t = uint32_t(clockMs_) - uint32_t(std::clamp(ageMs, 0, 100000));
   const AnimalType& ty = animals_.types()[size_t(an.type)];
   if (kind == 0) {  // FUN_00481830(id, 0, 0, point): bleeding from now
-    bleeds_.push_back({animal, uint32_t(clockMs_), uint32_t(clockMs_) + 900000u, value});
+    const Model* am = animalModels_[size_t(an.type)];
+    if (am && bleedPointValid(value, animalPoints(animal, *am).size()))  // A322: a point of the model only
+      bleeds_.push_back(startBleedAt(animal, uint32_t(clockMs_), 0, value));
   } else if (kind == 1) {  // FUN_004a50a0: a school (vtable +0x2C == 1) in the net of that station (FUN_00406670)
     // only with the station's net copy (class 0x4E2B, +0x20E = station; none -> nothing, asm 0x4a50ff), the
     // members placed from their real positions relative to it (FUN_00405360 -> FUN_00405810)
@@ -272,10 +274,10 @@ void World::applyWeaponEffect(int kind, uint16_t station, int value) {
     bu.pos = v->pos + Vec3{0, 300, 0};
     bursts_.push_back(bu);
     if (!burstModel_) burstModel_ = model("object\\tools\\box\\box.ob");
-    const size_t before = effects_.size();
+    const size_t before = sprites_.list.size();
     spawnEffect("OBJECT\\EXPL\\EXPL.BI", bu.pos, 400, 200);
-    if (effects_.size() > before) {
-      Effect& e = effects_.back();
+    if (sprites_.list.size() > before) {
+      Effect& e = sprites_.list.back();
       const int frames = std::max(1, int(e.anim->frames.size()));
       e.speed = 500;
       e.maxSpeed = 1000;
@@ -294,12 +296,12 @@ void World::applyWeaponEffect(int kind, uint16_t station, int value) {
     for (const AnimalPos& ap : animalsNear(v->pos, float(value) + 30000.0f)) {
       const Model* am = animalModels_[size_t(animals_.animals()[size_t(ap.index)].type)];
       if (fx::length3(int(ap.pos.x) - P[0], int(ap.pos.y) - P[1], int(ap.pos.z) - P[2]) - (am ? am->ob.radius : 0) <= value)
-        smokers_.push_back({ap.index, -1, 1000, 0});
+        trails_.smokeAnimal(ap.index);
     }
     for (size_t k = 0; k < police_.boats().size(); ++k) {
       const PoliceBoat& b = police_.boats()[k];
       if (b.active && fx::length3(int(b.pos.x) - P[0], int(b.pos.y) - P[1], int(b.pos.z) - P[2]) - int(policeRadius_) <= value)
-        smokers_.push_back({-1, int(k), 1000, 0});
+        trails_.smokeBoat(int(k));
     }
   } else {  // FUN_004a9160: not in the city (DAT_005dbd44), the own SARAC within the range -> FUN_00418be0(1) + sparks
     const Vec3 d = v->pos - sub_.pos;
@@ -315,9 +317,8 @@ void World::applyWeaponEffect(int kind, uint16_t station, int value) {
         cargo::remove(*player_, b);
         gone = true;
       }
-    if (gone) message_ = catalog_.text(591);
-    sparkMs_ = 3000;  // FUN_00535790
-    sparkNext_ = 0;
+    if (gone) msg_.text = catalog_.text(591);
+    trails_.startSparks();  // FUN_00535790
   }
 }
 

@@ -30,7 +30,6 @@ float len2(float x, float z) { return std::sqrt(x * x + z * z); }
 
 
 namespace {
-using I3 = std::array<int, 3>;
 constexpr int kTurnFull = 0x7D000 / 50;   // DAT_006396f4: 180-degree turn (512 / 50 per second) = 10240 ms
 constexpr int kRate = 50;                 // DAT_005b7540 / DAT_005b7578 (1024ths of a turn per second)
 constexpr int kWait = 2000;               // DAT_005b75a0: new boat waits at the first docking point
@@ -673,4 +672,39 @@ bool Police::damage(PoliceBoat& b, int amount, int type, double nowMs, Vec3* wre
   return true;
 }
 
+PoliceBoat* Police::boatAt(int city, int boat) {
+  if (city < 1 || city > 4 || boat < 0 || boat > 7 || boats_.size() < 32) return nullptr;
+  return &boats_[size_t((city - 1) * 8 + boat)];
+}
+
+void Police::netMessage(PoliceBoat& b, int kind, int state, uint16_t target, const Vec3& pos, const Vec3& dir,
+                        double timeMs, uint16_t ownStation, const Vec3& player) {
+  if (kind == 0) {  // FUN_004a4c90: only near its zone; target = the own station -> the own player (+0x3CC = 0)
+    if (!b.nearZone(player)) return;
+    netState(b, state, target == ownStation ? 0 : target, pos, dir, timeMs);
+    return;
+  }
+  if (target == ownStation) return;  // the own reports come back (FUN_004a4e60 / FUN_004a4fc0 ignore them)
+  if (kind == 1) {
+    if (b.nearZone(player)) netAttack(b, target, pos, dir, timeMs);
+  } else {
+    netReturn(b, pos, dir, timeMs);
+  }
+}
+
+void Police::netEscort(PoliceBoat& b, uint16_t station, const Vec3& pos, const Vec3& dir, double timeMs) {
+  if (b.state == 4 || !(timeMs - b.netMs > 5000 || (b.state == 2 && b.remote == station))) return;
+  netAttack(b, station, pos, dir, timeMs);
+}
+
+std::array<bool, 4> Police::enemyCities(const std::array<bool, 4>& attacker, int homeSel, int beaconMask, int banned) {
+  std::array<bool, 4> e{};
+  for (int c = 0; c < 4; ++c) {
+    const bool ban = (banned >> c) & 1;
+    e[size_t(c)] = attacker[size_t(c)] || (homeSel != c + 1 && !((beaconMask >> c) & 1) && ban);
+  }
+  return e;
+}
+
 }  // namespace sarac
+

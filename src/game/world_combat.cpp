@@ -1,6 +1,7 @@
 // World (game/world.h), combat arena, wars, silent running, lights, police and transport damage.
 #include "game/world.h"
 #include "game/world_internal.h"
+#include "game/blast_rules.h"
 
 #include "core/own_texts.h"
 #include "game/weapon_rules.h"
@@ -52,7 +53,7 @@ void World::setCombatArena(int x0, int z0, int dx, int dz) {
   arena_[2] = z0;
   arena_[3] = z0 + dz;
   animals_.animals().clear();  // Animals_Init FUN_00532f40 skips the animals in the combat modes
-  for (auto& sq : animalSquares_) sq.clear();  // the square index must not point into the cleared list (ASan)
+  for (auto& sq : animalGrid_.squares) sq.clear();  // the square index must not point into the cleared list (ASan)
   police_.boats().clear();     // ... and the police (FUN_00491880)
 }
 
@@ -81,8 +82,8 @@ void World::combatTick(float dt) {
     p.x = std::clamp(p.x, float(arena_[0]), float(arena_[1]));
     p.z = std::clamp(p.z, float(arena_[2]), float(arena_[3]));
     sub_.halt();
-    message_ = catalog_.text(211) + "\n" + catalog_.text(321);
-    nextMessageMs_ = 2000;
+    msg_.text = catalog_.text(211) + "\n" + catalog_.text(321);
+    msg_.nextMs = 2000;
   }
   // Movers_Tick FUN_00533d40: destroyed for more than 15000 ms -> FUN_00532b90 (combat: FUN_004c0f00, start equipment
   // FUN_004169f0, lights 1) instead of the capsule's way home
@@ -118,7 +119,7 @@ void World::applyWarFlags(const std::array<std::array<uint8_t, 6>, 6>& w, bool a
         char buf[256];
         std::snprintf(buf, sizeof buf, catalog_.text(w[size_t(i - 1)][size_t(j - 1)] ? 97 : 98).c_str(),
                       cityNameBySel(i).c_str(), cityNameBySel(j).c_str());
-        message_ = message_.empty() ? std::string(buf) : message_ + "\n" + buf;
+        msg_.text = msg_.text.empty() ? std::string(buf) : msg_.text + "\n" + buf;
       }
     for (int a = 1; a <= 6; ++a) war_[i - 1][a - 1] = w[size_t(i - 1)][size_t(a - 1)];
   }
@@ -151,15 +152,15 @@ void World::recoverFromCapsule() {
 
 bool World::silentBlocks() {
   if (!silentRunning_) return false;
-  message_ = catalog_.text(118) + "\n" + catalog_.text(125);  // DAT_0060e9c8 "Dein SARAC ist" / DAT_0060e9e4
-  nextMessageMs_ = 3000;
+  msg_.text = catalog_.text(118) + "\n" + catalog_.text(125);  // DAT_0060e9c8 "Dein SARAC ist" / DAT_0060e9e4
+  msg_.nextMs = 3000;
   return true;
 }
 
 void World::allStop() {  // FUN_004be4e0(0) (out of energy, dormant state 1)
   if (inCapsule()) return;
-  beam_ = false;   // DAT_00643ccc = 0
-  winch_ = false;  // DAT_00643cd0 = 0 (directly, a kingpin out stays)
+  beam_.on = false;   // DAT_00643ccc = 0
+  winch_.on = false;  // DAT_00643cd0 = 0 (directly, a kingpin out stays)
   sub_.stopControls();
   lightMode_ = 3;  // FUN_004beb10(3)
   silentRunning_ = false;
@@ -174,20 +175,20 @@ void World::silentKey() {  // FUN_00460160
       silentEndMs_ = 0;
     }
     if (!silentRunning_) {
-      beam_ = false;
-      winch_ = false;       // FUN_004be4e0: DAT_00643cd0 = 0
+      beam_.on = false;
+      winch_.on = false;       // FUN_004be4e0: DAT_00643cd0 = 0
       sub_.stopControls();  // FUN_004be620(0)
       lightMode_ = 4;       // FUN_004beb10(4): neither the main nor the side lamps
       if (dockDevice_) toggleDockingDevice(false);  // FUN_004bef40(0, 0)
       silentRunning_ = true;
       silentEndMs_ = 0;
-      message_ = catalog_.text(126);  // DAT_0060e9e8 "Schleichfahrt programmiert"
-      nextMessageMs_ = 3000;
+      msg_.text = catalog_.text(126);  // DAT_0060e9e8 "Schleichfahrt programmiert"
+      msg_.nextMs = 3000;
     } else if (silentEndMs_ == 0) {
       silentEndMs_ = 5000;
       silentEngine_ = false;
-      message_ = catalog_.text(127);  // DAT_0060e9ec "Beende Schleichfahrt"
-      nextMessageMs_ = 5000;
+      msg_.text = catalog_.text(127);  // DAT_0060e9ec "Beende Schleichfahrt"
+      msg_.nextMs = 5000;
     }
   }
   if (autopilot_) autopilotOff(1);  // FUN_004c3ec0(1)
@@ -207,8 +208,8 @@ void World::engineKey() {  // FUN_004be330
   } else if (silentEndMs_ == 0) {
     silentEndMs_ = 5000;
     silentEngine_ = true;
-    message_ = catalog_.text(127);
-    nextMessageMs_ = 5000;
+    msg_.text = catalog_.text(127);
+    msg_.nextMs = 5000;
   }
 }
 
@@ -268,10 +269,7 @@ void World::updatePolice() {
   // FUN_0046f530: not destroyed (+0x190), no capsule (+0x388), not cloaked by both SIGHT (+0x404) and SONAR (+0x400)
   in.playerValid = !destroyed() && !inCapsule() && !(artFlags_.sight && artFlags_.sonar);
   const int beacons = player_ ? cargo::beaconCityMask(*player_, catalog_) : 0;
-  for (int c = 0; c < 4; ++c) {  // FUN_00470c00 (no towing, not docked; no wars in the single player)
-    const bool banned = player_ && ((player_->banned >> c) & 1);
-    in.enemy[size_t(c)] = attacker_[size_t(c)] || (homeSelId_ != c + 1 && !((beacons >> c) & 1) && banned);
-  }
+  in.enemy = Police::enemyCities(attacker_, homeSelId_, beacons, player_ ? player_->banned : 0);  // FUN_00470c00
   for (const Torpedo& t : torpedoes_)
     if (t.police >= 0) in.torpedoInFlight[t.police / 8][t.police % 8] = true;
   in.online = netRefineries_;
@@ -317,8 +315,9 @@ void World::launchPoliceTorpedo(int boat, const Vec3& pos, const Vec3& dir) {
 // A293: the server's shot of a boat at the own SARAC - the boat takes the server's pose (it attacks the
 // own player from there, FUN_00470b50 like 0x29) and launches its torpedo
 void World::policeFire(int city, int boat, const Vec3& pos, const Vec3& dir) {
-  if (city < 1 || city > 4 || boat < 0 || boat > 7 || police_.boats().size() < 32) return;
-  PoliceBoat& b = police_.boats()[size_t((city - 1) * 8 + boat)];
+  PoliceBoat* pb = police_.boatAt(city, boat);
+  if (!pb) return;
+  PoliceBoat& b = *pb;
   police_.netAttack(b, 0, pos, dir, clockMs_);
   b.active = true;
   b.lastShotMs = clockMs_;
@@ -333,36 +332,14 @@ bool World::policeBoat(int index, PoliceBoat& out) const {
 
 // FUN_0046d790 (vtable +0x48 of the boat)
 void World::spawnDebris(const Model* m, const Vec3& pos, const Vec3& side, const Vec3& up, const Vec3& dir) {
-  if (!m) return;
-  int slot = -1;
-  for (size_t i = 0; i < debrisModels_.size(); ++i)
-    if (debrisModels_[i] == m) slot = int(i);
-  if (slot < 0) { debrisModels_.push_back(m); slot = int(debrisModels_.size()) - 1; }
-  auto i3 = [](const Vec3& v, float s) {
-    return std::array<int, 3>{int(std::lround(v.x * s)), int(std::lround(v.y * s)), int(std::lround(v.z * s))};
-  };
-  const auto p = i3(pos, 1), sd = i3(side, 1024), u = i3(up, 1024), d = i3(dir, 1024);
-  for (const DebrisPiece& pc : splitDebris(m->ob)) {  // FUN_00534540: one object per piece, then the wreck is gone
-    Debris db = makeDebris(m->ob, pc, p, d, u, sd, uint32_t(clockMs_), debrisRng_);
-    db.model = slot;
-    debris_.push_back(std::move(db));
-  }
+  wrecks_.spawn(m, pos, side, up, dir, uint32_t(clockMs_), debrisRng_);
 }
 
 void World::updateDebris() {  // per 20-ms tick (FUN_0052c890)
-  for (size_t i = 0; i < debris_.size();) {
-    bool cloud = false;
-    if (!tickDebris(debris_[i], uint32_t(clockMs_), debrisRng_, cloud)) {
-      debris_.erase(debris_.begin() + long(i));
-      continue;
-    }
-    if (cloud) {
-      const auto& q = debris_[i].pos;
-      spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", {float(q[0]), float(q[1] + 100), float(q[2])}, 250,
-                  90);  // asm 0x52c8f1: (cloud.bi, .., 250 ms, light 0, rise 2500, size 90, op 0)
-    }
-    ++i;
-  }
+  wrecks_.tick(uint32_t(clockMs_), debrisRng_, [this](const std::array<int, 3>& q) {
+    spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", {float(q[0]), float(q[1] + 100), float(q[2])}, 250,
+                90);  // asm 0x52c8f1: (cloud.bi, .., 250 ms, light 0, rise 2500, size 90, op 0)
+  });
 }
 
 void World::hitPolice(PoliceBoat& b, int amount, bool byPlayer, int type) {
@@ -404,25 +381,14 @@ void World::policeWreck(PoliceBoat& b, const Vec3& wreck, float yaw) {
 
 void World::applyPoliceState(int kind, int city, int boat, int state, uint16_t target, const Vec3& pos,
                              const Vec3& dir, int ageMs) {
-  if (city < 1 || city > 4 || boat < 0 || boat > 7 || police_.boats().size() < 32) return;
-  PoliceBoat& b = police_.boats()[size_t((city - 1) * 8 + boat)];
-  const double t = clockMs_ - std::max(ageMs, 0);
-  if (kind == 0) {  // FUN_004a4c90: only near its zone; target = the own station -> the own player (+0x3CC = 0)
-    if (!b.nearZone(sub_.pos)) return;
-    police_.netState(b, state, target == ownStation_ ? 0 : target, pos, dir, t);
-    return;
-  }
-  if (target == ownStation_) return;  // the own reports come back (FUN_004a4e60 / FUN_004a4fc0 ignore them)
-  if (kind == 1) {
-    if (b.nearZone(sub_.pos)) police_.netAttack(b, target, pos, dir, t);
-  } else {
-    police_.netReturn(b, pos, dir, t);
-  }
+  if (PoliceBoat* b = police_.boatAt(city, boat))
+    police_.netMessage(*b, kind, state, target, pos, dir, clockMs_ - std::max(ageMs, 0), ownStation_, sub_.pos);
 }
 
 void World::policeDestroyed(int city, int boat, int ageMs) {
-  if (city < 1 || city > 4 || boat < 0 || boat > 7 || police_.boats().size() < 32) return;
-  PoliceBoat& b = police_.boats()[size_t((city - 1) * 8 + boat)];
+  PoliceBoat* pb = police_.boatAt(city, boat);
+  if (!pb) return;
+  PoliceBoat& b = *pb;
   const float yaw = std::atan2(b.dir.x, b.dir.z);
   const bool shown = b.active;
   Vec3 wreck;
@@ -431,12 +397,8 @@ void World::policeDestroyed(int city, int boat, int ageMs) {
 }
 
 void World::policeEscort(uint16_t station, int city, int boat, const Vec3& pos, const Vec3& dir, int ageMs) {
-  if (city < 1 || city > 4 || boat < 0 || boat > 7 || police_.boats().size() < 32 || station == ownStation_) return;
-  PoliceBoat& b = police_.boats()[size_t((city - 1) * 8 + boat)];
-  const double t = clockMs_ - std::max(ageMs, 0);
-  // FUN_004a28a0: not a new boat, and the last net change more than 5000 ms ago or it attacks him already
-  if (b.state == 4 || !(t - b.netMs > 5000 || (b.state == 2 && b.remote == station))) return;
-  police_.netAttack(b, station, pos, dir, t);
+  if (station == ownStation_) return;
+  if (PoliceBoat* b = police_.boatAt(city, boat)) police_.netEscort(*b, station, pos, dir, clockMs_ - std::max(ageMs, 0));
 }
 
 std::vector<World::EscortOut> World::policeEscorts() const {
@@ -452,49 +414,19 @@ void World::areaDamagePolice(const Vec3& at, int damage, const PoliceBoat* exclu
     if (!b.active || &b == exclude) continue;
     const Vec3 d = b.pos - at;
     const float dist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) - policeRadius_;
-    const int dmg = dist <= 0 ? damage : dist <= 500 ? damage / 4 : dist <= 1000 ? damage / 8 : 0;
+    const int dmg = blast_rules::share(damage, blast_rules::bandOf(dist));
     if (dmg > 0) hitPolice(b, dmg, false);  // explosions do not set the attacker flag (FUN_0046d790 param_1)
   }
 }
 
-int World::transportHitBy(const Vec3& p, int radius) const {
-  // FUN_004b10c0: |d|x + |d|y + |d|z <= (r + r') * 2 (+0x18), then FUN_004b0fd0: p in the frame of the ship (rows
-  // +0x98 / +0x8C / +0x80, here the yaw only - A97) inside the model box (+0xB8..+0xCC, FUN_004b1550)
-  if (!transportModel_) return -1;
-  const auto& ob = transportModel_->ob;
-  for (size_t i = 0; i < transports_.size(); ++i) {
-    const Transport& t = transports_[i];
-    const Vec3 d = p - t.pos;
-    if (std::abs(d.x) + std::abs(d.y) + std::abs(d.z) > float(radius + ob.radius) * 2) continue;
-    const float sx = std::cos(t.yaw), sz = -std::sin(t.yaw), fx = std::sin(t.yaw), fz = std::cos(t.yaw);
-    const float lx = d.x * sx + d.z * sz, ly = d.y, lz = d.x * fx + d.z * fz;
-    if (lx >= ob.minX && lx <= ob.maxX && ly >= ob.minY && ly <= ob.maxY && lz >= ob.minZ && lz <= ob.maxZ &&
-        ob.inBoxList(int(std::floor(lx)), int(std::floor(ly)), int(std::floor(lz))))  // +0xD0 (A195)
-      return int(i);
-  }
-  return -1;
-}
-
-int World::transportPhase(const Transport& t) { return t.phase; }
-
-int World::transportMineGap(const Transport& t, const Vec3& m) const {
-  if (!transportModel_) return -1;
-  const auto& ob = transportModel_->ob;
-  const Vec3 d = m - t.pos;
-  const float sx = std::cos(t.yaw), sz = -std::sin(t.yaw), fx = std::sin(t.yaw), fz = std::cos(t.yaw);
-  const int p[3] = {int(d.x * sx + d.z * sz), int(d.y), int(d.x * fx + d.z * fz)};
-  const int box[6] = {ob.maxX, ob.minX, ob.maxY, ob.minY, ob.maxZ, ob.minZ};
-  return Submarine::boxGap(box, p);
-}
-
 void World::areaDamageTransports(const Vec3& at, int damage, int exclude) {
   // FUN_00533320(damage, 1000): distance - radius (+0x18) <= 0 full, <= 500 a quarter, <= 1000 an eighth
-  if (!transportModel_) return;
-  for (size_t k = transports_.size(); k-- > 0;) {
+  if (!transports_.model) return;
+  for (size_t k = transports_.ships.size(); k-- > 0;) {
     if (int(k) == exclude) continue;
-    const Vec3 d = transports_[k].pos - at;
-    const int dist = int(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z)) - transportModel_->ob.radius;
-    const int dmg = dist < 1 ? damage : dist <= 500 ? damage / 4 : dist <= 1000 ? damage / 8 : 0;
+    const Vec3 d = transports_.ships[k].pos - at;
+    const int dist = int(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z)) - transports_.model->ob.radius;
+    const int dmg = blast_rules::share(damage, blast_rules::band(dist));
     if (dmg != 0) damageTransport(k, dmg);
   }
 }
@@ -504,9 +436,9 @@ void World::damageTransport(size_t i, int points) {
   // FUN_00552d30: own ship (+0x304 = 1, set by FUN_00552c80) -> text 558 with the map square (FUN_0054f3a0) to the
   // message log FUN_0041c740; the cargo copy +0x2DC drops into the sea (FUN_00510aa0); guided torpedoes lose it
   // (FUN_005330f0); wreck pieces FUN_00534540
-  Transport& t = transports_[i];
+  Transport& t = transports_.ships[i];
   if (t.net) {  // FUN_00552590 with VNet: no own damage, 0x6B to the server (the mine report 0x99: netTransportMines)
-    if (points > 0) transportOut_.push_back({2, uint16_t(t.id), points, 0});
+    if (points > 0) transports_.out.push_back({2, uint16_t(t.id), points, 0});
     return;
   }
   if (t.damage + points < 600) { t.damage += points; return; }
@@ -514,12 +446,12 @@ void World::damageTransport(size_t i, int points) {
 }
 
 void World::destroyTransport(size_t i) {
-  Transport& t = transports_[i];
+  Transport& t = transports_.ships[i];
   const std::string sq = mapSquare(t.pos.x, t.pos.z);
   char buf[256];
   std::snprintf(buf, sizeof buf, catalog_.text(558).c_str(), sq.size() > 0 ? sq[0] : ' ', sq.size() > 1 ? sq[1] - '0' : 0,
                 sq.size() > 2 ? sq[2] - '0' : 0);
-  if (!t.net || t.own) message_ = buf;  // +0x304 == 1: the own ship
+  if (!t.net || t.own) msg_.text = buf;  // +0x304 == 1: the own ship
   // FUN_00510aa0 (ECX = the contents copy +0x2DC, if any): while entries are left, FUN_00510090 makes a packed
   // container of the first entry (FUN_0050ffe0: template clone, FUN_0042dd90(1), fill = min(units, capacity +0x244);
   // no template / not valid (+0x1B4) -> entry dropped) and drops the object of its +0x174 (packed: type 152) with
@@ -539,8 +471,7 @@ void World::destroyTransport(size_t i) {
         else if (k <= 4) { vs = 500; hi = 1500; lo = 500; }
         else if (k == 5) { vs = 1000; hi = 1500; lo = 1000; }
         else {
-          pieceSeed_ = pieceSeed_ * 0x343FDu + 0x269EC3u;
-          vs = int((pieceSeed_ >> 16) & 0x7FFF) % 501 + 1000;  // FUN_0047b1f0(1000, 1500)
+          vs = pieceRand_.next() % 501 + 1000;  // FUN_0047b1f0(1000, 1500)
           hi = 2000; lo = 1000;
         }
         Carcass c{refined, model(refined->model), t.pos, t.yaw, nextCarcassKey_--};
@@ -548,15 +479,15 @@ void World::destroyTransport(size_t i) {
       }
     }
   }
-  if (transportModel_)
-    spawnDebris(transportModel_, t.pos, {std::cos(t.yaw), 0, -std::sin(t.yaw)}, {0, 1, 0}, {std::sin(t.yaw), 0, std::cos(t.yaw)});
+  if (transports_.model)
+    spawnDebris(transports_.model, t.pos, {std::cos(t.yaw), 0, -std::sin(t.yaw)}, {0, 1, 0}, {std::sin(t.yaw), 0, std::cos(t.yaw)});
   // FUN_005330f0: torpedoes lose it (+0x224/+0x228 = 0), the lock DAT_00643ce0/ce4/ce8 is cleared
   const int code = kTransportTarget + t.id;
   for (Torpedo& tp : torpedoes_)
     if (tp.target == code) tp.target = -1;
   if (targetLocked_ == code || targetLast_ == code) { targetLocked_ = -1; targetLast_ = -1; targetAnnounced_ = -1; }
   if (targetCand_ == code) targetCand_ = -1;
-  transports_.erase(transports_.begin() + long(i));
+  transports_.ships.erase(transports_.ships.begin() + long(i));
 }
 
 void World::markAttackerNear(const Vec3& p) {

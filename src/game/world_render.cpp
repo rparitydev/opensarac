@@ -293,7 +293,7 @@ void World::drawSceneObjects(bool secondary) {
   if (mineModel_)
     for (const auto& [id, sm] : serverMines_) drawInstance(Instance{mineModel_, sm.pos, 1, 0, 0, 1});
   if (!secondary) updateBubbles();
-  for (Bubble& b : bubbles_) {
+  for (Bubble& b : ambient_.bubbles) {
     if (!secondary) {  // FUN_00543b40 -> FUN_004af810: +0x24 for the next FUN_00535b20 (the main view's camera)
       const Vec3 d = b.in.pos - cam_.pos;
       b.projDist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
@@ -305,19 +305,19 @@ void World::drawSceneObjects(bool secondary) {
       const float yaw = std::atan2(l.dir.x, l.dir.z);
       drawInstance(Instance{laserModel_, l.pos, std::cos(yaw), std::sin(yaw), -std::sin(yaw), std::cos(yaw)});
     }
-  for (const Transport& t : transports_)
-    if (transportModel_) {
-      const Instance in{transportModel_, t.pos, std::cos(t.yaw), std::sin(t.yaw), -std::sin(t.yaw), std::cos(t.yaw)};
+  for (const Transport& t : transports_.ships)
+    if (transports_.model) {
+      const Instance in{transports_.model, t.pos, std::cos(t.yaw), std::sin(t.yaw), -std::sin(t.yaw), std::cos(t.yaw)};
       drawInstance(in);
       queueCones(in, transportCones_, false);
     }
   // flight objects keep the player's heading of the start (FUN_00519980 / FUN_0051a350 / FUN_0051d3d0 -> Ob_Load)
-  for (const TowerFlight& f : towerFlights_)
-    if (towerModel_) drawInstance(headingInstance(towerModel_, f.pos, f.dir));
-  for (const UnitFlight& f : unitFlights_)
-    if (unitModel_) drawInstance(headingInstance(unitModel_, f.pos, f.dir));
-  for (const BoxFlight& f : boxFlights_)
-    if (boxModel_) drawInstance(headingInstance(boxModel_, f.pos, f.dir));
+  for (const TowerFlight& f : flights_.towers)
+    if (flights_.towerModel) drawInstance(headingInstance(flights_.towerModel, f.pos, f.dir));
+  for (const UnitFlight& f : flights_.units)
+    if (flights_.unitModel) drawInstance(headingInstance(flights_.unitModel, f.pos, f.dir));
+  for (const BoxFlight& f : flights_.boxes)
+    if (flights_.boxModel) drawInstance(headingInstance(flights_.boxModel, f.pos, f.dir));
   if (policeModel_) {
     for (const PoliceBoat& b : police_.boats())
       if (b.active) {
@@ -359,8 +359,8 @@ void World::drawSceneObjects(bool secondary) {
     drawInstance(own);
   }
   if (!inCapsule() && subModel_) queueCones(subInstance(), subCones_, true);  // carrier = the SARAC (its matrix)
-  for (Debris& d : debris_) {  // FUN_0052ca60: lands on the ground (y = ground + 1) when it reaches it
-    const Model* m = d.model >= 0 && size_t(d.model) < debrisModels_.size() ? debrisModels_[size_t(d.model)] : nullptr;
+  for (Debris& d : wrecks_.list) {  // FUN_0052ca60: lands on the ground (y = ground + 1) when it reaches it
+    const Model* m = d.model >= 0 && size_t(d.model) < wrecks_.models.size() ? wrecks_.models[size_t(d.model)] : nullptr;
     if (!m) continue;
     if (!d.landed) {
       const int g = int(std::lround(groundHeight(float(d.pos[0]), float(d.pos[2]))));
@@ -420,7 +420,7 @@ void World::drawScene(uint16_t* fb, int W, int H) {
   {  // + FUN_0044fa30 for the view modes 3/10/11/12: (FUN_00457950() << 4) / step, FUN_00457950 = F11 (10): |camera
      // offset DAT_00634448|, remote camera (12): 0, else DAT_005b2004 (F4: the orbit distance)
     int extra = 0;
-    if (view_ == View::External) extra = orbitDist_;
+    if (view_ == View::External) extra = orbit_.dist;
     else if (view_ == View::Seraphim)
       extra = fx::length3(int(cam_.pos.x - sub_.pos.x), int(cam_.pos.y - sub_.pos.y), int(cam_.pos.z - sub_.pos.z));
     const int step = fogStep(depth());
@@ -500,7 +500,7 @@ void World::drawScene(uint16_t* fb, int W, int H) {
   {  // FUN_0043f510 end: target bracket around the candidate (Socrates "Info", beam off) or the locked target, in the
      // target's colour (animals (255,255,0)); corner legs x-10..x-4 / x+4..x+10 at y+-10 and y-10..y-4 / y+4..y+10 at
      // x+-10 (asm 0x440456..)
-    const int t = targetLocked_ >= 0 ? targetLocked_ : (cockpitMode_ == 4 && !beam_ ? targetCand_ : -1);
+    const int t = targetLocked_ >= 0 ? targetLocked_ : (cockpitMode_ == 4 && !beam_.on ? targetCand_ : -1);
     Vec3 tp;
     int sx = 0, sy = 0;
     if (t >= 0 && targetPos(t, tp) && rast_.project(tp, sx, sy)) {
@@ -518,12 +518,12 @@ void World::drawScene(uint16_t* fb, int W, int H) {
       }
     }
   }
-  if (beam_) {  // FUN_00537230 (from FUN_005327d0 in view modes 2/4): the tractor beam
+  if (beam_.on) {  // FUN_00537230 (from FUN_005327d0 in view modes 2/4): the tractor beam
     Vec3 bp;
     // "Ernte alles": the point of FUN_00536850 (in_ECX[9..11]); drawn only in view modes 2 / 4 (FUN_005327d0)
     const bool cabin = view_ == View::Cockpit || view_ == View::Forward;
-    if (harvestAll_.phase != 0) bp = harvestAll_.point;
-    if (cabin && (harvestAll_.phase != 0 || beamPoint(bp))) {
+    if (beam_.all.phase != 0) bp = beam_.all.point;
+    if (cabin && (beam_.all.phase != 0 || beamPoint(bp))) {
       // square around the beam point (+0x24): corners P +- (100 S + 200 F), P +- (200 S - 100 F) with F = heading
       // without pitch (+0x3C) and S = (F.z, 0, -F.x) (+0x48), each on the ground (vtable +0x6C of DAT_00643bd0)
       const float fx = std::sin(sub_.yaw), fz = std::cos(sub_.yaw), sx0 = fz, sz0 = -fx;
@@ -555,9 +555,9 @@ void World::drawScene(uint16_t* fb, int W, int H) {
         // box / torpedo place, +0x64 outpost platform), else (0,200,0); the rays are always (0,200,0)
         std::vector<Spawn> sp;
         spawnsNear(sp, 2);
-        bool hit = (harvestAll_.phase == 2 && harvestAll_.hasCur) || selectedPlatform(nullptr, false) >= 0 || selectedPlatform(nullptr, true) >= 0 ||
+        bool hit = (beam_.all.phase == 2 && beam_.all.hasCur) || selectedPlatform(nullptr, false) >= 0 || selectedPlatform(nullptr, true) >= 0 ||
                    selectedOutpostPlatform(nullptr) >= 0;
-        if (harvestAll_.phase == 0)
+        if (beam_.all.phase == 0)
           for (const Spawn& s2 : sp) hit = hit || beamCatchable(s2);
         const uint16_t ray = rgb(0, 200, 0), frame = hit ? rgb(200, 250, 200) : ray;
         const int ox = int(rast_.centerX()), oy = int(rast_.centerY()) + 15 * H / 480;  // FUN_00537230: centre + (0, 15)
@@ -655,9 +655,9 @@ void World::drawOverlays(uint16_t* fb) {
     // FUN_00532890: docking device out (+0x28C, +0x290 != 2) -> docking camera; winch mode -> FUN_005385e0 + winch
     // camera; else the sonar (FUN_0043ba80)
     if (dockDevice_) drawCameraDisplay(fb, false);
-    else if (winch_) { winchFrame(); drawCameraDisplay(fb, true); }
+    else if (winch_.on) { winchFrame(); drawCameraDisplay(fb, true); }
     else drawSonar(fb);
-  } else if (miniSonar_) {  // FUN_00531580: DAT_00643d00 +0x3C whenever no cockpit is visible (F3 is blocked in the capsule)
+  } else if (sonar_.mini) {  // FUN_00531580: DAT_00643d00 +0x3C whenever no cockpit is visible (F3 is blocked in the capsule)
     drawMiniSonar(fb);
   }
 }

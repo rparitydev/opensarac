@@ -69,7 +69,7 @@ uint32_t crc32(const void* data, size_t n, uint32_t crc = 0);
 // a text for the user: what went wrong and the three ways to point OpenSARAC at the game
 std::string howTo(const Located& where, const Check& c);
 
-// I13 / A311: the setup at the first start. A folder the user picked holds the game itself or below it (a CD, the
+// A311: the setup at the first start. A folder the user picked holds the game itself or below it (a CD, the
 // Windows "Programme" folder, a copied drive): it and its subfolders are searched breadth first, up to maxDepth levels
 // and maxDirs folders, hidden ones skipped. The first folder with SARAC.EXE and DATA.ALL is returned.
 std::optional<std::filesystem::path> findGameIn(const std::filesystem::path& picked, int maxDepth = 3,

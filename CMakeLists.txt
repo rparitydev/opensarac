@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)  # FetchContent EXCLUDE_FROM_ALL
-project(OpenSARAC VERSION 1.0.3 LANGUAGES C CXX)  # C: GameNetworkingSockets
+project(OpenSARAC VERSION 1.0.4 LANGUAGES C CXX)  # C: GameNetworkingSockets
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -71,6 +71,25 @@ add_library(sarac_game STATIC
   src/game/flow_radio.cpp
   src/game/flow_refinery.cpp
   src/game/flow_sea.cpp
+  src/game/view_cameras.cpp
+  src/game/world_context.cpp
+  src/game/transports.cpp
+  src/game/flights.cpp
+  src/game/weapon_copies.cpp
+  src/game/sonar_display.cpp
+  src/game/sprite_effects.cpp
+  src/game/sea_ambient.cpp
+  src/game/debris_field.cpp
+  src/game/harvest_list.cpp
+  src/game/harvest_beam.cpp
+  src/game/dock_run.cpp
+  src/game/winch_tow.cpp
+  src/game/outpost_links.cpp
+  src/game/refinery_links.cpp
+  src/game/carcass_pieces.cpp
+  src/game/animal_grid.cpp
+  src/game/torpedoes.cpp
+  src/game/outpost_lasers.cpp
   src/game/world.cpp
   src/game/world_animals.cpp
   src/game/world_cockpit.cpp
@@ -138,7 +157,7 @@ if(NOT MSVC)
 endif()
 target_include_directories(sarac_core PUBLIC src)
 # the program version from project(VERSION ...) for --version and the server's login answer; the release page named
-# when a login is refused for another version (I27; the server's DownloadUrl defaults to it)
+# when a login is refused for another version (A306; the server's DownloadUrl defaults to it)
 set(OPENSARAC_RELEASES_URL "https://github.com/RParityDev/OpenSARAC/releases" CACHE STRING "Download page of OpenSARAC")
 configure_file(src/version.h.in "${CMAKE_BINARY_DIR}/generated/opensarac_version.h" @ONLY)
 target_include_directories(sarac_core PUBLIC "${CMAKE_BINARY_DIR}/generated")
@@ -157,8 +176,10 @@ add_library(sarac_server STATIC
   src/server/db/sqlite.cpp
   src/server/db/schema.cpp
   src/server/players.cpp
+  src/server/args.cpp
   src/server/config.cpp
   src/server/server.cpp
+  src/server/server_store.cpp
   src/server/server_moves.cpp
   src/server/server_combat.cpp
   src/server/server_contact.cpp
@@ -307,8 +328,12 @@ add_executable(sarac_selftest
   tests/selftest/main.cpp tests/selftest/assets.cpp tests/selftest/ship_city.cpp tests/selftest/sea.cpp
   tests/selftest/refineries.cpp tests/selftest/sea_features.cpp tests/selftest/sea_more.cpp
   tests/selftest/server_rules.cpp tests/selftest/front_end.cpp tests/selftest/server_basics.cpp
-  tests/selftest/net_game.cpp tests/selftest/net_world.cpp tests/selftest/load.cpp tests/selftest/server_books.cpp
-  tests/selftest/radio_install.cpp)
+  tests/selftest/net_combat.cpp tests/selftest/net_mines.cpp tests/selftest/net_subs.cpp tests/selftest/net_cargo.cpp
+  tests/selftest/net_cargo_refineries.cpp
+  tests/selftest/net_outposts.cpp tests/selftest/net_animals.cpp tests/selftest/net_terrain.cpp
+  tests/selftest/net_launch.cpp tests/selftest/net_sarac_info.cpp tests/selftest/net_police.cpp
+  tests/selftest/net_tow.cpp tests/selftest/net_weapons.cpp tests/selftest/net_session.cpp tests/selftest/load.cpp
+  tests/selftest/server_books.cpp tests/selftest/radio_install.cpp)
 target_include_directories(sarac_selftest PRIVATE tests)
 target_link_libraries(sarac_selftest PRIVATE sarac_server sarac_net sarac_online)  # sarac_game via sarac_server
 
@@ -335,6 +360,13 @@ if(EXISTS "${SARAC_DATA_DIR}/DATA.ALL" OR EXISTS "${SARAC_DATA_DIR}/data.all")
     add_test(NAME selftest_${i} COMMAND sarac_selftest --require-data --shard ${i}/${SARAC_TEST_SHARDS} "${SARAC_DATA_DIR}")
     set_tests_properties(selftest_${i} PROPERTIES LABELS data)
   endforeach()
+  # the program itself in its screenshot mode (the self test does not start it): an image of the game data (--asset,
+  # also the list of --viewer) and a state with the world
+  add_test(NAME shot_asset COMMAND opensarac --data "${SARAC_DATA_DIR}" --shot "${CMAKE_BINARY_DIR}/test_shot_asset.bmp"
+           --asset "DLG\\PODLO.CCC")
+  add_test(NAME shot_world COMMAND opensarac --data "${SARAC_DATA_DIR}" --shot "${CMAKE_BINARY_DIR}/test_shot_world.bmp"
+           --state world)
+  set_tests_properties(shot_asset shot_world PROPERTIES LABELS data)
 else()
   message(STATUS "OpenSARAC: no game data in SARAC_DATA_DIR (${SARAC_DATA_DIR}) - only the data-free self test")
 endif()

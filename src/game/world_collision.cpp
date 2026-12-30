@@ -324,7 +324,7 @@ bool World::insideObject(const Vec3& p, int moverRadius, int excludeBoat, int* h
       if (boxHit(spawnInstance(s), box, s.model->ob.radius, true, &s.model->ob)) return true;
     }
   }
-  for (const Debris& d : debris_) {  // OBJECT_PIECE / SUBMARINE_PIECE: box of the piece's points
+  for (const Debris& d : wrecks_.list) {  // OBJECT_PIECE / SUBMARINE_PIECE: box of the piece's points
     if (d.pts.empty()) continue;
     int b[6] = {INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX};
     int r = 0;
@@ -354,11 +354,11 @@ bool World::insideObject(const Vec3& p, int moverRadius, int excludeBoat, int* h
       if (boxHit(in, box, policeModel_->ob.radius, true, &policeModel_->ob)) return true;
     }
   }
-  if (transportModel_) {  // TRANSPORT_SHIP
-    modelBox(transportModel_->ob, box);
-    for (const Transport& t : transports_) {
-      const Instance in{transportModel_, t.pos, std::cos(t.yaw), std::sin(t.yaw), -std::sin(t.yaw), std::cos(t.yaw)};
-      if (boxHit(in, box, transportModel_->ob.radius, true, &transportModel_->ob)) return true;
+  if (transports_.model) {  // TRANSPORT_SHIP
+    modelBox(transports_.model->ob, box);
+    for (const Transport& t : transports_.ships) {
+      const Instance in{transports_.model, t.pos, std::cos(t.yaw), std::sin(t.yaw), -std::sin(t.yaw), std::cos(t.yaw)};
+      if (boxHit(in, box, transports_.model->ob.radius, true, &transports_.model->ob)) return true;
     }
   }
   return false;
@@ -426,14 +426,8 @@ void World::animalCollision() {
 
 std::string World::popMessage() {
   // FUN_0043a880: a different text replaces the window together with its kind and callback
-  if (sellQuestion_ >= 0 && !message_.empty() && message_ != sellQuestionText_) sellQuestion_ = -1;
-  std::string m = std::move(message_);
-  message_.clear();
-  messageMs_ = nextMessageMs_;
-  nextMessageMs_ = 3000;
-  messageSilent_ = nextMessageSilent_;
-  nextMessageSilent_ = false;
-  return m;
+  refineryLinks_.sell.replacedBy(msg_.text);
+  return msg_.pop();
 }
 
 void World::playMessageSound() {

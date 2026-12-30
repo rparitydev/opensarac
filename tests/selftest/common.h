@@ -39,6 +39,7 @@
 #include "game/cheats.h"
 #include "game/lifesupport.h"
 #include "game/weapons.h"
+#include "game/blast_rules.h"
 #include "game/animals.h"
 #include "game/refineries.h"
 #include "game/refinery_ui.h"
@@ -247,7 +248,7 @@ inline bool matchesOnly(const std::string& n) {
 inline int shardOf(const std::string& n) {
   // attack ~3.4 s, fuzz ~10 s, particles ~7.5 s, soak ~4 s, soak2 ~5 s
   static const std::map<std::string, int> kShardOf = {
-      {"attack", 0}, {"fuzz", 5}, {"particles", 3}, {"soak", 1}, {"soak2", 2}, {"damageBook", 6}, {"moveHonest", 0}, {"moveCheat", 6}, {"animalHonest", 7}, {"animalCheat", 6}, {"chatFlood", 2}, {"lifeBook", 3}, {"throttleHonest", 6}, {"artifactTime", 5}, {"noiseCheck", 2}, {"ramHonest", 2}, {"ramCheat", 1}, {"weaponHonest", 3}, {"weaponCheat", 1}, {"policeHonest", 5}, {"torpedoSim", 4}, {"towerHonest", 1}, {"crashHonest", 7}, {"policeShotHonest", 5}};
+      {"attack", 0}, {"fuzz", 5}, {"particles", 3}, {"soak", 1}, {"soak2", 2}, {"damageBook", 6}, {"moveHonest", 0}, {"moveCheat", 6}, {"animalHonest", 7}, {"animalCheat", 6}, {"chatFlood", 2}, {"lifeBook", 3}, {"throttleHonest", 6}, {"artifactTime", 5}, {"noiseCheck", 2}, {"ramHonest", 2}, {"ramCheat", 1}, {"weaponHonest", 3}, {"weaponCheat", 1}, {"policeHonest", 5}, {"torpedoSim", 4}, {"towerHonest", 1}, {"crashHonest", 7}, {"policeShotHonest", 5}, {"weaponTrack", 3}};
   if (auto it = kShardOf.find(n); it != kShardOf.end()) return it->second % gShards;
   uint32_t h = 2166136261u;
   for (unsigned char c : n) h = (h ^ c) * 16777619u;
@@ -446,7 +447,7 @@ inline bool soakCheater(server::Server& srv, uint16_t port, uint8_t gameMode, in
   st.flags = SubState::Engine | SubState::Teleported;  // she appears (the first report)
   c.setOwnState(st);
   const uint16_t me = c.welcome().station;
-  // I23: with the start place check she is sent back to a gate of her start city and goes on from there
+  // A307: with the start place check she is sent back to a gate of her start city and goes on from there
   bool start = true;
   if (srv.config().checkStartPlace) {
     const int s0 = srv.refusedStarts();
@@ -789,6 +790,7 @@ inline bool infoOk = false, mapOk = false, playerInfoOk = false, sonarOk = false
 inline bool meetOk = false, armorOk = false, upgradeOk = false, cargoOk = false, tradeOk = false, tradeScreenOk = false;
 inline bool cityPricesOk = false, cityMissionsOk = false, salaryOk = false, scoresOk = false, refineryServerOk = false, accountOk = false;
 inline bool refillOk = false, lifeOk = false, weaponsOk = false, weaponUpOk = false, emitterOk = false, guidedOk = false;
+inline bool leakRateOk = false, serverArgsOk = false, dbWriteFailOk = false;
 inline bool klpOk = false, hudOk = false, torpOk = false, minesOk = false, netOk = false, animalsOk = false;
 inline bool huntOk = false, attackOk = false, faceOk = false, movesOk = false, conesOk = false, fishOk = false;
 inline bool refOk = false, refDockOk = false, refEcoOk = false, refTradeOk = false, refCustOk = false, towerOk = false;
@@ -796,7 +798,17 @@ inline bool towerFlightOk = false, spriteOk = false, outpostOk = false, outpostD
 inline bool outpostAlignOk = false, autopilotOk = false, autopilotScreenOk = false, teleportOk = false, scrollOk = false, cameraOk = false;
 inline bool lightOk = false, capsuleOk = false, dormantOk = false, silentOk = false, keyhelpOk = false, helpOk = false;
 inline bool seaCargoOk = false, ownRemoteOk = false, describeOk = false, seaSonarOk = false, optionsOk = false, joystickOk = false;
-inline bool forceFeedbackOk = false, winchOk = false, cheatsOk = false, seaTimerOk = false, particlesOk = false, orbitOk = false;
+inline bool forceFeedbackOk = false, winchOk = false, cheatsOk = false, seaTimerOk = false, particlesOk = false, orbitOk = false,
+            viewCamerasOk = false, messageWindowOk = false, messageBoxOk = false,
+            worldContextOk = false, transportShipsOk = false, flightStepOk = false, weaponCopyTrackOk = false,
+            weaponCopiesOk = false, sonarTrackOk = false, sonarDisplayOk = false,
+            spriteTrackOk = false, spriteEffectsOk = false, ambientTrackOk = false,
+            seaAmbientOk = false, harvestTrackOk = false, harvestListOk = false,
+            beamTrackOk = false, harvestBeamOk = false, dockTrackOk = false,
+            dockRunOk = false, winchTowOk = false, policeTrackOk = false,
+            policeNetOk = false, outpostLinksOk = false, refineryTrackOk = false,
+            refineryLinksOk = false, carcassPiecesOk = false, animalTrackOk = false, weaponTrackOk = false, blastBandsOk = false, laserTrackOk = false, smokeTrackOk = false, bleedTrackOk = false,
+            animalGridOk = false, blastRulesOk = false, torpedoStepsOk = false, outpostLasersOk = false, mineContactOk = false, serverMineReachOk = false, depthChargeReachOk = false, smokeTrailsOk = false, animalBleedsOk = false;
 inline bool depthOk = false, artifactOk = false, cloakOk = false, pointsOk = false, regrowOk = false, beaconOk = false;
 inline bool refSaleOk = false, levelOk = false, dragOk = false, markOk = false, noEnergyOk = false, caughtOk = false;
 inline bool descOk = false, policeOk = false, buttonOk = false, introOk = false, boxOk = false, keysOk = false;
@@ -816,6 +828,52 @@ inline bool ramCheatOk = false, weaponHonestOk = false, weaponCheatOk = false, p
 inline bool crashHonestOk = false, policeShotHonestOk = false;
 
 // the parts of the self test, in this order
+namespace selftest {
+// The rig of the network sections: an in-memory database, a server on this machine and scripted clients whose
+// messages are collected per client. start() takes the first free port of base + (pid % 600) * 16 + k (k < 32), so
+// parallel shards and processes do not meet; reports names the server's report folder in the temporary directory
+// (empty: none). pump() advances the simulated clock by `step` per round (server tick with `wall`, then every client
+// in order, 1 ms real time) until done() or `limit` rounds. The members are declared so that the clients go before
+// the server and the database (as the locals they replace).
+struct NetRig {
+  std::unique_ptr<sarac::db::Connection> db = sarac::db::open("sqlite::memory:");
+  std::unique_ptr<sarac::net::Transport> stp;
+  std::unique_ptr<sarac::server::Server> srv;
+  std::vector<std::unique_ptr<sarac::net::Transport>> ts;
+  std::vector<std::unique_ptr<sarac::net::Client>> cl;
+  std::vector<std::vector<std::vector<uint8_t>>> inbox;
+  int64_t now = 0, step = 1, wall = 1000000;
+
+  explicit NetRig(size_t clients) : inbox(clients) {}
+  bool start(sarac::server::Config& cfg, int base, const std::string& reports = {}, bool clearReports = false) {
+    bool up = false;
+    for (int k = 0; k < 32 && !up; ++k) {
+      cfg.port = static_cast<uint16_t>(base + (sysPid() % 600) * 16 + k);
+      cfg.gameDir = vfs->gameDir().string();
+      if (!reports.empty()) cfg.reportDir = (tmpDir() / (reports + std::to_string(sysPid()))).string();
+      if (clearReports) std::filesystem::remove_all(cfg.reportDir);
+      stp = sarac::net::createTransport();
+      srv = std::make_unique<sarac::server::Server>(cfg, *db, *stp);
+      up = srv->start(1000000, nullptr);
+    }
+    return up;
+  }
+  template <class F>
+  bool pump(F done, int limit) {
+    for (int i = 0; i < limit && !done(); ++i) {
+      now += step;
+      srv->tick(now, wall);
+      for (size_t k = 0; k < cl.size(); ++k) {
+        cl[k]->tick(now);
+        for (auto& m : cl[k]->takeInbox()) inbox[k].push_back(std::move(m));
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return done();
+  }
+};
+}  // namespace selftest
+
 void runAssets();  // assets
 void runShipCity();  // ship_city
 void runSea();  // sea
@@ -825,8 +883,19 @@ void runSeaMore();  // sea_more
 void runServerRules();  // server_rules
 void runFrontEnd();  // front_end
 void runServerBasics();  // server_basics
-void runNetGame();  // net_game
-void runNetWorld();  // net_world
+void runNetCombat();  // net_combat
+void runNetMines();  // net_mines
+void runNetSubs();  // net_subs
+void runNetCargo();  // net_cargo
+void runNetOutposts();  // net_outposts
+void runNetAnimals();  // net_animals
+void runNetTerrain();  // net_terrain
+void runNetLaunch();  // net_launch
+void runNetSaracInfo();  // net_sarac_info
+void runNetPolice();  // net_police
+void runNetTow();  // net_tow
+void runNetWeapons();  // net_weapons
+void runNetSession();  // net_session
 void runLoad();  // load
 void runServerBooks();  // server_books
 void runRadioInstall();  // radio_install

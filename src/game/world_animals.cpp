@@ -1,6 +1,7 @@
 // World (game/world.h), the net, mines and animals.
 #include "game/world.h"
 #include "game/world_internal.h"
+#include "game/blast_rules.h"
 
 #include "core/own_texts.h"
 #include "game/weapon_rules.h"
@@ -156,7 +157,7 @@ bool World::netFrame(uint16_t station, Vec3& pos, Vec3& dir, int& radius) const 
     radius = netRadius(net_->phase, net_->t);
     return true;
   }
-  for (const WeaponCopy& c : weaponCopies_)  // the station's net (0x0F, proxy class 0x4E2B)
+  for (const WeaponCopy& c : weaponCopies_.list)  // the station's net (0x0F, proxy class 0x4E2B)
     if (c.station == station && c.type == 0x0F) {
       pos = c.pos;
       dir = c.dir;
@@ -261,8 +262,8 @@ void World::netSchools() {
           if (cargo::addCaught(*player_, catalog_, *item) < 0) break;
           any = true;
         }
-        message_ = any ? catalog_.text(399) + "\n" + catalog_.text(400) : catalog_.text(547) + "\n" + catalog_.text(548);
-        nextMessageMs_ = 5000;
+        msg_.text = any ? catalog_.text(399) + "\n" + catalog_.text(400) : catalog_.text(547) + "\n" + catalog_.text(548);
+        msg_.nextMs = 5000;
       }
     it = netted_.erase(it);
   }
@@ -283,12 +284,11 @@ void World::explodeMine(size_t i) {
   // transport ships: radii FUN_00552f40 = 4000 / FUN_00552f50 = 8000 (third); moving mines FUN_00533420: all callers pass
   // param_4 = 1, so the phase filter vtable +0x74 (FUN_005528c0: not phases 0..3) is skipped; lying mines
   // FUN_005494d0 apply it
-  for (size_t k = transports_.size(); k-- > 0;) {
-    if (m.fixed && transportPhase(transports_[k]) < 4) continue;  // FUN_005494d0 filters with vtable +0x74
-    const Vec3 e = transports_[k].pos - m.pos;
+  for (size_t k = transports_.ships.size(); k-- > 0;) {
+    if (m.fixed && transportPhase(transports_.ships[k]) < 4) continue;  // FUN_005494d0 filters with vtable +0x74
+    const Vec3 e = transports_.ships[k].pos - m.pos;
     const float de = std::sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
-    if (de < 4000) damageTransport(k, m.damage);
-    else if (de < 8000) damageTransport(k, m.damage / 3);
+    if (de < 8000) damageTransport(k, mineBlast(m.damage, de));
   }
   if (m.fixed) {  // a lying (terrain) mine, object 127 / 132 (+0x124 > 100 -> damage +0x12C): FUN_00519850 / FUN_0051d3a0
     hitOutposts(m.pos, m.damage, -1, true);
@@ -310,9 +310,9 @@ void World::updateMines() {
     // FUN_005494d0: |d| <= SARAC radius +0x18 + 2000; armed depth charges FUN_00522a90: |d| < mine radius +0x18 + 2000;
     // then the gap to the SARAC box (Submarine::mineGap: inside, or |p - E| < 2000); mines without a city tag (+0x128
     // & 7, no "Smart") hit everybody, Smart: the own SARAC is a friend
-    const int pre = m.fixed ? sub_.radius() + 2000 : (mineModel_ ? mineModel_->ob.radius : 0) + 1999;
+    const int pre = mineReach(m, sub_.radius(), mineModel_ ? mineModel_->ob.radius : 0);
     const int gap = dist <= pre ? sub_.mineGap(m.pos) : -1;
-    if ((m.fixed || (m.kind == 2 && m.timer <= 0)) && gap >= 0 && gap < 2000 && !m.smart) {
+    if (mineArmed(m) && mineTouches(gap) && !m.smart) {
       explodeMine(i);
       continue;
     }
@@ -320,14 +320,14 @@ void World::updateMines() {
       // FUN_00533d40 (asm 0x534482): every other mover with vtable +0x74 (transport ships from phase 4) ->
       // FUN_005494d0(ship, +0x84 = FUN_00552f30 = 2000, friend check 1); offline the cities are never at war (+0x168
       // only set in mode 0x83), so a Smart mine spares them like the own SARAC
-      const int tpre = (transportModel_ ? transportModel_->ob.radius : 0) + 2000;
+      const int tpre = lyingMineReach(transports_.model ? transports_.model->ob.radius : 0);
       bool hitT = false;
-      for (const Transport& tr : transports_) {
+      for (const Transport& tr : transports_.ships) {
         if (transportPhase(tr) < 4) continue;
         const Vec3 e = tr.pos - m.pos;
         if (fx::length3(int(e.x), int(e.y), int(e.z)) > tpre) continue;
         const int g = transportMineGap(tr, m.pos);
-        if (g >= 0 && g < 2000) { hitT = true; break; }
+        if (mineTouches(g)) { hitT = true; break; }
       }
       if (hitT) { explodeMine(i); continue; }
     }
@@ -351,7 +351,7 @@ bool World::targetPos(int target, Vec3& p) const {
     return false;
   }
   if (target >= kTransportTarget) {
-    for (const Transport& t : transports_)
+    for (const Transport& t : transports_.ships)
       if (kTransportTarget + t.id == target) { p = t.pos; return true; }
     return false;
   }
@@ -448,9 +448,8 @@ void World::endAttack(Animal& an, uint32_t t) {
 }
 
 void World::updateAnimals() {
-  if (animalSquares_.empty() || !terrain_) return;
-  const float half = float(terrain_->width) * float(terrain_->cellSize) / 2;
-  const int sx = int((sub_.pos.x + half) / 131072.0f), sz = int((sub_.pos.z + half) / 131072.0f);
+  if (animalGrid_.squares.empty() || !terrain_) return;
+  const int sx = animalGrid_.square(sub_.pos.x), sz = animalGrid_.square(sub_.pos.z);
   const uint32_t t = uint32_t(clockMs_);
   const int P[3] = {int(sub_.pos.x), int(sub_.pos.y), int(sub_.pos.z)};
   // player +0x190 destroyed, +0x388 capsule; +0x404 (cloak) does not exist here (A128)
@@ -458,17 +457,14 @@ void World::updateAnimals() {
   auto ground = [this](float a, float b) { return groundHeight(a, b); };
   auto len3 = [](const int a[3], const int b[3]) { return fx::length3(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
   const bool online = netRefineries_;
-  if (online && sx >= 0 && sz >= 0 && sx < 32 && sz < 32 && animalSquareAsked_ != sx * 32 + sz) {
-    // FUN_004b9230: the player's square changed -> 0x37 with its first animal (FUN_00483290)
-    animalSquareAsked_ = sx * 32 + sz;
-    if (!animalSquares_[size_t(sx * 32 + sz)].empty())
-      animalNet_.push_back({8, animalSquares_[size_t(sx * 32 + sz)].front(), 0, 0, {}, {}, {}, false});
-  }
+  if (online)  // FUN_004b9230: the player's square changed -> 0x37 with its first animal (FUN_00483290)
+    if (const int first = animalGrid_.askFor(sub_.pos.x, sub_.pos.z); first >= 0)
+      animalNet_.push_back({8, first, 0, 0, {}, {}, {}, false});
   for (int ddx = -1; ddx <= 1; ++ddx)
     for (int ddz = -1; ddz <= 1; ++ddz) {
       const int x = sx + ddx, z = sz + ddz;
       if (x < 0 || z < 0 || x > 31 || z > 31) continue;
-      for (int i : animalSquares_[size_t(x * 32 + z)]) {
+      for (int i : animalGrid_.squares[size_t(x * 32 + z)]) {
         Animal& an = animals_.animals()[size_t(i)];
         const AnimalType& ty = animals_.types()[size_t(an.type)];
         if (an.dead || !ty.attack) continue;
@@ -598,14 +594,9 @@ void World::startBleed(int animal, int delayMs, const Vec3& at) {
   const auto& pts = animalPoints(animal, *am);
   for (const AnimalPos& ap : animalsNear(25000)) {
     if (ap.index != animal) continue;
-    const Vec3 d = at - ap.pos;
-    const int proj = (int(std::lround(ap.dir.x * 1024)) * int(d.x) + int(std::lround(ap.dir.y * 1024)) * int(d.y) +
-                      int(std::lround(ap.dir.z * 1024)) * int(d.z)) >> 10;
-    int best = -1, bestD = 0x7fffffff;
-    for (size_t k = 0; k < pts.size(); ++k)
-      if (const int dz = std::abs(proj - pts[k][2]); dz < bestD) { bestD = dz; best = int(k); }
+    const int best = bleedPoint(ap.dir, at - ap.pos, pts);
     // FUN_0047fc40(id, delay, 900000, object, point): +0x10 = clock + delay, +0x14 = clock + 900000
-    bleeds_.push_back({animal, uint32_t(clockMs_) + uint32_t(delayMs), uint32_t(clockMs_) + 900000u, best});
+    bleeds_.push_back(startBleedAt(animal, uint32_t(clockMs_), delayMs, best));
     if (netRefineries_ && best >= 0) animalNet_.push_back({6, animal, best, 0, {}, {}, {}, false});  // 0x35 FUN_004acb80
     return;
   }
@@ -632,9 +623,14 @@ void World::updateBleeds() {  // FUN_0047fc80 per entry; 0 -> removed (FUN_00425
       if (a.index == b.animal) ap = &a;
     const Animal& an = animals_.animals()[size_t(b.animal)];
     // object +0x18 / its record +0x20c with the same id, not dead (+0x24 & 2, FUN_00402c50), +0x14 not passed
-    if (!ap || an.dead || now > b.end) { bleeds_.erase(bleeds_.begin() + long(i)); continue; }
-    if (b.next < now) {
-      const Model* am = animalModels_[size_t(an.type)];
+    if (!ap || an.dead || bleedOver(b, now)) { bleeds_.erase(bleeds_.begin() + long(i)); continue; }
+    const Model* am = animalModels_[size_t(an.type)];
+    // A322: without the model or with a point outside its list the entry ends (the original reads past the list)
+    if (!am || !bleedPointValid(b.point, animalPoints(b.animal, *am).size())) {
+      bleeds_.erase(bleeds_.begin() + long(i));
+      continue;
+    }
+    if (bleedDue(b, now)) {
       const auto& p = animalPoints(b.animal, *am)[size_t(b.point)];  // +0x118 or the point list
       // point x / y / z on the side (+0x98) / up (+0x8C) / forward (+0x80) rows: blood.bi 200 ms, direction 0,
       // +0xAC 2000, +0xB0 0, size object +0x18 / 10 + 50, darken (asm 0x47ff81)
@@ -647,7 +643,7 @@ void World::updateBleeds() {  // FUN_0047fc80 per entry; 0 -> removed (FUN_00425
         e.rise = 2000;
         e.op = 2;
         e.emit = Effect::Emit::None;
-        effects_.push_back(e);
+        sprites_.list.push_back(e);
       }
       b.next += uint32_t(debrisRng_.range(300, 400));
     }
@@ -698,8 +694,8 @@ void World::areaDamageAnimals(const Vec3& at, int damage, int exclude) {
     if (ap.index == exclude) continue;  // the direct target (param_4)
     const Vec3 d = ap.pos - at;
     const float dist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) -
-                       animalRadius_[size_t(animals_.animals()[size_t(ap.index)].type)];
-    const int dmg = dist <= 0 ? damage : dist <= 500 ? damage / 4 : dist <= 1000 ? damage / 8 : 0;
+                       animalGrid_.radius[size_t(animals_.animals()[size_t(ap.index)].type)];
+    const int dmg = blast_rules::share(damage, blast_rules::bandOf(dist));
     if (dmg > 0) hitAnimal(ap.index, dmg, ap.pos);
   }
 }
@@ -713,7 +709,7 @@ void World::explode(const Vec3& at, int damage, bool skipSub, const Vec3* projDi
   // (FUN_00520650 face of the SARAC box towards the projectile; 0 without a projectile)
   const int dist = fx::length3(int(std::lround(sub_.pos.x - at.x)), int(std::lround(sub_.pos.y - at.y)),
                                int(std::lround(sub_.pos.z - at.z))) - int(subRadius());
-  int dmg = dist < 1 ? damage : dist <= 500 ? damage / 4 : dist <= 1000 ? damage / 8 : 0;
+  int dmg = blast_rules::share(damage, blast_rules::band(dist));
   if (skipSub) dmg = 0;  // the direct target is excluded (FUN_00533320)
   if (dmg > 0 && ship_ && !destroyed())
     damageShip(dmg, projDir ? sub_.hitFace(at, *projDir, int(subRadius())) : 0, type);  // Player vtable +0x48
@@ -725,7 +721,7 @@ void World::explode(const Vec3& at, int damage, bool skipSub, const Vec3* projDi
       const int r = it != remoteModels_.end() && it->second ? it->second->ob.radius : 500;
       const Vec3 d = remote_[i].pos - at;
       const int dd = fx::length3(int(std::lround(d.x)), int(std::lround(d.y)), int(std::lround(d.z))) - r;
-      const int rd = dd < 1 ? damage : dd <= 500 ? damage / 4 : dd <= 1000 ? damage / 8 : 0;
+      const int rd = blast_rules::share(damage, blast_rules::band(dd));
       if (rd > 0) hitRemote(i, rd, type, 1, projDir ? remoteFace(i, at, *projDir) : 0);
     }
 }

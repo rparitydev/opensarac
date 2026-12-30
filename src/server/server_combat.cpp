@@ -241,13 +241,13 @@ void Server::onHits(Session& s, const std::vector<uint8_t>& data, int64_t nowMs)
   bool ramOpen = false, ramSeen = false;
   int ramLeft = 0, ramFaceZone = 0, ramGiven = 0;
   for (const HitEntry& e : m->entries) {
-    // A215: the damage type of a torpedo is its - heavy 2, shock 0x13 (drains the target's energy,
+    // A215: the damage type of a torpedo is its kind - heavy 2, shock 0x13 (drains the target's energy,
     // FUN_004bf7b0 case 0x13); such an entry needs that launcher installed in the server's inventory of the shooter
     if ((e.kind == 2 || e.kind == 0x13) && !inv::launcherInstalled(s.items, game_.catalog(), inv::launcherAmmoFor(e.kind))) {
       ++refusedHits_;
       continue;
     }
-    // A215: the harpoon ( = 3) hurts a SARAC only as the guided one (upgrade 4, FUN_00524860 -> the
+    // A215: the harpoon (kind 3) hurts a SARAC only as the guided one (upgrade 4, FUN_00524860 -> the
     // guided torpedo tick); the plain harpoon (FUN_005231f0) damages animals only - so a type 3 entry needs a harpoon
     // launcher with upgrade 4 installed
     if (e.kind == 3 && !inv::launcherInstalled(s.items, game_.catalog(), inv::launcherAmmoFor(3), 4)) {
@@ -664,10 +664,7 @@ void Server::bookDestroyed(Session& s, const net::Destroyed& md) {
   if (m->cause == CauseLeaveCity || m->cause == CauseJoinCity) {
     sendToAll(encode(playerInfo(s)));
     outpostPlayerChanged(s);  // the original server: 0x7B for his boxes
-    try {
-      players_.update(s.player);  // the member counts read the records
-    } catch (const db::Error&) {
-    }
+    savePlayerNow(s.player.index);  // the member counts read the records
     sendToAll(encode(cityInfo()));
   }
   // without a (valid) shooter the original counts the reporter as both stations; OpenSARAC (A210) books a kill or a

@@ -99,7 +99,7 @@ void OnlineSession::enteredCity(int sel) {
     send(net::encode(net::CityEntered{0, uint8_t(sel)}));
 }
 
-// I27 (own): the server's version answer says who has to update - the player (the server is newer) or the server's
+// A306 (own): the server's version answer says who has to update - the player (the server is newer) or the server's
 // operator (it is older) - with the download page the server names, else the project's release page
 std::vector<FrontEnd::NoteLine> OnlineSession::versionNote(const std::string& rejectText, int ownProtocol,
                                                            const std::string& ownProgram) {
@@ -237,10 +237,10 @@ void OnlineSession::frame() {
     if (netState == Client::State::Rejected) {
       using R = sarac::net::RejectReason;
       const R why = netC->rejection().reason;
-      // a version answer that names the server's version is said in the note below (I27), not as the raw text
+      // a version answer that names the server's version is said in the note below (A306), not as the raw text
       const bool versionKnown = why == R::Version && sarac::net::parseVersionReject(netC->rejection().text);
       front.netProgress(Step::LoginFailed, versionKnown ? std::string() : netC->rejection().text);
-      if (why == R::Version) front.setLoginNote(versionNote(netC->rejection().text));  // I27
+      if (why == R::Version) front.setLoginNote(versionNote(netC->rejection().text));  // A306
       else
         front.setLoginNote(why == R::BadPassword       ? "login.wrong"
                            : why == R::TooManyAttempts ? "login.limit"
@@ -251,7 +251,7 @@ void OnlineSession::frame() {
         netPasswordName.clear();
       }
     }
-    // F6 / A308: the connection broke while playing (VCNSERVCMD_FATALLOSTCONNECTION -> Net_StatusScreen): NET_EX.DLG
+    // A308: the connection broke while playing (VCNSERVCMD_FATALLOSTCONNECTION -> Net_StatusScreen): NET_EX.DLG
     if ((netState == Client::State::Closed || netState == Client::State::Rejected) && before == Client::State::Online &&
         netEntered) {
       ++lostCount_;
@@ -406,7 +406,7 @@ void OnlineSession::frame() {
         for (const auto& p : m->pos)
           cityLeave.saracs.push_back(sarac::net::nearestImage({float(p[0]), float(p[1]), float(p[2])}, world->sub().pos));
         if (m->last) {  // FUN_004a5b10: count checked, FUN_004c0e10 picks the gate
-          // A307 (I23): the server's choice (the same rule); without one or for an unknown gate the client draws itself
+          // A307: the server's choice (the same rule); without one or for an unknown gate the client draws itself
           if (m->inst != sarac::net::CitySaracs::kNoGate)
             exitGateChosen = world->setExitGate(cityLeave.city, m->inst, m->gate);
           if (!exitGateChosen && m->total == cityLeave.saracs.size())

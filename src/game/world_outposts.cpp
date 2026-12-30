@@ -1,6 +1,7 @@
 // World (game/world.h), refinery towers, outposts, control boxes, cameras, the teleporter and the autopilot.
 #include "game/world.h"
 #include "game/world_internal.h"
+#include "game/blast_rules.h"
 
 #include "core/own_texts.h"
 #include "game/weapon_rules.h"
@@ -50,13 +51,13 @@ void World::hitRefineryTowers(const Vec3& at, int damage, int hitInst, bool area
       // towers (FUN_00516300): 1500 / 2500 cm; units (FUN_00514d00, vtable +0x34 / +0x38): 1000 / 2000 cm
       const float full = p.torpedo ? 1500.0f : 1000.0f, outer = p.torpedo ? 2500.0f : 2000.0f;
       int dmg = 0;
-      if (hitInst >= 0 && size_t(ri) < refineryPlaceInst_.size() && size_t(k) < refineryPlaceInst_[size_t(ri)].size() &&
-          refineryPlaceInst_[size_t(ri)][size_t(k)] == hitInst)
+      if (hitInst >= 0 && size_t(ri) < refineryLinks_.placeInst.size() && size_t(k) < refineryLinks_.placeInst[size_t(ri)].size() &&
+          refineryLinks_.placeInst[size_t(ri)][size_t(k)] == hitInst)
         dmg = damage;
-      else if (area && dist < outer) dmg = dist < full ? damage : damage / 3;
+      else if (area) dmg = blast_rules::thirdShare(damage, dist, full, outer);
       if (dmg <= 0) continue;
       if (netRefineries_) {  // 0x53 / 0x59 (FUN_004acea0 / FUN_004acff0): own hits to the server, its answer changes it
-        if (own) refineryNet_.push_back({2, ri, k, p.level, std::min(dmg, 255)});
+        if (own) refineryLinks_.out.push_back({2, ri, k, p.level, std::min(dmg, 255)});
         continue;
       } else if (p.torpedo) {
         damageTower(r, k, dmg);
@@ -68,7 +69,7 @@ void World::hitRefineryTowers(const Vec3& at, int damage, int hitInst, bool area
           char buf[256];
           std::snprintf(buf, sizeof buf, catalog_.text(557).c_str(), r.name.c_str(), sq.size() > 0 ? sq[0] : ' ',
                         sq.size() > 1 ? sq[1] - '0' : 0, sq.size() > 2 ? sq[2] - '0' : 0);
-          message_ = buf;
+          msg_.text = buf;
           if (player_) {  // FUN_005148d0: Player +0x3C8 += refinery account +0x84
             Player::RefineryState& rs = player_->refinery(ri);
             player_->credits += int(rs.account);
@@ -101,52 +102,25 @@ void World::sellRefineryToCity(int refinery, int homeCity) {
 }
 
 void World::noteRefineryLevel(int ri) {  // tail of FUN_00516e90 / FUN_005148d0
-  if (ri < 0 || ri >= int(refineries_.refineries.size())) return;
-  if (refCheck_.size() < refineries_.refineries.size()) refCheck_.resize(refineries_.refineries.size());
-  const Refinery& r = refineries_.refineries[size_t(ri)];
-  RefLevelCheck& c = refCheck_[size_t(ri)];
-  const long long now = wallS();
-  c.on = r.activeLevel(now) != r.level();
-  if (c.on) c.s = now;
+  refineryLinks_.sell.note(refineries_.refineries, ri, wallS());
 }
 
 void World::updateSellQuestion() {
-  if (sellQuestion_ >= 0 && clockMs_ >= sellQuestionEndMs_) sellQuestion_ = -1;  // expired: callback(4) does nothing
-  if (refCheck_.size() < refineries_.refineries.size()) refCheck_.resize(refineries_.refineries.size());
   const long long now = wallS();
-  const bool second = now != refCheckS_;
-  refCheckS_ = now;
-  for (int ri = 0; ri < int(refineries_.refineries.size()); ++ri) {
+  for (const int ri : refineryLinks_.sell.tick(refineries_.refineries, homeSelId_, now, clockMs_)) {
     const Refinery& r = refineries_.refineries[size_t(ri)];
-    RefLevelCheck& c = refCheck_[size_t(ri)];
-    // 0x518f57: +0x164 set and FUN_0045adf0 != +0x168 (once per second)
-    if (second && c.on && now != c.s) {
-      const int cur = r.activeLevel(now), old = r.activeLevel(c.s);  // FUN_00516ce0(1) / FUN_00516de0(+0x168)
-      // old < 4, built > 3, FUN_00517bb0, not in the refinery screen (DAT_005dbd40 & 2; the world stands there);
-      // FUN_004aeb50 (server notice) has no offline effect
-      if (cur != old && old < 4 && r.level() > 3 && canSellToCity(r, homeSelId_, now)) c.ask = true;
-      if (cur == r.level()) c.on = false; else c.s = now;
-    }
-    // 0x51903f: +0x16C and the economy table (FUN_004aeb00: offline always present)
-    if (c.ask) {
-      c.ask = false;
-      if (!canSellToCity(r, homeSelId_, now)) continue;
-      char a[192], b[96];
-      std::snprintf(a, sizeof a, catalog_.text(346).c_str(), r.name.c_str(), cityNameBySel(homeSelId_).c_str());
-      std::snprintf(b, sizeof b, catalog_.text(286).c_str(), long(cityPrice(r, catalog_)));
-      // "%s / %s" (0x5da5a4) with 30 "Ja" / 31 "Nein"
-      sellQuestionText_ = std::string(a) + "\n" + b + "\n" + catalog_.text(30) + " / " + catalog_.text(31);
-      message_ = sellQuestionText_;
-      nextMessageMs_ = 10000;
-      sellQuestion_ = ri;
-      sellQuestionEndMs_ = clockMs_ + 10000;
-    }
+    char a[192], b[96];
+    std::snprintf(a, sizeof a, catalog_.text(346).c_str(), r.name.c_str(), cityNameBySel(homeSelId_).c_str());
+    std::snprintf(b, sizeof b, catalog_.text(286).c_str(), long(cityPrice(r, catalog_)));
+    // "%s / %s" (0x5da5a4) with 30 "Ja" / 31 "Nein"
+    refineryLinks_.sell.ask(ri, std::string(a) + "\n" + b + "\n" + catalog_.text(30) + " / " + catalog_.text(31), clockMs_);
+    msg_.text = refineryLinks_.sell.text;
+    msg_.nextMs = 10000;
   }
 }
 
 int World::answerSellQuestion(bool yes) {
-  const int ri = sellQuestion_;
-  sellQuestion_ = -1;
+  const int ri = refineryLinks_.sell.answer();
   if (!yes || ri < 0) return -1;  // N / Esc: callback(2) / callback(4) do nothing
   const Refinery& r = refineries_.refineries[size_t(ri)];
   if (!canSellToCity(r, homeSelId_, wallS())) return -1;  // FUN_00512710: FUN_00517bb0 again
@@ -154,8 +128,8 @@ int World::answerSellQuestion(bool yes) {
   char a[160], b[160];
   std::snprintf(a, sizeof a, catalog_.text(272).c_str(), r.name.c_str());
   std::snprintf(b, sizeof b, catalog_.text(374).c_str(), cityNameBySel(homeSelId_).c_str());
-  message_ = std::string(a) + "\n" + b;
-  nextMessageMs_ = 10000;
+  msg_.text = std::string(a) + "\n" + b;
+  msg_.nextMs = 10000;
   return ri;
 }
 
@@ -164,7 +138,7 @@ void World::repairTower(int refinery, int tower) {
   Refinery& r = refineries_.refineries[size_t(refinery)];
   for (int k = 0; k < int(r.places.size()); ++k)
     if (r.places[size_t(k)].torpedo && tower-- == 0) {
-      if (netRefineries_) refineryNet_.push_back({3, refinery, k, 1, 0});  // 0x66 FUN_004ad120, echo sets it
+      if (netRefineries_) refineryLinks_.out.push_back({3, refinery, k, 1, 0});  // 0x66 FUN_004ad120, echo sets it
       else r.places[size_t(k)].damage = 0;                                  // FUN_005162a0
       break;
     }
@@ -176,7 +150,7 @@ void World::repairUnit(int refinery, int level) {
   Refinery& r = refineries_.refineries[size_t(refinery)];
   for (int k = 0; k < int(r.places.size()); ++k)
     if (!r.places[size_t(k)].torpedo && r.places[size_t(k)].level == level) {
-      if (netRefineries_) refineryNet_.push_back({3, refinery, k, level, 0});  // 0x64 FUN_004ad0f0, echo sets it
+      if (netRefineries_) refineryLinks_.out.push_back({3, refinery, k, level, 0});  // 0x64 FUN_004ad0f0, echo sets it
       else r.places[size_t(k)].damage = 0;                                      // FUN_00514ca0
       break;
     }
@@ -187,11 +161,11 @@ int World::selectedOutpostPlatform(int* outpost) const {
   // FUN_005381c0 (-> beam +0x64): the outpost platform (FUN_0051cf90 / FUN_0051cb20 over the 12 outposts) whose
   // object contains the beam point (vtable +0x1C)
   Vec3 bp;
-  if (!beam_ || !beamPoint(bp)) return -1;
-  for (int i = 0; i < int(outposts_.size()) && i < int(outpostPlatformInst_.size()); ++i) {
+  if (!beam_.on || !beamPoint(bp)) return -1;
+  for (int i = 0; i < int(outposts_.size()) && i < int(outpostLinks_.platformInst.size()); ++i) {
     const Outpost& o = outposts_[size_t(i)];
-    for (int k = 0; k < int(o.platforms.size()) && k < int(outpostPlatformInst_[size_t(i)].size()); ++k)
-      if (insideInstance(outpostPlatformInst_[size_t(i)][size_t(k)], bp)) {
+    for (int k = 0; k < int(o.platforms.size()) && k < int(outpostLinks_.platformInst[size_t(i)].size()); ++k)
+      if (insideInstance(outpostLinks_.platformInst[size_t(i)][size_t(k)], bp)) {
         if (outpost) *outpost = i;
         return k;
       }
@@ -200,10 +174,10 @@ int World::selectedOutpostPlatform(int* outpost) const {
 }
 
 void World::refreshOutpost(int i) {
-  if (i < 0 || i >= int(outposts_.size()) || size_t(i) >= outpostPlatformInst_.size()) return;
+  if (i < 0 || i >= int(outposts_.size()) || size_t(i) >= outpostLinks_.platformInst.size()) return;
   const Outpost& o = outposts_[size_t(i)];
-  for (size_t k = 0; k < o.platforms.size() && k < outpostPlatformInst_[size_t(i)].size(); ++k) {
-    Instance& in = instances_[size_t(outpostPlatformInst_[size_t(i)][k])];
+  for (size_t k = 0; k < o.platforms.size() && k < outpostLinks_.platformInst[size_t(i)].size(); ++k) {
+    Instance& in = instances_[size_t(outpostLinks_.platformInst[size_t(i)][k])];
     if (const Model* m = model(o.platforms[k].box ? o.platforms[k].modelBox : o.platforms[k].model)) {
       in.model = m;
       in.pos.y = groundHeight(in.pos.x, in.pos.z) - float(m->ob.minY);
@@ -233,14 +207,14 @@ std::string World::useControlBox(int city) {
   if (rc != 0) return two(236, 217);
   // FUN_00511f30: the way from 5 m ahead (FUN_005122d0) to the part point must not cross the outpost building
   // (building object vtable +0x18) -> 599/600
-  if (size_t(oi) < outpostBuildingInst_.size() &&
-      segmentHitsInstance(outpostBuildingInst_[size_t(oi)], launchPoint(), outpostPartPoint(oi, place)))
+  if (size_t(oi) < outpostLinks_.buildingInst.size() &&
+      segmentHitsInstance(outpostLinks_.buildingInst[size_t(oi)], launchPoint(), outpostPartPoint(oi, place)))
     return two(599, 600);
   if (netRefineries_) {  // FUN_005121f0: ask the server (0x42); the device fires with its echo (FUN_004a5c00)
     o.platforms[size_t(place)].box = 0;
-    if (outpostPending_.outpost >= 0) return "";  // +0xBC: already waiting
-    outpostPending_ = {oi, place, city};
-    outpostNet_.push_back({0, oi, place, city, weaponDamage() / 10000, launchPoint(), launchHeading()});
+    if (outpostLinks_.pending.outpost >= 0) return "";  // +0xBC: already waiting
+    outpostLinks_.pending = {oi, place, city};
+    outpostLinks_.out.push_back({0, oi, place, city, weaponDamage() / 10000, launchPoint(), launchHeading()});
     return "";
   }
   return launchControlBox(oi, place, city);
@@ -258,14 +232,14 @@ std::string World::launchControlBox(int oi, int place, int city) {
   bf.outpost = oi;
   bf.place = place;
   bf.city = city;
-  if (!boxModel_) boxModel_ = model("object\\remote\\contbox\\box.ob");
-  boxFlights_.push_back(bf);
+  if (!flights_.boxModel) flights_.boxModel = model("object\\remote\\contbox\\box.ob");
+  flights_.boxes.push_back(bf);
   return "";
 }
 
 void World::updateBoxFlights(float dt) {
-  for (size_t i = 0; i < boxFlights_.size();) {
-    BoxFlight& f = boxFlights_[i];
+  for (size_t i = 0; i < flights_.boxes.size();) {
+    BoxFlight& f = flights_.boxes[i];
     Outpost& o = outposts_[size_t(f.outpost)];
     const Vec3 target = outpostPartPoint(f.outpost, f.place);  // FUN_0051d6f0: part +0x24..+0x2C
     if (flightStep(f.pos, target, 500, 299)) { ++i; continue; }  // FUN_0051d6f0: still flying while 299 < distance
@@ -273,10 +247,10 @@ void World::updateBoxFlights(float dt) {
     const int oi = f.outpost, place = f.place, city = f.city, fdamage = f.damage;
     const Vec3 fpos = f.pos;
     const bool copy = f.copy;
-    boxFlights_.erase(boxFlights_.begin() + long(i));
+    flights_.boxes.erase(flights_.boxes.begin() + long(i));
     if (copy) continue;  // another player's box: his client reports it
     if (netRefineries_) {  // FUN_0051d8c0 online: 0x44, the server sets it (0x44 to all) or it is lost (0x45)
-      outpostNet_.push_back({1, oi, place, city, fdamage, fpos, {}});
+      outpostLinks_.out.push_back({1, oi, place, city, fdamage, fpos, {}});
       continue;
     }
     if (o.platforms[size_t(place)].box != 0) {
@@ -287,42 +261,35 @@ void World::updateBoxFlights(float dt) {
     }
     o.platforms[size_t(place)].box = city;  // FUN_0051bc50
     const std::string msg = controlBoxPlaced(oi);
-    if (!msg.empty()) { message_ = msg; nextMessageMs_ = 5000; }  // FUN_0051d8c0: FUN_0043a880(1, 5000, ..)
+    if (!msg.empty()) { msg_.text = msg; msg_.nextMs = 5000; }  // FUN_0051d8c0: FUN_0043a880(1, 5000, ..)
   }
 }
 
 std::string World::controlBoxPlaced(int oi) {
   Outpost& o = outposts_[size_t(oi)];
   refreshOutpost(oi);
-  if (player_) {  // savegame
-    Player::OutpostState st{oi, {}};
-    for (const OutpostPart& p : o.platforms) st.boxes.push_back(p.box);
-    auto& v = player_->outposts;
-    auto it = std::find_if(v.begin(), v.end(), [&](const Player::OutpostState& x) { return x.index == oi; });
-    if (it != v.end()) *it = st; else v.push_back(st);
-  }
+  if (player_) recordOutpostBoxes(player_->outposts, oi, o);  // savegame
   // FUN_0051d8c0: owner recomputed (FUN_0051cbb0); with an owner "%s %s" (city, text 281 "außen") +
   // kind (FUN_0051cca0: 47 / 282 / 283) "ist aktiviert" (239)
   if (const int own = sarac::outpostOwner(o)) {
-    const int kindText = o.kind == Outpost::SupplyShop ? 47 : o.kind == Outpost::Repair ? 282 : 283;
-    return cityNameBySel(own) + " " + catalog_.text(281) + " " + catalog_.text(kindText) + " " +
+    return cityNameBySel(own) + " " + catalog_.text(281) + " " + catalog_.text(outpostKindText(o.kind)) + " " +
            catalog_.text(239);
   }
   return "";
 }
 
 Vec3 World::outpostDockPoint(int i, int k) const {
-  return instances_[size_t(outpostBuildingInst_[size_t(i)])].docks[size_t(k)];  // FUN_0051b130 (+0x44)
+  return instances_[size_t(outpostLinks_.buildingInst[size_t(i)])].docks[size_t(k)];  // FUN_0051b130 (+0x44)
 }
 
 void World::undockOutpost(int i) {
   // FUN_004c0ad0 -> FUN_0051b210(.., 0) like the cities: in front of the gate the SARAC docked at
-  if (i < 0 || i >= int(outposts_.size()) || size_t(i) >= outpostBuildingInst_.size()) return;
-  const int inst = outpostBuildingInst_[size_t(i)];
+  if (i < 0 || i >= int(outposts_.size()) || size_t(i) >= outpostLinks_.buildingInst.size()) return;
+  const int inst = outpostLinks_.buildingInst[size_t(i)];
   const int gate = dock_.inst == inst && dock_.gate >= 0 ? dock_.gate : 0;
   dock_ = DockRun{};
   leaveGate(inst, gate);
-  outpostWarned_ = i;  // no message right after leaving
+  outpostLinks_.warned = i;  // no message right after leaving
 }
 
 void World::setNavPoint(float x, float z, int heightM) {
@@ -363,36 +330,24 @@ void World::deleteCamera(int index) {
   if (!player_ || index < 0 || index >= int(player_->cameras.size())) return;
   if (netRefineries_) cameraNet_.push_back({false, player_->cameras[size_t(index)]});
   player_->cameras.erase(player_->cameras.begin() + index);
-  if (photoCam_ == index) { photoCam_ = -1; if (view_ == View::Photo) view_ = View::Cockpit; }
+  if (photo_.cam == index) { photo_.cam = -1; if (view_ == View::Photo) view_ = View::Cockpit; }
 }
 
 void World::viewCamera(int index) {
   if (!player_ || index < 0 || index >= int(player_->cameras.size())) return;
-  photoCam_ = index;
+  photo_.cam = index;
   view_ = View::Photo;
   resetPhotoView();  // FUN_004d8840: both copies from the stored camera
   updateCamera();
 }
 
 void World::resetPhotoView() {
-  photoLastMs_ = 0;
-  if (!player_ || photoCam_ < 0 || photoCam_ >= int(player_->cameras.size())) return;
-  const Player::Camera& c = player_->cameras[size_t(photoCam_)];
-  for (int k = 0; k < 3; ++k) { photoF_[k] = c.f[k]; photoU_[k] = c.u[k]; photoS_[k] = c.s[k]; }
+  const bool valid = player_ && photo_.cam >= 0 && photo_.cam < int(player_->cameras.size());
+  photo_.reset(valid ? &player_->cameras[size_t(photo_.cam)] : nullptr);
 }
 
-// FUN_004b4410 (left) / FUN_004b44b0 (right): forward -/+= side * t >> 10, side = n(up x forward), forward = n(side x
-// up); FUN_004b4550 (up) / FUN_004b45f0 (down): forward +/-= up * t >> 10, up = n(forward x side), forward = n(side x up)
-// (FUN_00553370: dest = n(a x b)); t = DAT_00640e74 - DAT_00642a68 (0 for the first event), then DAT_00642a68 = now
 void World::photoKey(PhotoKey k) {
-  const int t = photoLastMs_ != 0 ? int(clockMs_ - photoLastMs_) : 0;
-  const int* by = (k == PhotoLeft || k == PhotoRight) ? photoS_ : photoU_;
-  const int sg = (k == PhotoRight || k == PhotoUp) ? 1 : -1;
-  for (int i = 0; i < 3; ++i) photoF_[i] += sg * ((by[i] * t) >> 10);
-  if (k == PhotoLeft || k == PhotoRight) fx::cross1024(photoU_, photoF_, photoS_);
-  else fx::cross1024(photoF_, photoS_, photoU_);
-  fx::cross1024(photoS_, photoU_, photoF_);
-  photoLastMs_ = clockMs_ != 0 ? clockMs_ : 1;
+  photo_.key(k, clockMs_);
   updateCamera();
 }
 
@@ -406,9 +361,9 @@ int World::teleportPadEntered() {
   if (pad < 0) { onPad_ = false; return -1; }
   if (onPad_) return -1;
   onPad_ = true;
-  if (towing_) {  // +0x394: "Teleporternutzung nicht möglich" / "beim Abschleppen"
-    message_ = catalog_.text(113) + "\n" + catalog_.text(114);
-    nextMessageMs_ = 3000;
+  if (tow_.towing) {  // +0x394: "Teleporternutzung nicht möglich" / "beim Abschleppen"
+    msg_.text = catalog_.text(113) + "\n" + catalog_.text(114);
+    msg_.nextMs = 3000;
     return -1;
   }
   sub_.resetMotion();  // FUN_004bc9f0
@@ -416,7 +371,7 @@ int World::teleportPadEntered() {
 }
 
 void World::teleportTo(float x, float z, int heightM) {
-  particlesReset_ = true;  // FUN_004c2e70: DAT_00643c84 = 1 (with particles)
+  ambient_.reset = true;  // FUN_004c2e70: DAT_00643c84 = 1 (with particles)
   if (autopilot_) autopilotOff(0);
   // FUN_004c2e70(pos, 1): the target height comes from the chosen point; a target closer than 50000 cm to a city
   // rectangle (DAT_00639700: corner, width, depth) is moved to the nearest side + 50000 (x/z only, y kept)
@@ -439,8 +394,8 @@ void World::teleportTo(float x, float z, int heightM) {
   sub_.resetMotion();
   attackedCities_ = 0;  // FUN_004c2e70 -> FUN_00521e70: the outpost gun flags are cleared
   onPad_ = false;
-  message_ = catalog_.text(214);  // "Teleportiere": FUN_0043a880(1, 5000, text 214) - 5 s
-  nextMessageMs_ = 5000;
+  msg_.text = catalog_.text(214);  // "Teleportiere": FUN_0043a880(1, 5000, text 214) - 5 s
+  msg_.nextMs = 5000;
   teleportArrived_ = true;  // +0x3E4: cross-fade and TELEPORT in the frame function (platform)
   if (ffOption_) { ffStopAll(); ffCmd(0x20, 1); }  // FUN_004c4720 + effect 0x20 (stopped at the end of the fade)
   // FUN_004c2e70 also ends the autopilot without message (FUN_004c3ec0(0)) and clears the outpost-gun flags
@@ -450,11 +405,11 @@ void World::teleportTo(float x, float z, int heightM) {
 
 void World::toggleAutopilot() {  // FUN_004c3f90(1)
   if (autopilot_) { autopilotOff(1); return; }
-  if (!navSet_) { message_ = catalog_.text(277); return; }  // "Navigationspunkt nicht bestimmt"
+  if (!navSet_) { msg_.text = catalog_.text(277); return; }  // "Navigationspunkt nicht bestimmt"
   if (silentBlocks()) return;  // FUN_004bdca0
   autopilot_ = true;
   sub_.apPhase = 1;
-  message_ = catalog_.text(278);  // "Autopilot eingeschaltet"
+  msg_.text = catalog_.text(278);  // "Autopilot eingeschaltet"
 }
 
 // Player vtable +0x70 FUN_004bac10 (0x4b9247): without smoke (+0x1F8 <= 0) a running effect 4 stops (bit 4 of
@@ -462,7 +417,7 @@ void World::toggleAutopilot() {  // FUN_004c3f90(1)
 // 0 or above 60), 2 above 89 (off at 61..89); 0x10 while the tick had contact (not in the dormant mode); hull
 // health h = 100 - damage % (FUN_004bfa90): 4 at 25..49, 8 below 25; depth +0x214: 4 at 4000..4500 m, 8 from 4500 m.
 void World::ffTick(bool contact, int speed) {
-  if (smokeMs_ <= 0 && ffOption_ && (ffFlags_ & 4)) { ffCmd(4, 2); ffFlags_ &= ~4; }
+  if (trails_.smoke.ms <= 0 && ffOption_ && (ffFlags_ & 4)) { ffCmd(4, 2); ffFlags_ &= ~4; }
   if (!ffOption_ || !ffDevice_) return;
   int v = std::abs(speed * 0x24 / 1000);
   if (v > 100) v = 100;
@@ -526,9 +481,9 @@ void World::joystickFrame(const joy::Raw& raw, const joy::Calib& c, const JoyOpt
 
 void World::autopilotOff(int reason) {  // FUN_004c3ec0
   if (autopilot_) {  // FUN_0043a880(1, 5000, ..) asm 0x4c3f05
-    if (reason == 1) message_ = catalog_.text(167);
-    else if (reason == 2) message_ = catalog_.text(397);
-    if (reason == 1 || reason == 2) nextMessageMs_ = 5000;
+    if (reason == 1) msg_.text = catalog_.text(167);
+    else if (reason == 2) msg_.text = catalog_.text(397);
+    if (reason == 1 || reason == 2) msg_.nextMs = 5000;
   }
   autopilot_ = false;
   sub_.apPhase = 0;
@@ -541,8 +496,8 @@ void World::updateAutopilot() {
   // it called FUN_004c3f20(2): text 397 "Autopilot-Navigationspunkt erreicht" for 5000 ms (FUN_004c3ec0 ->
   // FUN_0043a880(1, 5000, ..)), +0x30C / +0x310 = 0 and the point is cleared (+0x308 = 0)
   if (sub_.apEnded == 2 && autopilot_) {
-    message_ = catalog_.text(397);
-    nextMessageMs_ = 5000;
+    msg_.text = catalog_.text(397);
+    msg_.nextMs = 5000;
     autopilot_ = false;
     navSet_ = false;
     sub_.apEnded = 0;
@@ -596,7 +551,7 @@ void World::apObstacleList(std::vector<ApObstacle>& out) const {
       add(spawnInstance(s), box, s.model->ob.radius);
     }
   }
-  for (const Debris& d : debris_) {
+  for (const Debris& d : wrecks_.list) {
     if (d.pts.empty()) continue;
     int b[6] = {INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX, INT32_MIN, INT32_MAX};
     int r = 0;

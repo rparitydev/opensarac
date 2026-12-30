@@ -48,8 +48,8 @@ void World::outpostLaunch(int oi, int place, int city, bool own, bool refused, c
                           const std::array<int, 3>& dir) {
   if (oi < 0 || oi >= int(outposts_.size()) || place < 0 || place >= int(outposts_[size_t(oi)].platforms.size())) return;
   if (own) {
-    const bool mine = outpostPending_.outpost == oi && outpostPending_.platform == place;
-    outpostPending_ = {};
+    const bool mine = outpostLinks_.pending.outpost == oi && outpostLinks_.pending.platform == place;
+    outpostLinks_.pending = {};
     if (!mine || refused) return;  // 0x43 FUN_004a5dc0: +0xBC = 0, the device stays
     // FUN_005120e0 with the active CITY_n_CONTROL_BOX: still in the weapon bay?
     const int bay = player_ ? weapons::weaponBay(*player_, player_->activeWeapon) : -1;
@@ -66,8 +66,8 @@ void World::outpostLaunch(int oi, int place, int city, bool own, bool refused, c
   bf.place = place;
   bf.city = city;
   bf.copy = true;
-  if (!boxModel_) boxModel_ = model("object\\remote\\contbox\\box.ob");
-  boxFlights_.push_back(bf);
+  if (!flights_.boxModel) flights_.boxModel = model("object\\remote\\contbox\\box.ob");
+  flights_.boxes.push_back(bf);
 }
 
 void World::applyOutpostBox(int oi, int place, int city, int damage, int playerCity, int rank, const std::string& name) {
@@ -79,7 +79,7 @@ void World::applyOutpostBox(int oi, int place, int city, int damage, int playerC
   p.ownerRank = rank;
   p.ownerName = name;
   const std::string msg = controlBoxPlaced(oi);  // FUN_0051cbb0 + "%s %s" .. 239 with an owner
-  if (!msg.empty()) { message_ = msg; nextMessageMs_ = 5000; }
+  if (!msg.empty()) { msg_.text = msg; msg_.nextMs = 5000; }
 }
 
 bool World::applyOutpostDamage(int oi, int place, int damage, bool destroyed) {
@@ -99,9 +99,9 @@ bool World::applyOutpostDamage(int oi, int place, int damage, bool destroyed) {
   refreshOutpost(oi);
   if (ownerBefore != 0) {  // "%s %s" + kind + 255 "ist deaktiviert"
     const int kindText = o.kind == Outpost::SupplyShop ? 47 : o.kind == Outpost::Repair ? 282 : 283;
-    message_ = cityNameBySel(ownerBefore) + " " + catalog_.text(281) + " " + catalog_.text(kindText) + " " +
+    msg_.text = cityNameBySel(ownerBefore) + " " + catalog_.text(281) + " " + catalog_.text(kindText) + " " +
                catalog_.text(255);
-    nextMessageMs_ = 5000;
+    msg_.nextMs = 5000;
   }
   return true;
 }
@@ -160,13 +160,13 @@ Radio::News World::cityNewsFor(int city) const {
   if (!combat_)  // FUN_004730e0 (full game only)
     for (const CityMission& m : missions())  // offline the start entry, online the server's (0x72 / 0x74)
       if (const CatalogItem* it = catalog_.find(m.id)) in.missions.push_back({m.city, it->name, m.amount});
-  for (const Transport& t : transports_)
+  for (const Transport& t : transports_.ships)
     in.transports.push_back({t.citySel, mapSquare(t.pos.x, t.pos.z), t.attackedMs, t.phase != 0});
   // FUN_00519370: refineries with an owner city and their last alarm (0x8E); own: the home city (A254)
-  for (size_t r = 0; r < refineries_.refineries.size() && r < refineryAttackedMs_.size(); ++r) {
+  for (size_t r = 0; r < refineries_.refineries.size() && r < refineryLinks_.attackedMs.size(); ++r) {
     const Refinery& rf = refineries_.refineries[r];
     const int c = rf.state == 1 && player_ ? player_->lastHome : rf.ownerCity;
-    if (c > 0 && refineryAttackedMs_[r] > 0) in.refineries.push_back({c, mapSquare(float(rf.x), float(rf.z)), refineryAttackedMs_[r]});
+    if (c > 0 && refineryLinks_.attackedMs[r] > 0) in.refineries.push_back({c, mapSquare(float(rf.x), float(rf.z)), refineryLinks_.attackedMs[r]});
   }
   // FUN_0051d140: the outposts with their owner, last alarm and missions (online)
   for (const Outpost& o : outposts_)
@@ -182,8 +182,8 @@ bool World::radioEnter() {
   if (view_ != View::Cockpit || cockpitMode_ != 3 || radio_.typing()) return false;
   const int r = radio_.beginInput(jammed());
   if (r > 0) {  // FUN_0043a880(1, 3000, text)
-    message_ = catalog_.text(r);
-    nextMessageMs_ = 3000;
+    msg_.text = catalog_.text(r);
+    msg_.nextMs = 3000;
   }
   return r == 0;
 }
@@ -192,8 +192,8 @@ bool World::radioMainChannel() {
   if (view_ != View::Cockpit || cockpitMode_ != 3 || combat_ || radio_.typing()) return false;
   const int r = radio_.beginNumber();
   if (r > 0) {  // FUN_0043a880(1, 3000, DAT_0060ec40)
-    message_ = catalog_.text(r);
-    nextMessageMs_ = 3000;
+    msg_.text = catalog_.text(r);
+    msg_.nextMs = 3000;
   }
   return r == 0;
 }

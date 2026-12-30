@@ -109,7 +109,7 @@ class FrontEnd {
     if (!key.empty()) loginNote_.push_back({key, {}});
   }
   void setLoginNote(std::vector<NoteLine> lines) { loginNote_ = std::move(lines); }
-  // I1 / A309 (own): the server of online play, chosen on CODENAME. A line at the bottom (drawn by the platform with
+  // A309 (own): the server of online play, chosen on CODENAME. A line at the bottom (drawn by the platform with
   // own texts) names it; F2 or a click on the line opens a prompt: type host[:port], Up / Down step through the saved
   // servers, Delete removes the one shown, Return takes it (empty: single player), Esc cancels. The platform keeps
   // the choice and the saved servers in opensarac.cfg (takeServerChoice, takeFavoritesChanged).

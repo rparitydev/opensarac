@@ -42,8 +42,9 @@ bool MineField::load(const std::string& gameDir, std::string* err) {
   return true;
 }
 
-void MineField::setFlat(float y, const std::array<int, 6>& box, int radius) {
+void MineField::setFlat(float y, const std::array<int, 6>& box, int radius, int mineRadius) {
   ground_ = [y](float, float) { return y; };
+  mineRadius_ = mineRadius;
   flatShip_.box = box;
   flatShip_.radius = radius;
   flat_ = true;
@@ -133,7 +134,7 @@ void MineField::explode(size_t i, const std::vector<Ship>& ships) {
   }
   for (Entry& o : mines_) {  // the blast picture reaches 400 ms -> lying mines within 5000 cm (World: chainAt)
     const Vec3 d = o.m.pos - e.m.pos;
-    if (o.m.fixed && !o.chainMs && fx::length3(int(d.x), int(d.y), int(d.z)) < 5000) o.chainMs = 400;
+    if (o.m.fixed && !o.chainMs && fx::length3(int(d.x), int(d.y), int(d.z)) < kMineChainCm) o.chainMs = 400;
   }
   gone_.push_back({e.id, e.m.pos, true, e.m.damage});
   ++changes_;
@@ -158,12 +159,12 @@ void MineField::step(const std::vector<Ship>& ships, const AtWar& atWar) {
         if (!b) continue;
         const Vec3 d = s.pos - e.m.pos;
         const int dist = fx::length3(int(d.x), int(d.y), int(d.z));
-        const int pre = e.m.fixed ? radius + 2000 : mineRadius_ + 1999;
+        const int pre = mineReach(e.m, radius, mineRadius_);
         if (dist > pre) continue;
         const int tag = e.m.smart ? e.m.tag : -1;
         if (!mineHostile(tag, s.city, [&](int c, int t) { return atWar(e.ownerCity, c, t); })) continue;
         const int g = mineShipGap(b->data(), s.pos, s.yaw, s.pitch, s.roll, e.m.pos);
-        if (g >= 0 && g < 2000) { hit = true; break; }
+        if (mineTouches(g)) { hit = true; break; }
       }
       if (hit) { explode(i, ships); continue; }
     }

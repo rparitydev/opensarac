@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "game/sub.h"
+#include "game/blast_rules.h"
 #include "render/raster.h"
 
 namespace sarac {
@@ -29,8 +30,18 @@ struct MineSim {
 inline bool mineArmed(const MineSim& m) { return m.fixed || (m.kind == 2 && m.timer <= 0); }
 // damage type (EDX): lying mine 4, moving ones their object number +0x214 (combat 127, floating 0x84, depth charge 0x80)
 inline int mineDamageType(const MineSim& m) { return m.fixed ? 4 : m.kind == 0 ? 127 : m.kind == 1 ? 0x84 : 0x80; }
+// the reach before the box test (the ship's vtable +0x84 = 2000): a lying mine |d| <= ship radius +0x18 + 2000
+// (FUN_005494d0), an armed depth charge |d| < its own radius +0x18 + 2000 (FUN_00522a90)
+inline int lyingMineReach(int shipRadius) { return shipRadius + 2000; }
+inline int mineReach(const MineSim& m, int shipRadius, int mineRadius) {
+  return m.fixed ? lyingMineReach(shipRadius) : mineRadius + 1999;
+}
+// then the gap to the ship's box (Submarine::mineGap: inside, or |p - E| < 2000; -1 = out of reach) sets it off
+inline bool mineTouches(int gap) { return gap >= 0 && gap < 2000; }
+// a blast sets off the lying mines closer than 5000 cm (FUN_00549210; the server 400 ms later)
+constexpr int kMineChainCm = 5000;
 // FUN_00533420 / FUN_005494d0: radius +0x88 (4000) full, +0x8C (8000) a third
-inline int mineBlast(int damage, float dist) { return dist < 4000 ? damage : dist < 8000 ? damage / 3 : 0; }
+inline int mineBlast(int damage, float dist) { return blast_rules::thirdShare(damage, dist, 4000, 8000); }
 // friend test (asm 0x54968f..0x549737) for a ship of city c: no tag -> everybody; t = 0 pirates only; 1..4 not the own
 // city, else at war or pirates; t >= 5 everybody (the own SARAC's ban / beacon checks are not part of it)
 template <class AtWar> bool mineHostile(int tag, int city, AtWar atWar) {

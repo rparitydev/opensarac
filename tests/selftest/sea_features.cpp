@@ -460,16 +460,27 @@ void runSeaFeatures() {
       w.photoKeyOther();
       for (int i = 0; i < 10; ++i) { w.photoKey(World::PhotoUp); w.update(0.02f); }
       const double tilted = std::asin(w.photoFwd()[1] / 1024.0);
+      // the other two directions (FUN_004b4410 / FUN_004b45f0) from the stored camera: about mirrored (the integer
+      // steps and the renormalisation round differently, left 0.86 against right 0.89 rad)
+      w.resetPhotoView();
+      for (int i = 0; i < 50; ++i) { w.photoKey(World::PhotoLeft); w.update(0.02f); }
+      double turnedLeft = yawOf() - y0;
+      if (turnedLeft > 3.14159) turnedLeft -= 6.28318;
+      w.resetPhotoView();
+      for (int i = 0; i < 10; ++i) { w.photoKey(World::PhotoDown); w.update(0.02f); }
+      const double tiltedDown = std::asin(w.photoFwd()[1] / 1024.0);
+      const bool mirrored = turnedLeft < -0.83 && turnedLeft > -0.96 && tiltedDown < -0.13 && tiltedDown > -0.18;
       w.resetPhotoView();
       const bool reset = w.photoFwd()[0] == fe.player.cameras[0].f[0] && w.photoFwd()[2] == fe.player.cameras[0].f[2];
       const int* F = w.photoFwd();
       const int* U = w.photoUp();
       const int dotFU = F[0] * U[0] + F[1] * U[1] + F[2] * U[2];  // rows stay orthogonal (FUN_00553370 renormalises)
       // integer steps (>> 10, shiftDiv towards zero) give a bit less than 49 * atan(20 / 1024)
-      viewing = viewing && turned > 0.85 && turned < 0.96 && tilted > 0.13 && tilted < 0.18 && reset &&
+      viewing = viewing && turned > 0.85 && turned < 0.96 && tilted > 0.13 && tilted < 0.18 && reset && mirrored &&
                 std::abs(dotFU) < 1024 * 8 &&
                 std::abs(fe.player.cameras[0].yaw - c0.yaw) < 1e-6f;
-      std::printf("camera view controls: turned %.3f rad by 50 events, tilted %.3f, reset %d\n", turned, tilted, reset);
+      std::printf("camera view controls: turned %.3f rad by 50 events (left %.3f), tilted %.3f (down %.3f), reset %d\n", turned,
+                  turnedLeft, tilted, tiltedDown, reset);
     }
     SaveGame sg;
     sg.name = "camtest";
@@ -891,6 +902,64 @@ void runSeaFeatures() {
   }
   // Schleichfahrt (Q, FUN_004be4e0(1)): stop, lights 4, text 126; steering refused (FUN_004bdca0 118 + 125); Q again ->
   // text 127, off after 5000 ms (lights 1); E during it -> engines on at the end; E in the dormant mode ends it
+  // HUD message window (FUN_0043a880): each text carries its duration (3000 ms default) and the silent flag to the
+  // next popMessage; a text set without a duration keeps the one still pending; popping resets both
+  if (section({"messageWindow"})) {
+    World w(*vfs);
+    Player pl;
+    pl.ship.load(*vfs);
+    w.setCargo(&pl.cargo);
+    w.setPlayer(&pl);
+    w.setShip(&pl.ship);
+    const Catalog cat = loadCatalog(*vfs);
+    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    w.update(0.02f);
+    while (!w.popMessage().empty()) {}
+    w.toggleAutopilot();  // no navigation point: text 277 without a duration
+    const std::string noNav = w.popMessage();
+    const int noNavMs = w.messageMs();
+    const bool noNavLoud = !w.messageSilent();
+    const Vec3 p = w.subPos();
+    w.teleportTo(p.x + 100000, p.z, 15);  // text 214, 5000 ms
+    const std::string tele = w.popMessage();
+    const int teleMs = w.messageMs();
+    w.teleportTo(p.x, p.z, 15);
+    w.toggleAutopilot();  // replaces the text, the pending 5000 ms stay
+    const std::string over = w.popMessage();
+    const int overMs = w.messageMs();
+    const std::string none = w.popMessage();  // nothing pending: empty, the duration is back to 3000
+    const int noneMs = w.messageMs();
+    w.showNetMessage("net");
+    const std::string net = w.popMessage();
+    const int netMs = w.messageMs();
+    messageWindowOk = CK(noNav == cat.text(277)) && CK(noNavMs == 3000) && CK(noNavLoud) && CK(tele == cat.text(214)) &&
+                      CK(teleMs == 5000) && CK(over == cat.text(277)) && CK(overMs == 5000) && CK(none.empty()) &&
+                      CK(noneMs == 3000) && CK(net == "net") && CK(netMs == 3000);
+    std::printf("messageWindow: '%s' %d, '%s' %d, '%s' %d, '%s' %d\n", noNav.c_str(), noNavMs, tele.c_str(), teleMs,
+                over.c_str(), overMs, net.c_str(), netMs);
+  }
+  // the world context refers to the world's own clock, catalog, messages, SARAC, ship, player, terrain and objects;
+  // members set later (ship, player, mixer) are seen through it
+  if (section({"worldContext"})) {
+    World w(*vfs);
+    const WorldContext& c = w.context();
+    const bool before = c.ship == nullptr && c.player == nullptr && c.mixer == nullptr;
+    Player pl;
+    pl.ship.load(*vfs);
+    w.setCargo(&pl.cargo);
+    w.setPlayer(&pl);
+    w.setShip(&pl.ship);
+    const Catalog cat = loadCatalog(*vfs);
+    const double t0 = c.clockMs;
+    w.debugAdvanceClock(250);
+    w.showNetMessage("ctx");
+    const bool msg = c.messages.text == "ctx" && w.popMessage() == "ctx" && c.messages.text.empty();
+    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    worldContextOk = CK(before) && CK(c.ship == &pl.ship) && CK(c.player == &pl) && CK(c.clockMs == t0 + 250) &&
+                     CK(msg) && CK(&c.sub == &w.sub()) && CK(c.sub.pos.x == w.subPos().x) && CK(c.terrain != nullptr) &&
+                     CK(c.terrain->width == w.terrainWidth()) && CK(!c.objects.empty()) &&
+                     CK(c.catalog.text(277) == cat.text(277));
+  }
   if (section({"silent"})) {
     FrontEnd fe(*vfs);
     fe.newPlayer();
@@ -973,6 +1042,40 @@ void runSeaFeatures() {
   // check box 34 switches the music off; Ok stores sarac.cfh (0x9B bytes like FUN_004274b0), Abbrechen restores
   // Floating particles (FUN_00532e50 / FUN_005365c0 / FUN_00536050): 2222 groups around the camera, drawn after the
   // scene in RGB(50,150,250) shades (only with "Visuelle Effekte"); a view change scatters them anew
+  // fingerprint of particles, ground bubbles and debris (--verbose): 600 frames near the ground with a slow turn, a
+  // view change and a teleport (both scatter the particles), a police boat wreck in front; whole picture, bubble
+  // kinds and places, drawn particles and debris count per frame; compared before and after moving code
+  if (section({"ambientTrack"})) {
+    World w(*vfs);
+    w.setView(World::View::Forward);
+    w.setPose(300, 300, 400, 40, 0);
+    std::vector<uint16_t> fb(640 * 480);
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
+    int drawnMax = 0, bubblesMax = 0, debrisMax = 0;
+    for (int t = 0; t < 600; ++t) {
+      if (t == 50) w.debugDebris("object\\maat\\police\\maat.ob", 3000);
+      if (t == 200) w.setView(World::View::Forward);
+      if (t == 400) w.teleportTo(w.subPos().x + 20000, w.subPos().z, 40);
+      w.update(0.02f);
+      w.draw(fb.data());
+      for (uint16_t c : fb) mix(c);
+      mix(w.particlesDrawn());
+      mix(w.debrisCount());
+      for (size_t i = 0; i < w.bubbleCount(); ++i) {
+        mix(w.bubbleKind(i));
+        mix(int64_t(w.bubblePos(i).x * 16));
+        mix(int64_t(w.bubblePos(i).z * 16));
+      }
+      drawnMax = std::max(drawnMax, w.particlesDrawn());
+      bubblesMax = std::max(bubblesMax, int(w.bubbleCount()));
+      debrisMax = std::max(debrisMax, w.debrisCount());
+    }
+    for (const auto& bs : w.bubbleStarts()) mix(int64_t(bs.start * 16));
+    std::printf("ambientTrack: particles %d, bubbles %d, debris %d, starts %zu, %016llx\n", drawnMax, bubblesMax, debrisMax,
+                w.bubbleStarts().size(), (unsigned long long)h);
+    ambientTrackOk = CK(drawnMax > 5) && CK(bubblesMax >= 1) && CK(debrisMax > 1);
+  }
   if (section({"particles"})) {
     World w(*vfs);
     w.setView(World::View::Forward);
@@ -1900,11 +2003,1217 @@ void runSeaFeatures() {
     w.setOrbitKey(2, true);
     for (int i = 0; i < 300; ++i) w.update(0.02f);
     const int nearD = w.orbitDist();
+    w.setOrbitKey(2, false);
+    // keys 5 / 6 (FUN_0045fc30 / FUN_0045fc60): pitch +/- ms/4; both angles wrap into [-0x400, 0x400) after each step
+    w.setOrbitKey(4, true);
+    for (int i = 0; i < 50; ++i) w.update(0.02f);
+    const int pitchUp = w.orbitPitch();  // 0x37 + 250
+    for (int i = 0; i < 150; ++i) w.update(0.02f);
+    const int pitchWrap = w.orbitPitch();  // 0x37 + 1000 = 1055 -> 31
+    w.setOrbitKey(4, false);
+    w.setOrbitKey(5, true);
+    for (int i = 0; i < 20; ++i) w.update(0.02f);
+    const int pitchDown = w.orbitPitch();  // 31 - 100
+    w.setOrbitKey(5, false);
+    w.setOrbitKey(0, true);
+    for (int i = 0; i < 160; ++i) w.update(0.02f);
+    const int yawWrap = w.orbitYaw();  // -250 - 800 = -1050 -> -26
+    w.setOrbitKey(0, false);
+    w.setOrbitKey(1, true);
+    for (int i = 0; i < 10; ++i) w.update(0.02f);
+    const int yawBack = w.orbitYaw();  // -26 + 50
+    w.setOrbitKey(1, false);
     // FUN_00456d00: minimum (r * 14) / 10, r = object +0x18 (max point distance via the table root FUN_00575e24)
     const int rad = w.objectRadius();
-    orbitOk = CK(start) && CK(cockpitNone) && CK(yaw1 == -250) && CK(far == 20000) && CK(nearD == rad * 14 / 10) && CK(rad > 0);
-    std::printf("orbit camera: start %d, cockpit unaffected %d, yaw after 1 s %d, max distance %d, min distance %d\n",
-                start, cockpitNone, yaw1, far, nearD);
+    orbitOk = CK(start) && CK(cockpitNone) && CK(yaw1 == -250) && CK(far == 20000) && CK(nearD == rad * 14 / 10) && CK(rad > 0) &&
+              CK(pitchUp == 0x37 + 250) && CK(pitchWrap == 0x37 + 1000 - 0x400) && CK(pitchDown == pitchWrap - 100) &&
+              CK(yawWrap == -250 - 800 + 0x400) && CK(yawBack == yawWrap + 50);
+    std::printf("orbit camera: start %d, cockpit unaffected %d, yaw after 1 s %d, max distance %d, min distance %d, pitch %d/%d/%d, "
+                "yaw %d/%d\n", start, cockpitNone, yaw1, far, nearD, pitchUp, pitchWrap, pitchDown, yawWrap, yawBack);
+  }
+  // OrbitCamera / PhotoView (game/view_cameras.h) on their own, without a world or game data: the steps of "orbit"
+  // and "camera" (keys out of range ignored; the first photo key after a reset does not turn; the key time 0 -> 1)
+  // MessageBox (game/world_context.h) without a world: duration and silent flag travel with the popped text
+  if (section({"messageBox"})) {
+    MessageBox m;
+    const bool start = m.text.empty() && m.ms == 3000 && m.nextMs == 3000 && !m.silent && !m.nextSilent;
+    m.text = "a";
+    m.nextMs = 5000;
+    m.nextSilent = true;
+    const std::string a = m.pop();
+    const bool afterA = a == "a" && m.text.empty() && m.ms == 5000 && m.silent && m.nextMs == 3000 && !m.nextSilent;
+    m.text = "b";  // without a duration: the default of the reset
+    const std::string b = m.pop();
+    const bool afterB = b == "b" && m.ms == 3000 && !m.silent;
+    m.nextMs = 7000;  // a duration without text is still handed on
+    const std::string c = m.pop();
+    const bool afterC = c.empty() && m.ms == 7000;
+    messageBoxOk = CK(start) && CK(afterA) && CK(afterB) && CK(afterC);
+  }
+  // Transports (game/transports.h) without game data: a flat 64 x 64-cell sea, a refinery at (0, 0) facing +z and a
+  // destination city with three gates; route points, phase order, cruise height, gate, end and reports
+  if (section({"transportShips"})) {
+    Terrain ter;
+    ter.width = ter.depth = 64;
+    ter.a.assign(64 * 64, 0);
+    ter.b.assign(64 * 64, 0);
+    auto terrain = std::make_unique<Terrain>(ter);
+    std::vector<City> cities(4);
+    for (int k = 0; k < 3; ++k) {  // SEL_CITY 2..4 far away (no obstacle on the way)
+      cities[size_t(k)].name = "Far" + std::to_string(k);
+      cities[size_t(k)].cellX = 2;
+      cities[size_t(k)].cellZ = 60;
+      cities[size_t(k)].cellDX = cities[size_t(k)].cellDZ = 1;
+    }
+    City& dest = cities[3];  // SEL_CITY 1 (world order index 3)
+    dest.name = "Dest";
+    dest.cellX = 40;
+    dest.cellZ = 10;
+    dest.cellDX = dest.cellDZ = 2;
+    std::vector<SceneObject> objects(1);
+    SceneObject& gateObj = objects[0];
+    gateObj.model = nullptr;
+    gateObj.pos = {40000, 0, 90000};
+    gateObj.city = 3;
+    gateObj.hasDock = true;
+    gateObj.gates.resize(3);
+    for (int k = 0; k < 3; ++k) {
+      gateObj.gates[size_t(k)].centre = {40000.0f + 1000.0f * float(k), 3000, 90000};
+      gateObj.gates[size_t(k)].normal = {0, 0, 1};
+    }
+    double clock = 0;
+    Catalog cat;
+    MessageBox msgs;
+    Mixer* mixer = nullptr;
+    Submarine sub;
+    ShipSystems* ship = nullptr;
+    Player* player = nullptr;
+    const std::vector<RemoteSubs::View> remote;
+    const WorldContext ctx{clock, cat, msgs, mixer, sub, ship, player, terrain, objects, cities, remote};
+    Transports tr(ctx);
+    std::vector<Refinery> refs(1);  // (0, 0), dir (0, 1024)
+    TransportShip t;
+    t.refinery = 0;
+    t.city = "Nowhere";
+    const bool noCity = !tr.planRoute(t, refs[0]);
+    t = TransportShip{};
+    t.refinery = 0;
+    t.city = "Dest";
+    const bool planned = tr.planRoute(t, refs[0]);
+    // FUN_00550740 on flat ground 0: refinery top 2000, dock (0, 1803, -732), L = dock - (0, -413, 1109); the third gate
+    const bool route = planned && t.citySel == 1 && t.inst == 0 && t.gate == 2 && t.L == std::array<int, 3>{0, 2216, -1841} &&
+                       t.H0 == std::array<int, 3>{0, 2216, -3841} && t.G[0] == 42000 && t.gd == std::array<int, 3>{0, 0, -1024};
+    t.id = 7;
+    t.net = t.own = true;
+    tr.ships.push_back(t);
+    const int way = tr.wayMs(7);
+    int last = 1, ticks = 0, cruise = -1, mineCalls = 0, minePhaseMin = 99;
+    bool ordered = true, docked = false, opened = false, speedOk = true;
+    Vec3 prev{};
+    int prevPh = 0;
+    for (; ticks < 200000 && !tr.ships.empty(); ++ticks) {
+      clock += 20.0;
+      tr.update(0.02f, refs, [&](size_t i) { ++mineCalls; minePhaseMin = std::min(minePhaseMin, tr.ships[i].phase); });
+      if (tr.ships.empty()) break;
+      const TransportShip& s = tr.ships[0];
+      if (s.phase < last) ordered = false;
+      last = s.phase;
+      if (s.phase == 3) docked = docked || (s.pos.x == 0 && s.pos.y == 2216 && s.pos.z == -1841);
+      if (s.phase == 9 && cruise < 0) cruise = int(s.pos.y);
+      if (s.phase == 6 && prevPh == 6) {  // 1805 cm/s over the ground: 36.1 cm per 20 ms
+        const float d = std::hypot(s.pos.x - prev.x, s.pos.z - prev.z);
+        speedOk = speedOk && d > 35.0f && d < 37.2f;
+      }
+      if (s.phase == 12 && objects[0].gates[2].mode == 1) opened = true;
+      prev = s.pos;
+      prevPh = s.phase;
+    }
+    const bool ended = tr.ships.empty() && std::abs(ticks * 20 - way) <= 40 && tr.out.size() == 1 && tr.out[0].kind == 4 &&
+                       tr.out[0].id == 7;
+    transportShipsOk = CK(noCity) && CK(route) && CK(way > 6666 + 2000 + 5000 + 2000 + 4000) && CK(ordered) && CK(last == 12) &&
+                       CK(docked) && CK(cruise == 22000) && CK(speedOk) && CK(opened) && CK(ended) && CK(mineCalls > 0) &&
+                       CK(minePhaseMin >= 4) && CK(tr.hitBy({0, 0, 0}, 0) == -1);
+  }
+  // flight step (game/flights.h, FUN_00519ca0): 500 cm/s = 10 cm per 20 ms along the axis, the step rounds towards
+  // zero on both sides; arrival within the given distance
+  if (section({"flightStep"})) {
+    Vec3 a{0, 0, 0};
+    const bool flying = flightStep(a, {1000, 0, 0}, 500, 299);
+    const bool axis = flying && a.x == 10 && a.y == 0 && a.z == 0;
+    Vec3 b{0, 0, 0}, c{0, 0, 0};
+    flightStep(b, {1000, 0, 1000}, 500, 299);
+    flightStep(c, {-1000, 0, -1000}, 500, 299);
+    const bool sym = b.x > 0 && b.x < 10 && b.x == b.z && c.x == -b.x && c.z == -b.z;
+    Vec3 d{0, 0, 0};
+    int steps = 1;
+    while (flightStep(d, {1000, 0, 0}, 500, 299) && steps < 1000) ++steps;
+    const bool arrived = steps == 71 && d.x == 710;  // 1000 - 10 * 71 = 290 <= 299
+    Vec3 e{0, 0, 0};
+    flightStep(e, {0, 0, 0}, 500, 0);  // already there: no step
+    flightStepOk = CK(axis) && CK(sym) && CK(arrived) && CK(e.x == 0 && e.y == 0 && e.z == 0);
+  }
+  // WeaponCopies (game/weapon_copies.h) without game data: report catch-up (+10 cm/s per 20 ms tick, mean speed),
+  // older reports ignored, hide on contact, launch mark before the copy, lost copy, kingpin ramp, end and owner left
+  if (section({"weaponCopies"})) {
+    double clock = 0;
+    Catalog cat;
+    MessageBox msgs;
+    Mixer* mixer = nullptr;
+    Submarine sub;
+    ShipSystems* ship = nullptr;
+    Player* player = nullptr;
+    std::unique_ptr<Terrain> terrain;
+    std::vector<SceneObject> objects;
+    std::vector<City> cities;
+    std::vector<RemoteSubs::View> remote(1);
+    remote[0].station = 7;
+    const WorldContext ctx{clock, cat, msgs, mixer, sub, ship, player, terrain, objects, cities, remote};
+    bool touch = false;
+    int bubbles = 0, places = 0;
+    std::vector<int> blasts;
+    WeaponCopies::Hooks hk;
+    hk.model = [](const std::string&) { return nullptr; };
+    hk.kingpinMoves = []() { return std::shared_ptr<MoveState>(); };
+    hk.touches = [&](const WeaponCopy&) { return touch; };
+    hk.bubble = [&](const Vec3&) { ++bubbles; };
+    hk.explosion = [&](int type, const Vec3&) { blasts.push_back(type); };
+    hk.placeKingpin = [&](KingpinCopy&) { ++places; };
+    WeaponCopies wc(ctx, hk);
+    RemoteWeapons r{7, 1000, 100, {{1, 4, {0, 0, 0}, {0, 0, 1}, 3000, 6000}}};
+    wc.launcherShotFrom(7, 2, 9, true, false);  // 0xAE before the copy exists
+    const bool marked = wc.marks.size() == 1;
+    wc.sync({r});
+    // 5 catch-up ticks: speed 3010..3050, each tick 60 cm (mean speed * 20 / 1000)
+    const bool caught = wc.list.size() == 1 && wc.list[0].speed == 3050 && wc.list[0].pos.z == 300 && !wc.list[0].hidden;
+    RemoteWeapons old = r;
+    old.netTime = 500;
+    old.steps[0].pos = {0, 0, 50000};
+    wc.sync({old});
+    const bool ignored = wc.list[0].pos.z == 300;
+    touch = true;
+    wc.update();
+    const bool hidden = wc.list[0].hidden;
+    touch = false;
+    r.netTime = 2000;
+    r.ageMs = 0;
+    r.steps.push_back({2, 9, {0, 0, 0}, {1, 0, 0}, 1000, 9000});
+    KingpinStep ks;
+    ks.id = 3;
+    ks.speed = 200;
+    ks.dist = 800;
+    r.kingpin = ks;
+    wc.sync({r});
+    const bool shown = wc.list.size() == 2 && !wc.list[0].hidden && wc.list[1].launched && wc.list[1].aimed &&
+                       wc.kingpins.size() == 1 && places == 1;
+    wc.update();  // kingpin: speed 205, distance + (205 + 200) / 2 * 20 / 1000 = 4
+    const bool ramp = wc.kingpins[0].speed == 205 && wc.kingpins[0].dist == 804 && places == 2;
+    // torpedo copies leave a bubble every 100 ms while shown: one in the catch-up (5 ticks), then one each
+    for (int k = 0; k < 5; ++k) wc.update();
+    const bool trail = bubbles == 3 && wc.bubbles == 3;
+    wc.ended(7, 1, 4, {0, 0, 0});
+    const bool end = wc.list.size() == 1 && blasts == std::vector<int>{1};
+    clock += WeaponCopies::kLostMs + 1;
+    wc.sync({});
+    const bool lost = wc.list.empty() && wc.kingpins.empty() && wc.lastNet.empty();
+    wc.sync({r});
+    wc.ownerLeft(7);
+    const bool left = wc.list.empty() && blasts == std::vector<int>{1, 1, 2} && wc.explosions == 3;
+    weaponCopiesOk = CK(marked) && CK(caught) && CK(ignored) && CK(hidden) && CK(shown) && CK(ramp) && CK(trail) && CK(end) &&
+                     CK(lost) && CK(left);
+  }
+  // SonarDisplay (game/sonar_display.h) without game data: keys, render only when due (> 0x200 ms), the blit at the
+  // display rectangle, the row wobble with artifact noise (first and last row stay), the second view's own state
+  if (section({"sonarDisplay"})) {
+    SonarDisplay s;
+    int ranges[4];
+    for (int& r : ranges) { r = s.range; s.cycleRange(); }
+    bool views = true;
+    const bool expRelief[4] = {true, false, false, true}, expCircles[4] = {false, true, false, true};
+    for (int i = 0; i < 4; ++i) {
+      s.cycleView();
+      views = views && s.relief == expRelief[i] && s.circles == expCircles[i];
+    }
+    int renders = 0;
+    auto render = [&]() {
+      ++renders;
+      s.pix.assign(size_t(s.width) * size_t(s.height), 0);
+      for (int y = 0; y < s.height; ++y)
+        for (int x = 0; x < s.width; ++x) s.pix[size_t(y * s.width + x)] = uint16_t(y * 256 + x + 1);
+    };
+    std::vector<uint16_t> fb(640 * 480, 0);
+    s.draw(fb.data(), 1000, render);
+    s.draw(fb.data(), 1000 + 0x200, render);  // not due yet
+    const bool due = renders == 1 && s.last == 1000;
+    bool blit = true;
+    for (int y = 0; y < s.height; ++y)
+      for (int x = 0; x < s.width; ++x) blit = blit && fb[size_t(s.top + y) * 640 + s.left + x] == uint16_t(y * 256 + x + 1);
+    const bool outside = fb[size_t(s.top) * 640 + s.left - 1] == 0;
+    s.noise = 21;  // (21 - 2) / 8 + 1 = 3: random -3..3 on top of the sine
+    const uint32_t rng0 = s.rng;
+    std::fill(fb.begin(), fb.end(), 0);
+    s.draw(fb.data(), 1000 + 0x200, render);
+    int shifted = 0;
+    for (int y = 1; y < s.height - 1; ++y) shifted += fb[size_t(s.top + y) * 640 + s.left + 5] != uint16_t(y * 256 + 6);
+    uint32_t r = rng0;
+    for (int y = 1; y < s.height - 1; ++y) r = r * 0x343fdu + 0x269ec3u;
+    const bool wobble = fb[size_t(s.top) * 640 + s.left + 5] == 6 &&
+                        fb[size_t(s.top + s.height - 1) * 640 + s.left + 5] == uint16_t((s.height - 1) * 256 + 6) &&
+                        shifted > s.height / 2 && s.rng == r;
+    s.noise = 0;
+    // second view: own picture and time, the cockpit state comes back unchanged
+    const std::vector<uint16_t> mainPix = s.pix;
+    s.drawMiniAt(fb.data(), 535, 375, 100, 100, 1000 + 0x200, render);  // first picture of the view (time -1e9)
+    const int afterMini = renders;
+    s.drawMiniAt(fb.data(), 535, 375, 100, 100, 1000 + 0x200, render);  // same rectangle, not due
+    s.drawMiniAt(fb.data(), 300, 200, 80, 60, 1000 + 0x200, render);    // moved: at once
+    const bool mini = afterMini == 2 && renders == 3 && s.pix == mainPix && s.left == 512 && s.top == 302 &&
+                      s.width == 112 && s.height == 94 && s.last == 1000 && s.miniPix.size() == 80 * 60 &&
+                      (s.miniRect == std::array<int, 4>{300, 200, 80, 60}) && fb[200 * 640 + 300] == 1;
+    int stamped = 0;
+    bool coords = true;
+    s.textRenderer = [&](std::vector<uint16_t>& b, int bw, int bh, int x, int y, const std::string& t, uint16_t, bool) {
+      ++stamped;
+      coords = coords && &b == &s.pix && bw == 112 && bh == 94 && x == 10 && y == 20 && t == "A12";
+    };
+    s.texts = {{512 + 10, 302 + 20, "A12", 0x07E0, false}};
+    s.stampTexts();
+    sonarDisplayOk = CK(ranges[0] == 25000) && CK(ranges[1] == 50000) && CK(ranges[2] == 100000) && CK(ranges[3] == 25000) &&
+                     CK(views) && CK(due) && CK(blit) && CK(outside) && CK(wobble) && CK(mini) && CK(stamped == 1) && CK(coords);
+  }
+  // SpriteEffects (game/sprite_effects.h) without game data: no file -> no sprite; one frame per frameMs in 20 ms
+  // ticks, gone after the last frame; the chain point of a light sprite at its 400 ms frame (not for clouds); rise,
+  // drift and speed; an emitter draws its offsets and next time from the given rand; a burst sprite asks the world
+  if (section({"spriteEffects"})) {
+    auto none = Vfs::empty();
+    SpriteEffects s(*none);
+    const bool missing = s.spawn("OBJECT\\EXPL\\EXPL.BI", {}, 100, 0, false, true) == nullptr && s.list.empty() &&
+                         s.anim("OBJECT\\EXPL\\EXPL.BI") == nullptr;
+    BiAnim six;
+    six.size = 100;
+    six.frames.resize(6);
+    MsRand rnd;
+    SpriteEffect light{&six, {0, 0, 0}, 100, 0, 0};
+    light.light = true;
+    light.emit = SpriteEffect::Emit::None;
+    SpriteEffect cloud = light;
+    cloud.cloudClass = true;
+    cloud.pos = {1000, 0, 0};
+    cloud.maxSpeed = 2500;
+    cloud.inc = 1000;
+    SpriteEffect drift{&six, {0, 0, 0}, 200, 0, 0};
+    drift.emit = SpriteEffect::Emit::None;
+    drift.rise = 2048;  // 2 cm per tick
+    drift.drift = {3, 0, -1};
+    s.list = {light, cloud, drift};
+    std::vector<Vec3> chain;
+    int ticks = 0, lightGone = 0, chainTick = -1;
+    float cloudY = 0;
+    for (; ticks < 100 && !s.list.empty(); ++ticks) {
+      const size_t before = s.list.size();
+      s.tick(rnd, chain, nullptr);
+      if (chainTick < 0 && !chain.empty()) chainTick = ticks + 1;
+      if (ticks == 4) cloudY = s.list.size() > 1 ? s.list[1].pos.y : -1;
+      if (s.list.size() < before && !lightGone) lightGone = ticks + 1;
+    }
+    // 6 frames of 100 ms = 30 ticks for light and cloud, 6 of 200 ms = 60 ticks for the drifting one (integer ms)
+    const bool frames = lightGone == 30 && ticks == 60 && chain.size() == 1 && chainTick == 20 && chain[0].x == 0;
+    // FUN_0052c370: speed += inc while below the maximum (1000, 2000, 3000, then kept), y += speed * 20 / 1000
+    const bool rising = cloudY == 20 + 40 + 60 + 60 + 60;
+    s.list = {drift};
+    for (int k = 0; k < 10; ++k) s.tick(rnd, chain, nullptr);
+    const bool moved = s.list.size() == 1 && s.list[0].pos.x == 30 && s.list[0].pos.y == 20 && s.list[0].pos.z == -10;
+    // emitter (no cloud file here): three offsets in -s/2..s/2 and the next time 140..200 from the rand
+    SpriteEffect smoke{&six, {0, 0, 0}, 100, 60, 0};
+    s.list = {smoke};
+    MsRand a, b;
+    s.tick(a, chain, nullptr);
+    for (int k = 0; k < 3; ++k) b.range(-30, 30);
+    int next = b.range(140, 200);
+    const bool emitter = s.list.size() == 1 && s.list[0].emitMs == next && a.state == b.state;
+    s.tick(a, chain, nullptr);
+    const bool waits = s.list[0].emitMs == next - 20 && a.state == b.state;
+    // further emissions: when the countdown drops below 1, the same draws again (8 rounds)
+    int rounds = 0;
+    bool again = true;
+    for (int left = next - 20; rounds < 8;) {
+      s.list[0].ageMs = 0;  // keep the sprite alive
+      s.tick(a, chain, nullptr);
+      if ((left -= 20) < 1) {
+        for (int k = 0; k < 3; ++k) b.range(-30, 30);
+        next = b.range(140, 200);
+        left = next;
+        again = again && s.list[0].emitMs == next;
+        ++rounds;
+      }
+      again = again && a.state == b.state;
+    }
+    // burst: the world moves its object and ends the sprite on the third tick
+    SpriteEffect bu = drift;
+    bu.burst = 7;
+    s.list = {bu};
+    int asked = 0;
+    Vec3 seen;
+    auto follow = [&](SpriteEffect& e, bool end) { seen = e.pos; return ++asked == 3 || end; };
+    for (int k = 0; k < 5; ++k) s.tick(rnd, chain, follow);
+    const bool burst = asked == 3 && s.list.empty() && seen.x == 9;
+    spriteEffectsOk = CK(missing) && CK(frames) && CK(rising) && CK(moved) && CK(emitter) && CK(waits) && CK(again) && CK(burst);
+  }
+  // SeaAmbient and DebrisField (game/sea_ambient.h, game/debris_field.h) without game data: particles scattered once
+  // in the cube around the camera; ground bubbles: none without visual effects, up to 4 on the ground 3000..6000 cm
+  // away, none on ground texture 10, none inside objects (10000 tries), gone beyond 5000 cm, loop -> end with the
+  // inherited distance (A166), start -> loop after the flick; debris pieces end at their time, big ones smoke
+  if (section({"seaAmbient"})) {
+    Terrain ter;
+    ter.width = ter.depth = 64;
+    ter.a.assign(64 * 64, 0);
+    ter.b.assign(64 * 64, 0);
+    auto terrain = std::make_unique<Terrain>(ter);
+    std::vector<City> cities;
+    std::vector<SceneObject> objects;
+    double clock = 1000;
+    Catalog cat;
+    MessageBox msgs;
+    Mixer* mixer = nullptr;
+    Submarine sub;
+    ShipSystems* ship = nullptr;
+    Player* player = nullptr;
+    const std::vector<RemoteSubs::View> remote;
+    const WorldContext ctx{clock, cat, msgs, mixer, sub, ship, player, terrain, objects, cities, remote};
+    SceneModel bubl[3];
+    for (SceneModel& m : bubl) {
+      m.ob.minY = -50;
+      m.facetFlick.resize(1);
+      m.facetFlick[0].frames.resize(8);
+      m.facetFlick[0].ms = -120;  // from the first draw
+    }
+    int loads = 0;
+    bool blocked = false;
+    SeaAmbient s(ctx, {[&](const std::string& f) {
+                         ++loads;
+                         return &bubl[f.find("bubl_b") != std::string::npos ? 0 : f.find("bubl_e") != std::string::npos ? 2 : 1];
+                       },
+                       [&](const Vec3&) { return blocked; }});
+    // particles
+    s.scatter(100, 200, 300);
+    bool cube = s.particles.size() == 2222 && !s.reset;
+    for (const SeaParticle& q : s.particles) {
+      cube = cube && std::abs(q.p[0] - 100) <= 0x1000 && std::abs(q.p[1] - 200) <= 0x1000 && std::abs(q.p[2] - 300) <= 0x1000;
+      for (int k = 0; k < 8; ++k)
+        cube = cube && std::abs(q.ox[k]) >= 8 && std::abs(q.ox[k]) <= 20 && std::abs(q.oy[k]) >= 8 && std::abs(q.oy[k]) <= 20;
+    }
+    const int p0 = s.particles[0].p[0];
+    const uint32_t r0 = s.rng;
+    s.scatter(9000, 9000, 9000);  // not reset: unchanged
+    const bool once = s.particles[0].p[0] == p0 && s.rng == r0;
+    // bubbles
+    const Vec3 cam{0, ctx.ground(0, 0) + 400, 0};
+    s.updateBubbles(false, cam, 20);
+    const bool offNone = s.bubbles.empty() && loads == 0;
+    s.updateBubbles(true, cam, 20);
+    bool placed = s.bubbles.size() == 4 && loads == 3;
+    for (const GroundBubble& b : s.bubbles) {
+      const float d = std::hypot(b.in.pos.x - cam.x, b.in.pos.z - cam.z);
+      placed = placed && b.kind == 0 && d > 2990 && d < 6010 && std::fabs(b.in.pos.y - (ctx.ground(b.in.pos.x, b.in.pos.z) + 50)) < 0.01f;
+    }
+    // farther than 5000 cm in 3D: gone in the next frame and replaced (they start 3000..6000 cm away on the ground)
+    auto dist3 = [&](const GroundBubble& b) { const Vec3 d = b.in.pos - cam; return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z); };
+    for (int k = 0; k < 20; ++k) s.updateBubbles(true, cam, 20);  // not drawn: the start animation never ends
+    bool stay = s.bubbles.size() == 4;
+    for (const GroundBubble& b : s.bubbles) stay = stay && b.kind == 0 && dist3(b) <= 5000;
+    // start -> loop once the flick of 8 x 120 ms from the first draw has shown its last frame (7 * 120 ms later)
+    s.bubbles[0].in.flickFirst = {uint32_t(clock) - 7 * 120};
+    const Vec3 at0 = s.bubbles[0].in.pos;
+    auto at = [&](int kind) -> GroundBubble* {
+      for (GroundBubble& b : s.bubbles)
+        if (b.kind == kind && b.in.pos.x == at0.x && b.in.pos.z == at0.z) return &b;
+      return nullptr;
+    };
+    s.updateBubbles(true, cam, 20);
+    GroundBubble* loop = at(1);
+    const bool toLoop = s.bubbles.size() == 4 && loop && !at(0);
+    // loop -> end when the drawn distance is below 500; the successor inherits it (A166)
+    if (loop) loop->projDist = 400;
+    const size_t st = s.starts.size();
+    s.updateBubbles(true, cam, 20);
+    const bool toEnd = at(2) && at(2)->projDist == 400 && !at(1) && s.starts.size() == st + 1 && s.starts.back().pred == 400;
+    // beyond 5000 cm (3D) all go; inside objects no new ones after 10000 tries (2 draws each)
+    blocked = true;
+    const Vec3 far{90000, cam.y, 0};
+    uint32_t r = s.rng;
+    s.updateBubbles(true, far, 20);
+    for (int k = 0; k < 2 * 10000; ++k) r = r * 0x343FD + 0x269EC3;
+    const bool gone = s.bubbles.empty() && s.rng == r;
+    // ground texture 10 (a >> 12 == 0xA): the frame ends at the first such try
+    blocked = false;
+    for (uint16_t& a : terrain->a) a = 0xA000;
+    r = s.rng;
+    s.updateBubbles(true, cam, 20);
+    for (int k = 0; k < 2; ++k) r = r * 0x343FD + 0x269EC3;
+    const bool tex10 = s.bubbles.empty() && s.rng == r;
+    // debris: ends at its time; a piece bigger than 8000 smokes every rand(140, 200) ms
+    DebrisField df;
+    MsRand rnd;
+    Debris small, big;
+    small.end = 1100;
+    big.end = 5000;
+    big.size = 9000;
+    big.pos = {10, 20, 30};
+    df.list = {small, big};
+    std::vector<int> cloudTicks;
+    std::array<int, 3> cloudAt{};
+    int ticks = 0, smallGone = -1;
+    for (uint32_t now = 1000; now <= 1200; now += 20, ++ticks) {
+      df.tick(now, rnd, [&](const std::array<int, 3>& q) { cloudTicks.push_back(ticks); cloudAt = q; });
+      if (smallGone < 0 && df.list.size() == 1) smallGone = ticks;
+    }
+    // the first cloud at once (smoke 0 - 20 < 1), the next when rand(0x8C, 0xC8) has run down below 1
+    MsRand ref;
+    const int r1 = ref.range(0x8C, 0xC8), next = (r1 - 1) / 20 + 1;
+    const bool debris = smallGone == 5 && df.list.size() == 1 && df.list[0].size == 9000 && cloudTicks.size() == 2 &&
+                        cloudTicks[0] == 0 && cloudTicks[1] == next && cloudAt[0] == 10 && rnd.state != ref.state;
+    df.spawn(nullptr, {}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, 1000, rnd);  // no model: nothing
+    seaAmbientOk = CK(cube) && CK(once) && CK(offNone) && CK(placed) && CK(stay) && CK(toLoop) && CK(toEnd) && CK(gone) &&
+                   CK(tex10) && CK(debris) && CK(df.list.size() == 1) && CK(df.models.empty());
+  }
+  // HarvestList (game/harvest_list.h) without game data: groups in the order Pflanze, Mineral, Fisch, Tier. Ressource,
+  // Erz with a blank and a header entry each; window and circular steps; group jumps; held keys every 201 ms;
+  // the selected goods id (organic only) and type code (header -> its first item, empty group -> 0xC)
+  if (section({"harvestList"})) {
+    Catalog cat;
+    const char* kinds[] = {"Mineral", "Vegetable", "SmallFish", "Tool", "Vegetable", "Metal", "Meat"};
+    for (int i = 0; i < 7; ++i) {
+      CatalogItem it;
+      it.kind = kinds[i];
+      it.id = 100 + i;
+      cat.items.push_back(it);
+    }
+    HarvestList hl;
+    hl.build(cat);
+    // Pflanze: -1 -1 1 4 | Mineral: -1 -1 0 | Fisch: -1 -1 2 | Tier: -1 -1 6 | Erz: -1 -1 5  (Tool 3 in none)
+    const std::vector<int> expList{-1, -1, 1, 4, -1, -1, 0, -1, -1, 2, -1, -1, 6, -1, -1, 5};
+    const bool built = hl.list == expList && hl.start[0] == 0 && hl.start[1] == 4 && hl.start[2] == 7 &&
+                       hl.start[3] == 10 && hl.start[4] == 13;
+    std::vector<int> win = hl.window(3);
+    bool windowOk = win == std::vector<int>{0, 1, 2} && hl.visible == 3;
+    hl.step(-1);  // cursor 0 -> stays, top wraps to the end
+    win = hl.window(3);
+    windowOk = windowOk && hl.cursor == 0 && hl.top == 15 && win == std::vector<int>{15, 0, 1};
+    for (int k = 0; k < 4; ++k) hl.step(1);  // cursor 1, 2, then the top moves
+    windowOk = windowOk && hl.cursor == 2 && hl.top == 1;
+    hl.cursor = 2;
+    win = hl.window(1);  // fewer rows: cursor clamped
+    windowOk = windowOk && hl.cursor == 0 && win.size() == 1;
+    hl.window(4);
+    hl.top = 15;  // last entry at the top, cursor on the last row: the top wraps forward to 0
+    hl.cursor = 3;
+    hl.step(1);
+    windowOk = windowOk && hl.top == 0 && hl.cursor == 3;
+    hl.groupStep(-1);  // 0 -> 4 (Erz)
+    const bool groups = hl.group == 4 && hl.top == 13 && hl.cursor == 1;
+    // header of Erz selected -> its first item (Metal, code 1); id 0 on a header
+    const bool sel1 = hl.selectedCode(cat) == 1 && hl.selectedId(cat) == 0;
+    hl.groupStep(1);   // 4 -> 0 (Pflanze)
+    hl.step(1);        // first item: Vegetable (index 1)
+    const bool sel2 = hl.selectedId(cat) == 101 && hl.selectedCode(cat) == 4;
+    hl.step(1);        // Vegetable index 4
+    hl.step(1);        // blank of Mineral, the next is the header -> 0xC
+    const bool blankNone = hl.selectedCode(cat) == 0xC && hl.selectedId(cat) == 0;
+    // a Tool is never selectable by id (not organic)
+    Catalog tools;
+    CatalogItem tool;
+    tool.kind = "Tool";
+    tools.items = {tool};
+    HarvestList th;
+    th.build(tools);
+    const bool emptyGroups = th.list.size() == 10 && th.selectedCode(tools) == 0xC && th.selectedId(tools) == 0;
+    // held keys: the press steps at once; then every 201 ms (20 ms ticks: the 11th tick); release only by its key
+    HarvestList k;
+    const bool down = k.press(1, true) && k.held == 1;
+    int due = 0, firstDue = -1;
+    for (int t = 0; t < 40; ++t)
+      if (k.hold(20)) { ++due; if (firstDue < 0) firstDue = t; }
+    const bool otherUp = !k.press(-1, false) && k.held == 1;
+    const bool up = !k.press(1, false) && k.held == 0 && !k.hold(500);
+    harvestListOk = CK(built) && CK(windowOk) && CK(groups) && CK(sel1) && CK(sel2) && CK(blankNone) &&
+                    CK(emptyGroups) && CK(down) && CK(firstDue == 10) && CK(due == 3) && CK(otherUp) && CK(up);
+  }
+  // harvest beam steps (game/harvest_beam.h) without game data: the pull of the beam point (x / z only, 3D test) and
+  // the flight of the caught object towards SARAC + 200 forward - 200 up (shifts round towards minus infinity)
+  if (section({"harvestBeam"})) {
+    Vec3 pt{0, 0, 0};
+    const bool first = !beamPullStep(pt, {10000, 500, -5000}) && pt.x == 390 && pt.y == 0 && pt.z == -196;
+    int pulls = 1;
+    while (pulls < 1000 && !beamPullStep(pt, {10000, 0, -5000})) ++pulls;
+    const Vec3 d = Vec3{10000, 0, -5000} - pt;
+    const bool reached = pulls < 1000 && std::sqrt(d.x * d.x + d.z * d.z) < 300;
+    Vec3 near{100, 0, 100};
+    const bool close = beamPullStep(near, {299, 0, 100}) && near.x == 100;
+    Vec3 high{0, 0, 0};
+    const bool height = !beamPullStep(high, {0, 350, 0}) && high.x == 0 && high.z == 0;  // y counts, but never moves
+    const int f[3] = {0, 0, 1024}, u[3] = {0, 1024, 0};
+    Vec3 p{0, 0, 5000};
+    const bool arrivedAtOnce = flyerStep(p, {0, 0, 0}, f, u);
+    const bool step1 = !arrivedAtOnce && p.x == 0 && p.y == -8 && p.z == 5000 - 188;
+    int ticks = 1;
+    while (ticks < 2000 && !flyerStep(p, {0, 0, 0}, f, u)) ++ticks;
+    const float dy = p.y + 200, dz = p.z - 200;
+    const bool arrived = ticks < 2000 && std::sqrt(p.x * p.x + dy * dy + dz * dz) < 200;
+    // exactly on the limits: 300 is not reached; 209 cm behind the target leaves 200 after the step (not arrived)
+    Vec3 edge{0, 0, 0};
+    const bool pullEdge = !beamPullStep(edge, {300, 0, 0});
+    Vec3 q{0, -200, 409};
+    const bool flyEdge = !flyerStep(q, {0, 0, 0}, f, u) && q.z == 400;
+    HarvestBeam hb;
+    const bool fresh = !hb.on && !hb.lock.on && hb.all.phase == 0 && !hb.flyer.on && !hb.moveHeld[3];
+    std::printf("harvestBeam: %d pulls, %d flight ticks\n", pulls, ticks);
+    harvestBeamOk = CK(first) && CK(reached) && CK(close) && CK(height) && CK(step1) && CK(arrived) && CK(fresh) && CK(pullEdge) &&
+                    CK(flyEdge);
+  }
+  // DockRun / PlayerDock (game/dock_run.h) without game data: the plan (integer steps towards zero), one step per
+  // whole 20 ms, the turn towards minus the gate normal (the renormalisation shortens each step: 2500 ms reach
+  // (-971, 0, 324), not (-1024, 0, 0)), no turn without a gate, the frame's angles; the 3000 ms wait
+  if (section({"dockRun"})) {
+    DockRun d;
+    d.to = {2500, 0, -5000};
+    const Vec3 gn{1, 0, 0};
+    d.plan({0, 0, 0}, 0, 0, 0, &gn);
+    const bool plan = d.pos == std::array<int, 3>{0, 0, 0} && d.dpos == std::array<int, 3>{20, 0, -40} &&
+                      d.dir == std::array<int, 3>{0, 0, 1024} && d.up == std::array<int, 3>{0, 1024, 0} &&
+                      d.ddir == std::array<int, 3>{-8, 0, -8};
+    d.advance(19.9);
+    const bool none = d.ticks == 0 && d.pos[0] == 0;
+    d.advance(20);
+    const bool one = d.ticks == 1 && d.pos == std::array<int, 3>{20, 0, -40};
+    d.advance(2500);
+    float yaw = 0, pitch = 0, roll = 0;
+    d.angles(yaw, pitch, roll);
+    const bool glide = d.ticks == 125 && d.pos == std::array<int, 3>{2500, 0, -5000} && d.dir == std::array<int, 3>{-971, 0, 324} &&
+                       std::fabs(yaw + 1.2487f) < 0.001f && std::fabs(pitch) < 1e-4f && std::fabs(roll) < 1e-4f;
+    DockRun s;  // no gate: n = minus the forward row -> the direction stays
+    s.to = {0, 0, 2500};
+    s.plan({0, 0, 0}, 0.3f, 0, 0, nullptr);
+    const std::array<int, 3> dir0 = s.dir;
+    s.advance(1000);
+    float sy = 0, sp = 0, sr = 0;
+    s.angles(sy, sp, sr);
+    const bool still = s.ddir == std::array<int, 3>{0, 0, 0} && s.dir == dir0 && std::fabs(sy - 0.3f) < 0.002f;
+    PlayerDock pd;
+    pd.state = 1;
+    pd.waitMs = 3000;
+    int ticks = 0;
+    while (ticks < 1000 && !pd.waitOver(20)) ++ticks;
+    const bool wait = ticks == 149 && pd.state == 0 && pd.waitMs == 0;
+    dockRunOk = CK(plan) && CK(none) && CK(one) && CK(glide) && CK(still) && CK(wait);
+  }
+  // winch rows and tow following (game/winch_tow.h) without game data: the winch rows for aim 0 and +-45 degrees
+  // (0x200 of 4096), orthogonal; a towed SARAC 1562 cm away is pulled in (the line shortens by 400 * ms / T per step)
+  // and hangs 400 below the tower, reported once
+  if (section({"winchTow"})) {
+    const int up[3] = {0, 1024, 0}, side[3] = {1024, 0, 0}, fwd[3] = {0, 0, 1024};
+    auto near = [](const int* a, int x, int y, int z) { return std::abs(a[0] - x) <= 2 && std::abs(a[1] - y) <= 2 && std::abs(a[2] - z) <= 2; };
+    WinchAim w0;
+    winchRows(w0, up, side, fwd);
+    const bool rest = near(w0.d, 0, -1024, 0) && near(w0.f, 0, 0, 1024) && near(w0.r, 1024, 0, 0);
+    WinchAim wy;
+    wy.ay = 0x200;
+    winchRows(wy, up, side, fwd);
+    const bool pitched = near(wy.d, 0, -724, 724) && near(wy.f, 0, 724, 724) && near(wy.r, 1024, 0, 0);
+    WinchAim wx;
+    wx.ax = 0x200;
+    winchRows(wx, up, side, fwd);
+    const bool turned = near(wx.r, 724, 724, 0) && near(wx.d, 724, -724, 0) && near(wx.f, 0, 0, 1024);
+    auto dot = [](const int* a, const int* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    WinchAim wb;
+    wb.ax = -0x150;
+    wb.ay = 0x100;
+    winchRows(wb, up, side, fwd);
+    const bool ortho = std::abs(dot(wb.d, wb.f)) < 4096 && std::abs(dot(wb.d, wb.r)) < 4096 && std::abs(dot(wb.f, wb.r)) < 4096;
+    const TowFollow fr = towFollowOfRows({0, 0, 5000}, 0.5f, 0, 0);
+    const bool rows = std::abs(fr.a3 - 326) <= 1 && fr.yaw == 0.5f && !fr.attached;
+    TowFollow f = towFollowOfRows({0, 0, 1200}, 0, 0, 0);
+    const Vec3 tower{0, 1000, 0};
+    int steps = 0, reports = 0;
+    float firstZ = 0;
+    for (; steps < 2000 && !f.attached; ++steps) {
+      reports += towFollowStep(f, tower, 0, 0, 0, 20);
+      if (steps == 0) firstZ = f.pos.z;
+    }
+    reports += towFollowStep(f, tower, 0, 0, 0, 20);  // hanging: no second report
+    const bool pulled = firstZ < 1200 && firstZ > 1190 && steps == 338 && f.attached && reports == 1 && f.pos.x == 0 && f.pos.y == 600 &&
+                        f.pos.z == 0 && f.yaw == 0;
+    TowState ts;
+    WinchState ws;
+    const bool fresh = !ts.towing && !ts.hooked && !ts.pending && ts.follow.empty() && !ws.on && ws.clicks == 0;
+    std::printf("winchTow: pulled in after %d steps (first z %.0f)\n", steps, firstZ);
+    winchTowOk = CK(rest) && CK(pitched) && CK(turned) && CK(ortho) && CK(rows) && CK(pulled) && CK(fresh);
+  }
+  // Police net rules (game/police.h boatAt / netMessage / netEscort / enemyCities) without game data: four square
+  // cities on flat ground; boat numbering and bounds, the zone test of 0x28 / 0x29, the own station, 0x2A always,
+  // the escort pause of 5000 ms, the enemy cities
+  if (section({"policeNet"})) {
+    Police unbuilt;
+    const bool none = unbuilt.boatAt(1, 0) == nullptr;
+    Police p;
+    std::array<std::array<int, 4>, 4> rects{};
+    std::array<std::array<int, 3>, 4> home{};
+    for (int c = 0; c < 4; ++c) {
+      rects[size_t(c)] = {c * 400000, 0, 200000, 200000};
+      home[size_t(c)] = {c * 400000 + 100000, 0, 100000};
+    }
+    p.build(rects, home, {}, {300, -300, 200, -200, 600, -600}, [](float, float) { return 0.0f; });
+    const bool bounds = p.boats().size() == 32 && p.boatAt(1, 0) == &p.boats()[0] && p.boatAt(4, 7) == &p.boats()[31] &&
+                        p.boatAt(2, 3) == &p.boats()[11] && !p.boatAt(0, 0) && !p.boatAt(5, 0) && !p.boatAt(1, 8) &&
+                        !p.boatAt(1, -1);
+    PoliceBoat& b = *p.boatAt(2, 1);
+    const Vec3 inZone = b.pos, far{-9e6f, 0, -9e6f};
+    const Vec3 at = b.pos + Vec3{500, 0, 0}, dir{1, 0, 0};
+    p.netMessage(b, 0, 2, 7, at, dir, 1000, 4, far);  // 0x28 far from its zone: nothing
+    const bool farOff = b.state == 0 && b.remote == 0 && b.pos.x != at.x;
+    p.netMessage(b, 0, 2, 4, at, dir, 1000, 4, inZone);  // attack on the own station -> the own player
+    const bool own = b.state == 2 && b.remote == 0 && b.pos.x == at.x && b.netMs == 1000;
+    p.netMessage(b, 1, 0, 4, at, dir, 2000, 4, inZone);  // 0x29 about the own station: own report, ignored
+    const bool ignored = b.netMs == 1000;
+    p.netMessage(b, 1, 0, 6, at, dir, 3000, 4, far);  // 0x29 far: nothing
+    const bool farAttack = b.netMs == 1000 && b.remote == 0;
+    p.netMessage(b, 1, 0, 6, at, dir, 3000, 4, inZone);
+    const bool attack = b.state == 2 && b.remote == 6 && b.netMs == 3000;
+    p.netMessage(b, 2, 0, 6, at, dir, 4000, 4, far);  // 0x2A: wherever the player is
+    const bool back = b.state == 3 && b.remote == 0 && b.netMs == 4000;
+    p.netEscort(b, 9, at, dir, 8000);  // only 4000 ms after the last change: no
+    const bool pause = b.state == 3 && b.netMs == 4000;
+    p.netEscort(b, 9, at, dir, 9001);  // > 5000 ms
+    const bool escort = b.state == 2 && b.remote == 9 && b.netMs == 9001;
+    p.netEscort(b, 9, at, dir, 9500);  // attacking him already: again at once
+    const bool again = b.netMs == 9500;
+    p.netEscort(b, 3, at, dir, 9600);  // another one within 5000 ms: no
+    const bool other = b.remote == 9 && b.netMs == 9500;
+    p.netMessage(b, 0, 4, 0, at, dir, 20000, 4, inZone);  // new boat
+    p.netEscort(b, 3, at, dir, 90000);  // a new boat is never taken over
+    const bool fresh = b.state == 4 && b.remote == 9 && b.netMs == 20000;  // 0x28 state 4 keeps `remote` (FUN_004705a0)
+    const auto e1 = Police::enemyCities({false, true, false, false}, 1, 0, 0);
+    const auto e2 = Police::enemyCities({}, 1, 0b0100, 0b1111);  // banned everywhere, home 1, beacon of city 3
+    const bool enemies = e1 == std::array<bool, 4>{false, true, false, false} &&
+                         e2 == std::array<bool, 4>{false, true, false, true};
+    policeNetOk = CK(none) && CK(bounds) && CK(farOff) && CK(own) && CK(ignored) && CK(farAttack) && CK(attack) &&
+                  CK(back) && CK(pause) && CK(escort) && CK(again) && CK(other) && CK(fresh) && CK(enemies);
+  }
+  // outpost world side and rules (game/outpost_links.h, game/outposts.h outpostRefusal / outpostKindText) without game
+  // data: the refusal (out of order, banned without beacon, capsule), the message once per approach, the savegame entry
+  if (section({"outpostLinks"})) {
+    const bool refusal = outpostRefusal(0, false, 0, 0) == 1 && outpostRefusal(0, true, 0xF, 0) == 1 &&
+                         outpostRefusal(2, false, 0, 0b0010) == 2 && outpostRefusal(2, false, 0b0010, 0b0010) == 0 &&
+                         outpostRefusal(2, true, 0, 0b0010) == 0 && outpostRefusal(2, false, 0, 0b1101) == 0 &&
+                         outpostRefusal(4, false, 0b0111, 0b1000) == 2 && outpostRefusal(1, false, 0, 0b0001) == 2 &&
+                         outpostRefusal(3, false, 0, 0b0011) == 0;
+    const bool kinds = outpostKindText(Outpost::SupplyShop) == 47 && outpostKindText(Outpost::Repair) == 282 &&
+                       outpostKindText(Outpost::Upgrade) == 283;
+    OutpostLinks l;
+    const bool once = l.warnOnce(3, "a") && !l.warnOnce(3, "a") && l.warnOnce(3, "b") && l.warnOnce(4, "b") &&
+                      !l.warnOnce(4, "b") && l.warned == 4 && l.warnText == "b";
+    l.warned = -1;  // left the reach
+    const bool again = l.warnOnce(4, "b") && l.pending.outpost == -1 && l.out.empty();
+    std::vector<Player::OutpostState> saved;
+    Outpost o;
+    o.platforms.resize(3);
+    o.platforms[1].box = 2;
+    recordOutpostBoxes(saved, 5, o);
+    o.platforms[2].box = 3;
+    recordOutpostBoxes(saved, 7, o);
+    recordOutpostBoxes(saved, 5, o);  // replaced, not added
+    const bool save = saved.size() == 2 && saved[0].index == 5 && saved[0].boxes == std::vector<int>{0, 2, 3} &&
+                      saved[1].index == 7 && saved[1].boxes == std::vector<int>{0, 2, 3};
+    outpostLinksOk = CK(refusal) && CK(kinds) && CK(once) && CK(again) && CK(save);
+  }
+  // refinery world side (game/refinery_links.h) without game data: the lift of the main object (set at once,
+  // animated, reversed as in the original, end after exactly 10000 ms) and the sale question at sea (levels 1..5 with
+  // level 4 ready 2 s later: asked once when 4 is reached, once per second, not without the home city's right; the
+  // question closes after exactly 10000 ms or when another message replaces it)
+  if (section({"refineryLinks"})) {
+    RefineryLift l;
+    l.top = 100;
+    const bool atOnce = l.set(true, false, 0) && l.raised && !l.anim && l.y(0, true) == 2100 && !l.set(true, true, 50);
+    const bool started = !l.set(false, true, 1000) && l.anim && l.start == 1000 && l.y(6000, true) == 1600 &&
+                         l.y(6000, false) == 1100;
+    const bool reversed = !l.set(true, true, 6000) && l.start == -3000 && l.y(6000, true) == 2000 &&
+                          l.y(7000, true) == 2100 && l.anim && l.y(7001, true) == 2100 && !l.anim;
+    RefineryLift l2;
+    l2.anim = true;
+    l2.start = 5000;
+    const bool future = !l2.set(true, true, 4000) && l2.start == 4000;  // start not before now: restarts
+    l2.anim = true;
+    l2.start = 4000;
+    const bool same = !l2.set(false, true, 4000) && l2.start == 4000;  // start == now: restarts too
+    const long long now = 1000000;
+    std::vector<Refinery> refs(2);
+    for (Refinery& r : refs) {
+      r.state = 1;
+      r.ownerMask = 1;
+      for (int lv = 1; lv <= 5; ++lv) {
+        RefineryPlace p;
+        p.level = lv;
+        p.placedS = lv <= 3 ? now - 100000 : lv == 4 ? now - 5400 + 2 : now;
+        r.places.push_back(p);
+      }
+    }
+    RefinerySellWatch s;
+    s.note(refs, 5, now);  // out of range: nothing
+    const bool none = s.checks.empty();
+    s.note(refs, 0, now);
+    const bool noted = s.checks.size() == 2 && s.checks[0].on && s.checks[0].s == now && !s.checks[1].on;
+    const bool quiet = s.tick(refs, 1, now, 0).empty() && s.tick(refs, 1, now + 1, 0).empty() && s.checks[0].s == now + 1;
+    const std::vector<int> asks = s.tick(refs, 1, now + 2, 0);
+    const bool asked = asks == std::vector<int>{0} && s.checks[0].on && s.tick(refs, 1, now + 2, 0).empty();
+    s.ask(0, "Q", 1000);
+    const bool open = s.open == 0 && s.endMs == 11000 && s.text == "Q";
+    s.tick(refs, 1, now + 3, 10999);
+    const bool still = s.open == 0;
+    s.replacedBy("Q");
+    s.replacedBy("");
+    const bool kept = s.open == 0;
+    s.tick(refs, 1, now + 4, 11000);
+    const bool expired = s.open == -1 && s.answer() == -1;
+    s.ask(0, "Q", 20000);
+    s.replacedBy("other");
+    const bool replaced = s.open == -1;
+    s.ask(1, "R", 20000);
+    const bool answered = s.answer() == 1 && s.open == -1 && s.answer() == -1;
+    RefinerySellWatch s2;  // home city 2 may not buy: no question
+    s2.note(refs, 1, now);
+    s2.tick(refs, 2, now + 1, 0);
+    const bool notHome = s2.tick(refs, 2, now + 2, 0).empty() && s2.tick(refs, 1, now + 3, 0).empty();
+    RefinerySellWatch s3;  // once per second: a second already looked at is not looked at again
+    s3.tick(refs, 1, now + 2, 0);
+    s3.note(refs, 0, now);
+    const bool perSecond = s3.tick(refs, 1, now + 2, 0).empty() && s3.tick(refs, 1, now + 3, 0) == std::vector<int>{0};
+    Refinery five = refs[0];  // level 5 ready 2 s later: from 4 to 5 is no question (only from below 4)
+    for (RefineryPlace& p : five.places) p.placedS = p.level <= 4 ? now - 100000 : now - 7200 + 2;
+    const std::vector<Refinery> fives{five};
+    RefinerySellWatch s4;
+    s4.note(fives, 0, now);
+    const bool noFive = s4.checks[0].on && s4.tick(fives, 1, now + 1, 0).empty() && s4.tick(fives, 1, now + 2, 0).empty() &&
+                        !s4.checks[0].on;
+    refineryLinksOk = CK(atOnce) && CK(started) && CK(reversed) && CK(future) && CK(same) && CK(perSecond) && CK(noFive) && CK(none) && CK(noted) && CK(quiet) &&
+                      CK(asked) && CK(open) && CK(still) && CK(kept) && CK(expired) && CK(replaced) && CK(answered) &&
+                      CK(notHome);
+  }
+  // carcass pieces (game/carcass_pieces.h) without game data: the MSVC rand sequence, the pieces of an item (count,
+  // variants, the order the random numbers are taken in), a piece falling onto flat ground (drift, sinking, landing on
+  // its box with the meat timer) and the blood timer of meat pieces
+  if (section({"carcassPieces"})) {
+    MsvcRand r0;
+    const bool msvc = r0.next() == 41 && r0.next() == 18467 && r0.next() == 6334 && r0.range(7, 7) == 7;
+    SceneModel ma, mb, mi;
+    for (SceneModel* m : {&ma, &mb, &mi}) {
+      m->ob.minX = m->ob.minY = m->ob.minZ = -50;
+      m->ob.maxX = m->ob.maxY = m->ob.maxZ = 50;
+    }
+    CatalogItem it;
+    it.id = 64;
+    it.place[1] = 1;
+    it.place[2] = 4;
+    it.place[3] = 3;  // swapped: rand(3, 4)
+    std::vector<CarcassPiece> ps;
+    int itemCalls = 0;
+    const Vec3 at{1000, 2000, 3000};
+    spawnCarcassPieces(ps, it, 77, at, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, nullptr, {&ma, &mb}, [&] { ++itemCalls; return &mi; });
+    MsvcRand e{77};  // the same order: count, then per piece heading, speed, axis (no box, k < 1 or one variant left)
+    const int count = e.range(3, 4);
+    bool order = int(ps.size()) == count && itemCalls == 0;
+    for (int k = 0; order && k < count; ++k) {
+      const CarcassPiece& p = ps[size_t(k)];
+      const int a = e.range(0, 0x3FF), hs = e.range(500, 1000), axis = e.range(0, 5);
+      order = p.item == &it && p.pos.x == at.x && p.pos.y == at.y && p.pos.z == at.z && p.hs == hs && p.axis == axis &&
+              p.hx == int(std::lround(std::sin(a * 2.0 * M_PI / 1024.0) * 1024.0)) && p.variant == (k == 0 ? 0 : 1) &&
+              p.model == (k == 0 ? &ma : &mb) && !p.landed && p.vs == 0;
+    }
+    std::vector<CarcassPiece> boxed;  // with a box: three more numbers per piece; without variants: the item's model
+    spawnCarcassPieces(boxed, it, 77, at, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, &ma.ob, {}, [&] { ++itemCalls; return &mi; });
+    MsvcRand e2{77};
+    const int n2 = e2.range(3, 4);
+    const int bx = e2.range(-50, 50), by = e2.range(-50, 50), bz = e2.range(-50, 50);
+    const bool inBox = int(boxed.size()) == n2 && itemCalls == n2 && boxed[0].model == &mi && boxed[0].variant == 0 &&
+                       boxed[0].pos.x == at.x + float(bx) && boxed[0].pos.y == at.y + float(by) &&
+                       boxed[0].pos.z == at.z + float(bz);
+    CarcassPiece f;
+    f.item = &it;
+    f.model = &ma;
+    f.pos = {0, 1000, 0};
+    f.hs = 1000;
+    f.hx = 1024;
+    f.hz = 0;
+    f.axis = 2;
+    int steps = 0;
+    for (; steps < 5000 && !f.landed; ++steps) carcassPieceFall(f, [](float, float) { return 0.0f; });
+    float low = 1e30f;
+    for (int c = 0; c < 8; ++c)
+      low = std::min(low, (f.pos + f.side * float(c & 1 ? 50 : -50) + f.up * float(c & 2 ? 50 : -50) +
+                           f.dir * float(c & 4 ? 50 : -50)).y);
+    const float dl = std::sqrt(f.dir.x * f.dir.x + f.dir.y * f.dir.y + f.dir.z * f.dir.z);
+    const bool fell = f.landed && f.timer == 5000 && std::abs(low) < 0.01f && f.vs == -500 && f.hs == 1000 - 5 * 148 &&
+                      f.pos.x > 1000 && f.pos.z == 0 && std::abs(dl - 1) < 1e-4f && steps == 148;
+    CatalogItem rock;
+    rock.id = 10;
+    CarcassPiece g = f;
+    g.item = &rock;
+    g.landed = false;
+    g.pos.y = 2000;
+    for (int k = 0; k < 5000 && !g.landed; ++k) carcassPieceFall(g, [](float, float) { return 0.0f; });
+    const bool stone = g.landed && g.timer == 0;
+    CarcassPiece b;
+    b.item = &it;
+    b.blood = 40;
+    b.timer = 5000;
+    MsvcRand br{3};
+    const bool b1 = !carcassPieceBleeds(b, br) && b.blood == 20 && br.seed == 3;
+    MsvcRand bx2{3};
+    const int expect = bx2.next() % 501 + 1500 - 500;
+    const bool b2 = carcassPieceBleeds(b, br) && b.blood == expect;
+    g.blood = 0;
+    const bool b3 = !carcassPieceBleeds(g, br) && g.blood == 0;  // not meat
+    std::vector<CarcassPiece> three;  // three variants: from k = place[1] on a random one of 1..2
+    SceneModel mc;
+    spawnCarcassPieces(three, it, 91, at, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, nullptr, {&ma, &mb, &mc}, [&] { return &mi; });
+    MsvcRand e3{91};
+    const int n3 = e3.range(3, 4);
+    bool pick = int(three.size()) == n3;
+    for (int k = 0; pick && k < n3; ++k) {
+      const int var = k < 1 ? k : e3.range(1, 2);
+      e3.next();
+      const int hs = e3.range(500, 1000);
+      e3.next();
+      pick = three[size_t(k)].variant == var && three[size_t(k)].hs == hs;
+    }
+    bool turns = true;  // one step about each axis: 0/1 dir -/+ side, 2/3 dir +/- up, 4/5 up -/+ side
+    for (int ax = 0; ax < 6; ++ax) {
+      CarcassPiece q;
+      q.item = &rock;
+      q.axis = ax;
+      q.pos = {0, 1e6f, 0};
+      carcassPieceFall(q, [](float, float) { return 0.0f; });
+      const float v = ax < 2 ? q.dir.x : ax < 4 ? q.dir.y : q.up.x;
+      turns = turns && (ax == 0 || ax == 3 || ax == 4 ? v < -0.07f : v > 0.07f);
+    }
+    CarcassPiece up5;  // vs 5 -> 0 in the step: already tested (vs < 1)
+    up5.item = &rock;
+    up5.model = &ma;
+    up5.vs = 5;
+    up5.axis = 4;
+    carcassPieceFall(up5, [](float, float) { return 1000.0f; });
+    const bool atZero = up5.landed && up5.vs == 0;
+    CarcassPiece sh;  // a box corner 0.5 cm in the ground: lands and is lifted by 0.5
+    sh.item = &rock;
+    sh.model = &ma;
+    sh.pos = {0, 500, 0};
+    sh.axis = 5;
+    CarcassPiece probe = sh;
+    carcassPieceFall(probe, [](float, float) { return -1e9f; });
+    float pl = 1e30f;
+    for (int c = 0; c < 8; ++c)
+      pl = std::min(pl, (probe.pos + probe.side * float(c & 1 ? 50 : -50) + probe.up * float(c & 2 ? 50 : -50) +
+                         probe.dir * float(c & 4 ? 50 : -50)).y);
+    carcassPieceFall(sh, [&](float, float) { return pl + 0.5f; });
+    const bool shallow = sh.landed && std::abs(sh.pos.y - (probe.pos.y + 0.5f)) < 0.01f;
+    std::printf("carcassPieces: landed after %d steps at x %.0f, blood restarts at %d\n", steps, f.pos.x, b.blood);
+    carcassPiecesOk = CK(msvc) && CK(order) && CK(inBox) && CK(fell) && CK(stone) && CK(b1) && CK(b2) && CK(b3) &&
+                      CK(pick) && CK(turns) && CK(atZero) && CK(shallow);
+  }
+  // animal square index (game/animal_grid.h) without game data: a 4 x 131072 cm wide map; animals land in the square
+  // of their centre (clamped at the edges), the 3 x 3 lookup ends at the map, the square question only on a change
+  // and inside the map, the type radius
+  if (section({"animalGrid"})) {
+    std::vector<Animal> as(7);
+    const float half = 2 * AnimalGrid::kSquareCm;
+    as[0].cx = -half + 10;           as[0].cz = -half + 10;            // square (0, 0)
+    as[1].cx = 0;                    as[1].cz = 0;                     // (2, 2)
+    as[2].cx = -1;                   as[2].cz = AnimalGrid::kSquareCm; // (1, 3)
+    as[3].cx = -half - 50000;        as[3].cz = 9e6f;                  // outside: clamped to (0, 31)
+    as[4].cx = 0.5f;                 as[4].cz = 10;                    // (2, 2) after animal 1
+    as[5].cx = AnimalGrid::kSquareCm; as[5].cz = AnimalGrid::kSquareCm - 1;  // (3, 2)
+    as[6].cx = 9e6f;                 as[6].cz = -half;                 // clamped to (31, 0)
+    AnimalGrid g;
+    g.build(as, half);
+    const bool placed = g.squares.size() == 1024 && *g.at(0, 0) == std::vector<int>{0} &&
+                        *g.at(2, 2) == std::vector<int>{1, 4} && *g.at(1, 3) == std::vector<int>{2} &&
+                        *g.at(0, 31) == std::vector<int>{3} && *g.at(3, 2) == std::vector<int>{5} && g.at(2, 3)->empty() &&
+                        *g.at(31, 0) == std::vector<int>{6};
+    const bool edges = !g.at(-1, 0) && !g.at(0, -1) && !g.at(32, 0) && !g.at(0, 32) && g.at(31, 31) &&
+                       g.square(-half) == 0 && g.square(-half - 1) == 0 && g.square(-half - AnimalGrid::kSquareCm) == -1 &&
+                       g.square(AnimalGrid::kSquareCm - 1) == 2 && g.square(AnimalGrid::kSquareCm) == 3;
+    const int a1 = g.askFor(0, 0), a2 = g.askFor(100, 100), a3 = g.askFor(-half + 5, -half + 5);
+    const int a4 = g.askFor(0, AnimalGrid::kSquareCm);  // (2, 3): empty, but asked
+    const int asked4 = g.asked;
+    const int a5 = g.askFor(0, 0), a6 = g.askFor(9e6f, 0);
+    const int a7 = g.askFor(-half - AnimalGrid::kSquareCm, AnimalGrid::kSquareCm);  // left of the map: column -1
+    const bool ask = a1 == 1 && a2 == -1 && a3 == 0 && a4 == -1 && asked4 == 2 * 32 + 3 && a5 == 1 && a6 == -1 && a7 == -1 &&
+                     g.asked == 2 * 32 + 2;
+    ObModel box;
+    box.minX = -10; box.maxX = 30; box.minY = 0; box.maxY = 100; box.minZ = -70; box.maxZ = 70;
+    const bool radius = AnimalGrid::radiusOf(nullptr) == 100 && AnimalGrid::radiusOf(&box) == 70;
+    animalGridOk = CK(placed) && CK(edges) && CK(ask) && CK(radius);
+  }
+  // shared damage rules of hits and blasts (game/blast_rules.h): the bands of FUN_00533320 at their exact limits (int
+  // gap: full only below 1; float gap: full up to 0), the shares, the near / far blast of lying mines, the sonic
+  // emitter's bands and the damage type of a torpedo
+  if (section({"blastRules"})) {
+    using namespace blast_rules;
+    const bool bands = CK(band(-5) == kFull) && CK(band(0) == kFull) && CK(band(1) == kQuarter) &&
+                       CK(band(500) == kQuarter) && CK(band(501) == kEighth) && CK(band(1000) == kEighth) &&
+                       CK(band(1001) == kOutside) && CK(bandOf(0.0f) == kFull) && CK(bandOf(0.5f) == kQuarter) &&
+                       CK(bandOf(500.0f) == kQuarter) && CK(bandOf(500.5f) == kEighth) && CK(bandOf(1000.0f) == kEighth) &&
+                       CK(bandOf(1000.5f) == kOutside);
+    const bool shares = CK(share(100, kFull) == 100) && CK(share(100, kQuarter) == 25) && CK(share(100, kEighth) == 12) &&
+                        CK(share(100, kOutside) == 0) && CK(share(7, kQuarter) == 1) && CK(share(7, kEighth) == 0);
+    const bool third = CK(thirdShare(90, 3999.5f, 4000, 8000) == 90) && CK(thirdShare(90, 4000, 4000, 8000) == 30) &&
+                       CK(thirdShare(90, 7999.5f, 4000, 8000) == 30) && CK(thirdShare(90, 8000, 4000, 8000) == 0) &&
+                       CK(thirdShare(8, 5000, 4000, 8000) == 2) && CK(mineBlast(90, 4000) == 30) &&
+                       CK(mineBlast(90, 8000) == 0) && CK(outpostBoxBlast(90, 1499) == 90) &&
+                       CK(outpostBoxBlast(90, 1500) == 30) && CK(outpostBoxBlast(90, 2500) == 0);
+    const bool emitter = CK(emitterShare(7500, 20, -300) == 60) && CK(emitterShare(7500, 20, 2500) == 60) &&
+                         CK(emitterShare(7500, 20, 2501) == 40) && CK(emitterShare(7500, 20, 5000) == 40) &&
+                         CK(emitterShare(7500, 20, 5001) == 20) && CK(emitterShare(7500, 20, 7500) == 20) &&
+                         CK(emitterShare(7500, 20, 7501) == 0) && CK(emitterShare(10, 3, 3) == 9) &&
+                         CK(emitterShare(10, 3, 4) == 6);
+    const bool types = CK(torpedoDamageType(true, 1) == 0x11) && CK(torpedoDamageType(true, 3) == 0x11) &&
+                       CK(torpedoDamageType(false, 1) == 1) && CK(torpedoDamageType(false, 2) == 2) &&
+                       CK(torpedoDamageType(false, 0x13) == 0x13) && CK(torpedoDamageType(false, 3) == 3) &&
+                       CK(torpedoDamageType(false, 0) == 1) && CK(torpedoDamageType(false, 4) == 1);
+    blastRulesOk = bands && shares && third && emitter && types;
+  }
+  // a torpedo's steps around the shared flight (game/torpedoes.h): guided / harpoon, the hold at the launching ship
+  // (exactly 50 ticks of 20 ms: own at the front point, police 500 cm ahead of the boat, tower at its start), the aim
+  // mode of a chaff roll at its limits, the bubble trail every fifth tick and its point (arithmetic shift)
+  if (section({"torpedoSteps"})) {
+    Torpedo plain;
+    Torpedo harpoon;
+    harpoon.netType = 3;
+    Torpedo towerHarpoon = harpoon;
+    towerHarpoon.tower = 0;
+    Torpedo lockedHarpoon = harpoon;
+    lockedHarpoon.target = 5;
+    Torpedo towerGuided;
+    towerGuided.towerGuided = true;
+    Torpedo police;
+    police.police = 0;
+    const bool kinds = CK(!torpedoGuided(plain)) && CK(!torpedoHarpoon(plain)) && CK(torpedoHarpoon(harpoon)) &&
+                       CK(!torpedoHarpoon(towerHarpoon)) && CK(torpedoGuided(lockedHarpoon)) &&
+                       CK(!torpedoHarpoon(lockedHarpoon)) && CK(torpedoGuided(towerGuided)) && CK(torpedoGuided(police));
+    // own guided: 50 ticks at the front point, the 51st flies
+    Torpedo own;
+    own.target = 2;
+    own.pos = {1, 2, 3};
+    int held = 0;
+    bool atFront = true;
+    while (torpedoHold(own, nullptr, Vec3{float(held), 7, 9})) {
+      atFront = atFront && own.pos.x == float(held) && own.pos.y == 7;
+      ++held;
+    }
+    const Vec3 after = own.pos;
+    const bool ownHold = CK(held == 50) && CK(atFront) && CK(own.ageMs == 1000) &&
+                         CK(!torpedoHold(own, nullptr, Vec3{99, 99, 99})) && CK(own.pos.x == after.x) &&
+                         CK(!torpedoHold(plain, nullptr, Vec3{5, 5, 5})) && CK(plain.ageMs == 0) && CK(plain.pos.x == 0);
+    Torpedo late;
+    late.target = 1;
+    late.ageMs = 980;
+    const bool last = CK(torpedoHold(late, nullptr, {})) && CK(late.ageMs == 1000) && CK(!torpedoHold(late, nullptr, {}));
+    // police: 500 cm ahead of the boat with its direction and heading; tower: stays
+    PoliceBoat b;
+    b.pos = {100, 200, 300};
+    b.dir = {1, 0, 0};
+    const bool policeHold = CK(torpedoHold(police, &b, Vec3{9, 9, 9})) && CK(police.pos.x == 600) &&
+                            CK(police.pos.y == 200) && CK(police.pos.z == 300) && CK(police.dir.x == 1) &&
+                            CK(std::fabs(police.yaw - 1.5707964f) < 1e-5f) && CK(police.ageMs == 20);
+    towerGuided.pos = {4, 5, 6};
+    const bool towerHold = CK(torpedoHold(towerGuided, &b, Vec3{9, 9, 9})) && CK(towerGuided.pos.x == 4) &&
+                           CK(towerGuided.pos.z == 6) && CK(towerGuided.dir.z == 0);
+    const bool aims = CK(chaffAimMode(0) == 1) && CK(chaffAimMode(19) == 1) && CK(chaffAimMode(20) == 2) &&
+                      CK(chaffAimMode(39) == 2) && CK(chaffAimMode(40) == 3) && CK(chaffAimMode(59) == 3) &&
+                      CK(chaffAimMode(60) == 4) && CK(chaffAimMode(79) == 4) && CK(chaffAimMode(80) == 5) &&
+                      CK(chaffAimMode(100) == 5);
+    Torpedo bt;
+    std::string due;
+    for (int k = 0; k < 11; ++k) due += torpedoBubbleDue(bt) ? '1' : '0';
+    Torpedo b79;
+    b79.bubbleMs = 79;
+    Torpedo b80;
+    b80.bubbleMs = 80;
+    const bool bubbles = CK(due == "00001000010") && CK(bt.bubbleMs == 20) && CK(!torpedoBubbleDue(b79)) &&
+                         CK(b79.bubbleMs == 99) && CK(torpedoBubbleDue(b80)) && CK(b80.bubbleMs == 0);
+    Torpedo pt;
+    pt.pos = {1000.7f, 50, -20.3f};
+    pt.dI[0] = 300; pt.dI[1] = -512; pt.dI[2] = 1024;
+    const Vec3 p0 = torpedoBubblePoint(pt);  // back -100: -30000 >> 10 = -30, 51200 >> 10 = 50, -102400 >> 10 = -100
+    SceneModel sm;
+    sm.ob.minZ = -400;
+    pt.model = &sm;
+    const Vec3 p1 = torpedoBubblePoint(pt);  // back -500: -150000 >> 10 = -147, 256000 >> 10 = 250, -500
+    const bool point = CK(p0.x == 970) && CK(p0.y == 100) && CK(p0.z == -120) && CK(p1.x == 853) && CK(p1.y == 300) &&
+                       CK(p1.z == -520);
+    torpedoStepsOk = kinds && ownHold && last && policeHold && towerHold && aims && bubbles && point;
+  }
+  // the outposts' energy gun lasers (game/outpost_lasers.h): the bolt's step to exactly 50000 cm, the aim (reach at its
+  // limit, lead, not across the building, none at the muzzle), the guns' switching at 90000 / 90001 cm and the round
+  // robin over the proxies with the city's gun flag
+  if (section({"outpostLasers"})) {
+    Laser l{{0, 0, 0}, {0, 0, 1}, 0};
+    int steps = 1;
+    while (!laserStep(l, 0.02f) && steps < 1000) ++steps;
+    const bool step = CK(steps == 500) && CK(l.travelled == 50000) && CK(l.pos.z == 50000) && CK(l.pos.x == 0);
+    Vec3 d;
+    const bool reach = CK(laserAim({0, 0, 0}, -100, -100, {0, 0, 50000}, {}, d)) && CK(d.z == 1) &&
+                       CK(!laserAim({0, 0, 0}, -100, -100, {0, 0, 50001}, {}, d));
+    const bool lead = CK(laserAim({0, 0, 0}, -100, -100, {0, 0, 10000}, {500, 0, 0}, d)) &&
+                      CK(std::fabs(d.x - 0.0995037f) < 1e-5f) && CK(std::fabs(d.z - 0.9950372f) < 1e-5f) && CK(d.y == 0);
+    const bool across = CK(!laserAim({100, 0, 100}, 0, 0, {-1000, 0, -1000}, {}, d)) &&
+                        CK(laserAim({100, 0, 100}, 0, 0, {-1000, 0, 1000}, {}, d)) &&
+                        CK(laserAim({100, 0, 100}, 0, 0, {1000, 0, -1000}, {}, d)) &&
+                        CK(!laserAim({5, 5, 5}, -100, -100, {5, 5, 5}, {}, d));
+    const bool active = CK(gunsActiveAfter(false, 90000.5f)) && CK(!gunsActiveAfter(false, 90001)) &&
+                        CK(gunsActiveAfter(true, 90000)) && CK(!gunsActiveAfter(true, 90000.5f)) &&
+                        CK(gunsActiveAfter(true, 10));
+    RemoteSubs::View v;
+    v.guns = 1;
+    RemoteSubs::View v8;
+    v8.guns = 8;
+    const bool flags = CK(laserProxyFlag(RemoteSubs::View{}, 5)) && CK(laserProxyFlag(v, 1)) && CK(!laserProxyFlag(v, 2)) &&
+                       CK(laserProxyFlag(v8, 4)) && CK(!laserProxyFlag(v8, 3)) && CK(!laserProxyFlag(v8, 0)) &&
+                       CK(!laserProxyFlag(v8, 6));
+    std::vector<RemoteSubs::View> pv(4);
+    const uint16_t st[4] = {7, 3, 9, 5};
+    const uint8_t gn[4] = {1, 1, 0, 1};
+    for (int k = 0; k < 4; ++k) { pv[size_t(k)].station = st[k]; pv[size_t(k)].guns = gn[k]; pv[size_t(k)].fresh = k != 3; }
+    auto next = [&](int city, int last) { const RemoteSubs::View* n = nextLaserTarget(pv, city, last); return n ? int(n->station) : -1; };
+    const bool robin = CK(next(1, 0) == 3) && CK(next(1, 3) == 7) && CK(next(1, 7) == 3) && CK(next(1, 5) == 7) &&
+                       CK(next(2, 0) == -1) && CK(next(5, 7) == 9) && CK(next(5, 9) == 3) &&
+                       CK(nextLaserTarget({}, 5, 0) == nullptr);
+    outpostLasersOk = step && reach && lead && across && active && flags && robin;
+  }
+  // the contact rules of mines shared by the world and the server (game/mine_sim.h): the reach before the box test
+  // (lying: ship radius + 2000, armed depth charge: mine radius + 1999), the box gap that sets it off and the chain
+  if (section({"mineContact"})) {
+    MineSim lying;
+    lying.fixed = true;
+    MineSim charge;
+    charge.kind = 2;
+    charge.timer = 0;
+    const bool reach = CK(mineReach(lying, 500, 300) == 2500) && CK(mineReach(charge, 500, 300) == 2299) &&
+                       CK(lyingMineReach(0) == 2000) && CK(lyingMineReach(700) == 2700);
+    const bool touch = CK(!mineTouches(-1)) && CK(mineTouches(0)) && CK(mineTouches(1999)) && CK(!mineTouches(2000));
+    const bool armed = CK(mineArmed(lying)) && CK(mineArmed(charge)) && CK(!mineArmed(MineSim{}));
+    mineContactOk = reach && touch && armed && CK(kMineChainCm == 5000);
+  }
+  // smoke and sparks (game/smoke_trails.h): the puff clock (a puff when the next time falls below 1, nothing once the
+  // time is used up), the starts (smoke 1000 ms, sparks 3000 ms, next puff at once) and the smoking objects
+  if (section({"smokeTrails"})) {
+    PuffClock c;
+    const bool idle = CK(!c.tick()) && CK(c.ms == 0) && CK(c.next == 0);
+    c.start(100);
+    std::string due;
+    due += c.tick() ? '1' : '0';                   // 80, -20
+    c.next = 41;
+    due += c.tick() ? '1' : '0';                   // 60, 21
+    due += c.tick() ? '1' : '0';                   // 40, 1
+    due += c.tick() ? '1' : '0';                   // 20, -19
+    c.next = 30;
+    due += c.tick() ? '1' : '0';                   // 0, 10
+    due += c.tick() ? '1' : '0';                   // over: unchanged
+    const bool clock = CK(due == "100100") && CK(c.ms == 0) && CK(c.next == 10);
+    PuffClock last;
+    last.start(20);
+    const bool end = CK(last.tick()) && CK(last.ms == 0) && CK(!last.tick()) && CK(last.next == -20);
+    Smoker sm;
+    sm.clock.ms = 1;
+    const bool over = CK(!sm.over()) && (sm.clock.ms = 0, CK(sm.over()));
+    SmokeTrails t;
+    t.startSmoke();
+    t.startSparks();
+    t.smokeAnimal(5);
+    t.smokeBoat(3);
+    t.smokeTransport(9);
+    const bool starts = CK(t.smoke.ms == 1000) && CK(t.smoke.next == 0) && CK(t.sparks.ms == 3000) && CK(t.sparks.next == 0) &&
+                        CK(t.smokers.size() == 3) && CK(t.smokers[0].animal == 5) && CK(t.smokers[0].boat == -1) &&
+                        CK(t.smokers[0].transport == 0) && CK(t.smokers[0].clock.ms == 1000) && CK(t.smokers[1].boat == 3) &&
+                        CK(t.smokers[1].animal == -1) && CK(t.smokers[2].transport == 9) && CK(t.smokers[2].boat == -1) &&
+                        CK(t.smokers[2].clock.next == 0);
+    smokeTrailsOk = idle && clock && end && over && starts;
+  }
+  // bleeding animals (game/animal_bleeds.h): the start (delay, 900000 ms), the hit point (projection onto the forward
+  // row >> 10, first nearest z) and the clock tests
+  if (section({"animalBleeds"})) {
+    const Bleed b = startBleedAt(4, 1000, 2000, 7);
+    const bool start = CK(b.animal == 4) && CK(b.next == 3000) && CK(b.end == 901000) && CK(b.point == 7) &&
+                       CK(kBleedMs == 900000);
+    const bool clock = CK(!bleedDue(b, 3000)) && CK(bleedDue(b, 3001)) && CK(!bleedOver(b, 901000)) && CK(bleedOver(b, 901001));
+    const std::vector<std::array<int, 3>> pts = {{0, 0, -300}, {50, 0, 100}, {-50, 0, 100}, {0, 0, 500}};
+    const bool point = CK(bleedPoint({0, 0, 1}, {0, 0, 120}, pts) == 1) &&    // 100 first of the two
+                       CK(bleedPoint({0, 0, 1}, {900, 0, -250}, pts) == 0) && // the side does not count
+                       CK(bleedPoint({0, 0, 1}, {0, 0, 300}, pts) == 1) &&    // a tie (200 to 100 and 500): the first
+                       CK(bleedPoint({1, 0, 0}, {480, 0, 0}, pts) == 3) &&    // along x
+                       CK(bleedPoint({0, 0, -1}, {0, 0, 280}, pts) == 0) &&   // backwards
+                       CK(bleedPoint({0.5f, 0, 0}, {1000, 0, 0}, pts) == 3) &&  // 512 * 1000 >> 10 = 500
+                       CK(bleedPoint({0, 0, 1}, {0, 0, -1}, pts) == 1) && CK(bleedPoint({0, 0, 1}, {0, 0, 0}, {}) == -1) &&
+                       CK(bleedPoint({0, 1, 0}, {0, 480, 0}, pts) == 3) &&    // along y
+                       CK(bleedPoint({0, 0, 0.5f}, {0, 0, -1}, {{0, 0, 0}, {0, 0, -1}}) == 1);  // -512 >> 10 = -1
+    const bool valid = CK(bleedPointValid(0, 1)) && CK(!bleedPointValid(1, 1)) && CK(!bleedPointValid(-1, 5)) &&
+                       CK(!bleedPointValid(0, 0)) && CK(bleedPointValid(4, 5));
+    animalBleedsOk = start && clock && point && valid;
+  }
+  if (section({"viewCameras"})) {
+    OrbitCamera o;
+    const bool start = o.yaw == 0 && o.pitch == 0x37 && o.dist == 2000;
+    o.setKey(0, true);
+    o.setKey(6, true);
+    o.setKey(-1, true);
+    for (int i = 0; i < 50; ++i) o.step(20, 500);
+    const int yaw1 = o.yaw;
+    o.setKey(0, false);
+    o.setKey(3, true);
+    for (int i = 0; i < 300; ++i) o.step(20, 500);
+    const int far = o.dist;
+    o.setKey(3, false);
+    o.setKey(2, true);
+    for (int i = 0; i < 300; ++i) o.step(20, 500);
+    const int nearD = o.dist;
+    o.setKey(2, false);
+    o.setKey(4, true);
+    for (int i = 0; i < 200; ++i) o.step(20, 500);
+    const int pitchWrap = o.pitch;
+    o.setKey(4, false);
+    o.setKey(5, true);
+    for (int i = 0; i < 20; ++i) o.step(20, 500);
+    const int pitchDown = o.pitch;
+    o.setKey(5, false);
+    o.setKey(0, true);
+    for (int i = 0; i < 160; ++i) o.step(20, 500);
+    const int yawWrap = o.yaw;
+    const bool orbit = start && yaw1 == -250 && far == 20000 && nearD == 500 * 14 / 10 && pitchWrap == 0x37 + 1000 - 0x400 &&
+                       pitchDown == pitchWrap - 100 && yawWrap == -250 - 800 + 0x400;
+    PhotoView p;
+    Player::Camera c;  // rows forward (0, 0, 1024), up (0, 1024, 0), side (1024, 0, 0)
+    p.reset(&c);
+    double t = 1000;
+    p.key(PhotoView::PhotoRight, t);
+    const bool firstNoTurn = p.f[0] == c.f[0] && p.f[1] == c.f[1] && p.f[2] == c.f[2] && p.lastMs == 1000;
+    for (int i = 0; i < 49; ++i) { t += 20; p.key(PhotoView::PhotoRight, t); }
+    const double right = std::atan2(double(p.f[0]), double(p.f[2]));
+    p.reset(&c);
+    const bool cleared = p.lastMs == 0 && p.f[0] == 0 && p.f[2] == 1024;
+    for (int i = 0; i < 50; ++i) { p.key(PhotoView::PhotoLeft, t); t += 20; }
+    const double left = std::atan2(double(p.f[0]), double(p.f[2]));
+    p.reset(&c);
+    for (int i = 0; i < 10; ++i) { p.key(PhotoView::PhotoUp, t); t += 20; }
+    const double up = std::asin(p.f[1] / 1024.0);
+    const int dot = p.f[0] * p.u[0] + p.f[1] * p.u[1] + p.f[2] * p.u[2];
+    const int f1 = p.f[1];
+    p.reset(nullptr);  // no valid camera: the rows stay, only the key time is cleared
+    const bool keep = p.f[1] == f1 && p.lastMs == 0;
+    p.key(PhotoView::PhotoDown, 0);
+    const bool timeOne = p.lastMs == 1;
+    p.otherKey();
+    const bool photo = firstNoTurn && right > 0.85 && right < 0.96 && cleared && left < -0.83 && left > -0.96 && up > 0.13 &&
+                       up < 0.18 && std::abs(dot) < 1024 * 8 && keep && timeOne && p.lastMs == 0;
+    viewCamerasOk = CK(orbit) && CK(photo);
+    std::printf("view cameras: orbit yaw %d, distance %d/%d, pitch %d/%d, yaw wrap %d; photo right %.3f left %.3f up %.3f\n",
+                yaw1, far, nearD, pitchWrap, pitchDown, yawWrap, right, left, up);
   }
   // Depth / surface damage (FUN_004bc140 / FUN_004bf5d0 / FUN_004bf650 / FUN_004bb100): rates per depth; the SARAC
   // cannot rise above sea + 29500; at the surface 6 damage every 30 ticks (rate 200 per tick > 6000); session gap

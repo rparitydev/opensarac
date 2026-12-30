@@ -1,5 +1,6 @@
 #include "server/config.h"
 
+#include "core/parse_number.h"
 #include "net/auth.h"
 
 #include <algorithm>
@@ -27,13 +28,9 @@ std::string lower(std::string s) {
 }
 
 bool toInt(const std::string& v, long lo, long hi, long& out) {
-  try {
-    size_t n = 0;
-    out = std::stol(v, &n);
-    return n == v.size() && out >= lo && out <= hi;
-  } catch (...) {
-    return false;
-  }
+  const std::optional<long long> value = parseInteger(v, lo, hi);
+  if (value) out = static_cast<long>(*value);
+  return value.has_value();
 }
 
 }  // namespace
@@ -66,10 +63,10 @@ bool parseConfig(const std::string& text, Config& cfg, std::string* err) {
     else if (key == "database") cfg.database = val;
     else if (key == "gamedir") cfg.gameDir = val;
     else if (key == "economydir") cfg.economyDir = val;
-    else if (key == "economysaveseconds") cfg.economySaveSeconds = std::max(1, std::atoi(val.c_str()));
+    else if (key == "economysaveseconds") { if (!num(1, 86400, cfg.economySaveSeconds)) return false; }
     else if (key == "reportdir") cfg.reportDir = val;
     else if (key == "downloadurl") cfg.downloadUrl = val;
-    else if (key == "minesaveseconds") cfg.mineSaveSeconds = std::max(1, std::atoi(val.c_str()));
+    else if (key == "minesaveseconds") { if (!num(1, 86400, cfg.mineSaveSeconds)) return false; }
     else if (key == "gamemode") { if (!num(0, 255, cfg.gameMode)) return false; }
     else if (key == "maxplayers") { if (!num(1, 4000, cfg.maxPlayers)) return false; }
     else if (key == "maxcombatplayers") { if (!num(1, 4000, cfg.maxCombatPlayers)) return false; }

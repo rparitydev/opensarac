@@ -64,7 +64,7 @@ class OnlineSession {
     if (netC) netC->send(msg, net::Delivery::Reliable);
   }
 
-  // I27: the login note for a refused version (RejectReason::Version text of the server)
+  // A306: the login note for a refused version (RejectReason::Version text of the server)
   static std::vector<FrontEnd::NoteLine> versionNote(const std::string& rejectText, int ownProtocol = net::kProtocolVersion,
                                                      const std::string& ownProgram = OPENSARAC_VERSION);
 
@@ -85,7 +85,7 @@ class OnlineSession {
 
   // --- shared with the program's frame (city exit, docking, refinery key) ---
   // A266: leaving a city online waits for the SARACs at its gates (0x3D -> 0x3E / 0x3F, DAT_005c6014); asked: the
-  // request of this exit went out (one per exit, F32)
+  // request of this exit went out (one per exit)
   struct CityLeave {
     bool waiting = false, asked = false;
     int city = -1, sel = 0;
@@ -93,7 +93,7 @@ class OnlineSession {
     std::vector<sarac::Vec3> saracs;
   };
   CityLeave cityLeave;
-  int lostCount() const { return lostCount_; }  // connections that broke while playing (F6)
+  int lostCount() const { return lostCount_; }  // connections that broke while playing (A308)
   int cityRequests() const { return cityRequests_; }  // 0x3D sent (tests)
   // **assumption** A266: the original waits for 0x3F without a limit (Main FUN_00471f70); OpenSARAC gives up after
   // this long (the server may refuse a request) and then picks like offline: a random gate of all

@@ -120,6 +120,7 @@ void blitCentered(Framebuffer& fb, const Image& img) {
 
 // ---- headless screenshot ----
 int App::shot() {
+  g_worldClockStart = 0;  // reproducible pictures: the animals' path clock starts at 0 as in the self test
   if (!shotAsset.empty()) {
     auto d = vfs->read(images[cur]);
     auto img = d ? decodeImage(images[cur], *d) : std::nullopt;
@@ -314,7 +315,7 @@ int App::shot() {
     if (shotState == "login-wrong") {
       front.netProgress(FrontEnd::NetStep::LoginFailed);
       front.setLoginNote("login.wrong");
-    } else if (shotState == "login-update" || shotState == "login-older") {  // I27: a server of another version
+    } else if (shotState == "login-update" || shotState == "login-older") {  // A306: a server of another version
       const int other = shotState == "login-update" ? sarac::net::kProtocolVersion + 1 : sarac::net::kProtocolVersion - 1;
       const std::string text = sarac::net::versionRejectText(other, shotState == "login-update" ? "9.9.9" : "1.0.0",
                                                              OPENSARAC_RELEASES_URL);

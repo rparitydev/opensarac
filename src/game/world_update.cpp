@@ -33,10 +33,7 @@
 namespace sarac {
 using namespace world_detail;
 
-void World::playAt(Sfx s, const Vec3& at, float volume) {  // FUN_00459590: object sound at its position
-  const float p[3] = {at.x, at.y, at.z};
-  mixer_->play3d(s, p, volume);
-}
+void World::playAt(Sfx s, const Vec3& at, float volume) { ctx_.playAt(s, at, volume); }  // FUN_00459590
 
 int World::playOwn(Sfx s, float volume) {
   if (!mixer_) return 0;
@@ -193,11 +190,11 @@ void World::setCameraBasis(const int fi[3], const int ui[3]) {
 void World::updateCamera() {
   if (view_ == View::Seraphim) return;
   if (view_ == View::Photo) {
-    if (player_ && photoCam_ >= 0 && photoCam_ < int(player_->cameras.size())) {
-      const Player::Camera& c = player_->cameras[size_t(photoCam_)];
+    if (player_ && photo_.cam >= 0 && photo_.cam < int(player_->cameras.size())) {
+      const Player::Camera& c = player_->cameras[size_t(photo_.cam)];
       cam_.pos = {c.x, c.y, c.z};
       // the view rows -> our camera angles (Rasterizer::toCamera: forward (sy cp, sp, cy cp), up' = up0 cr - right0 sr)
-      setCameraBasis(photoF_, photoU_);
+      setCameraBasis(photo_.f, photo_.u);
       return;
     }
     view_ = View::Cockpit;
@@ -207,8 +204,8 @@ void World::updateCamera() {
   if (view_ == View::External) {  // F4 orbit camera (FUN_00456d00): heading + yaw offset, pitch, distance
     (void)fx; (void)fy; (void)fz;
     const float k = 6.2831853f / 1024.0f;
-    const float yaw = sub_.yaw + float(orbitYaw_) * k, pitch = float(orbitPitch_) * k;
-    const float d = float(orbitDist_);
+    const float yaw = sub_.yaw + float(orbit_.yaw) * k, pitch = float(orbit_.pitch) * k;
+    const float d = float(orbit_.dist);
     const float dx = std::sin(yaw) * std::cos(pitch), dz = std::cos(yaw) * std::cos(pitch), dy = -std::sin(pitch);
     cam_.pos = {sub_.pos.x - dx * d, sub_.pos.y - dy * d, sub_.pos.z - dz * d};
     // (FUN_00456d00 does not query the terrain: the camera may go below the ground like in the original)
@@ -239,10 +236,7 @@ void World::updateCamera() {
   }
 }
 
-float World::groundHeight(float x, float z) const {
-  // Terrain::heightAt() works in "cell space" (x = cx*cell, z = cz*cell)
-  return terrain_->heightAt(worldToCellX(x) * terrain_->cellSize, worldToCellZ(z) * terrain_->cellSize);
-}
+float World::groundHeight(float x, float z) const { return ctx_.ground(x, z); }
 
 const World::Model* World::model(const std::string& file) {
   auto it = models_.find(file);
@@ -362,7 +356,7 @@ uint16_t World::textureAverage(const std::string& objDir, const std::string& tex
 }
 
 void World::placeAtCity(int i) {
-  particlesReset_ = true;  // placement = FUN_005321a0 (see undock)
+  ambient_.reset = true;  // placement = FUN_005321a0 (see undock)
   if (!terrain_ || cities_.empty()) return;
   const City& c = cities_[size_t(std::clamp(i, 0, int(cities_.size()) - 1))];
   setPose(c.cellX + c.cellDX * 0.5f, c.cellZ + 14.0f, 6000, 0, -12);  // south of the city, looking north (+z)
@@ -400,7 +394,7 @@ void World::setShipClass(int index) {
 
 void World::setPose(float cx, float cz, float h, float yawDeg, float pitchDeg) {
   if (!terrain_) return;
-  particlesReset_ = true;  // a placement (FUN_005321a0)
+  ambient_.reset = true;  // a placement (FUN_005321a0)
   sub_.pos.x = cellToWorldX(cx);
   sub_.pos.z = cellToWorldZ(cz);
   sub_.pos.y = groundHeight(sub_.pos.x, sub_.pos.z) + h;
@@ -415,8 +409,8 @@ void World::releaseInputs() {
   // **assumption** (A189, own addition): the original polls the keyboard every frame (DirectInput) and FUN_0043eb80 only
   // clears the target lock; here the key-up would go to the screen and the key would stay held
   for (int a = 0; a < int(SubAction::Count); ++a) sub_.setAction(SubAction(a), false);
-  harvestHeld_ = 0;
-  for (bool& b : beamMoveHeld_) b = false;
+  harvest_.held = 0;
+  for (bool& b : beam_.moveHeld) b = false;
 }
 
 void World::backgroundTick(float elapsed) {
@@ -435,15 +429,9 @@ void World::update(float dt) {
   if (!terrain_) return;
   clockMs_ += double(dt) * 1000.0;
   radio_.expire(int64_t(clockMs_));  // FUN_0041ca70
-  if (harvestHeld_ != 0) {  // Ernte row keys held: step every 201 ms
-    harvestHoldMs_ += dt * 1000.0f;
-    if (harvestHoldMs_ >= 201) {
-      harvestHoldMs_ = 0;
-      if (cockpitMode_ == 5) harvestStep(harvestHeld_);
-    }
-  }
+  if (harvest_.hold(dt * 1000.0f) && cockpitMode_ == 5) harvestStep(harvest_.held);  // Ernte row keys: every 201 ms
   for (int k = 0; k < 4; ++k)
-    if (beamMoveHeld_[k]) beamMove(k, int(std::lround(dt * 1000.0f)));
+    if (beam_.moveHeld[k]) beamMove(k, int(std::lround(dt * 1000.0f)));
   CollisionEnv env;
   env.ground = [this](float x, float z) { return groundHeight(x, z); };
   env.groundNormal = [this](float x, float z) {
@@ -506,13 +494,18 @@ void World::update(float dt) {
     }
   }
   if (ship_ && !destroyed() && !combat_) {  // life support (FUN_004b66a0 -> FUN_00415f30), docs/gameplay/05_life_support.md
-    life_.update(*ship_, sub_.shipClass(), lifeInput(), dt);
-    for (float t = 0; t < dt - 1e-6f; t += 0.02f) ship_->leakTick();  // FUN_0042c980 / FUN_0042ccc0 per 20-ms tick
+    // each 20 ms player tick: consumption (FUN_004b65d0), then the leaks of damaged tanks (FUN_00415f30 ->
+    // FUN_0042c980 / FUN_0042ccc0)
+    const LifeSupport::Input lifeIn = lifeInput();
+    for (int ticks = life_.dueTicks(dt); ticks > 0; --ticks) {
+      life_.tick(*ship_, sub_.shipClass(), lifeIn);
+      ship_->leakTick();
+    }
     if (life_.outOfEnergy(*ship_)) {
       // FUN_004b66a0 0x4b7205..: +0x380 == 0 -> text 200 once per failure (+0x288, FUN_0043a880(1, 3000, ..)),
       // autopilot off without message (FUN_004c3ec0(0)), engines off (FUN_004be4e0(0)); leveling and sinking with
       // half range while vtable +0x3C < -300 in Submarine::tick
-      if (!energyOutShown_) { message_ = catalog_.text(200); nextMessageMs_ = 3000; }
+      if (!energyOutShown_) { msg_.text = catalog_.text(200); msg_.nextMs = 3000; }
       energyOutShown_ = true;
       if (autopilot_) autopilotOff(0);
       if (!silentRunning_) allStop();  // FUN_004be4e0(0) only without silent running (in_ECX[0x9c] == 0)
@@ -538,33 +531,33 @@ void World::update(float dt) {
   hitAnimal_ = -1;
   playerDockTick(dt);  // FUN_004b66a0 0x4b6e22..: docked to / asking another player -> the tick ends before the movement
   towTick(dt);         // FUN_004b66a0 0x4b6914..: the tower's checks; the others' towed SARACs follow their towers
-  if (pdState_ == 0) sub_.update(dt, env);
-  if (towedBy_ && pdState_ == 0) {
+  if (pd_.state == 0) sub_.update(dt, env);
+  if (tow_.towedBy && pd_.state == 0) {
     // FUN_004b66a0 with +0x1BC: a throttle set (+0x15C) unhooks (vtable +0x68); otherwise FUN_0051eb30 instead of the
     // own movement - pulled up to the tower, then hanging 400 below it with its rows and velocity -, the terrain lift
     // (vtable +0x38) and no collision damage. **assumption** A223: the tower's proxy gone -> unhooked.
     Vec3 tp, tv;
     float ty, tpitch, tr;
-    if (sub_.throttlePercent() != 0 || !towerPose(towedBy_, tp, ty, tpitch, tr, tv)) {
+    if (sub_.throttlePercent() != 0 || !towerPose(tow_.towedBy, tp, ty, tpitch, tr, tv)) {
       towUnhookSelf();
     } else {
       sub_.takeHits();
       ramContacts_.clear();
-      if (towFollowStep(ownFollow_, tp, ty, tpitch, tr, int(std::lround(dt * 1000.0f)))) {
-        towAttached_ = true;
-        message_ = catalog_.text(120) + "\n" + catalog_.text(121);  // "Schleppvorrichtung" / "eingeklinkt"
-        nextMessageMs_ = 3000;
+      if (towFollowStep(tow_.own, tp, ty, tpitch, tr, int(std::lround(dt * 1000.0f)))) {
+        tow_.attached = true;
+        msg_.text = catalog_.text(120) + "\n" + catalog_.text(121);  // "Schleppvorrichtung" / "eingeklinkt"
+        msg_.nextMs = 3000;
       }
-      sub_.towPose(ownFollow_.pos, ownFollow_.yaw, ownFollow_.pitch, ownFollow_.roll, ownFollow_.attached ? tv : Vec3{});
+      sub_.towPose(tow_.own.pos, tow_.own.yaw, tow_.own.pitch, tow_.own.roll, tow_.own.attached ? tv : Vec3{});
       // vtable +0x38 (asm 0x4b7049..0x4b706f): a lift raises the own SARAC and the tower's proxy (+0x1BC +0x78) by the
       // same amount (A223); the proxy keeps it until its next report (RemoteSubs::lift via takeProxyLifts)
       const int lift = sub_.groundGap(env);
       if (lift > 0) {
         sub_.pos.y += float(lift);
         for (RemoteSubs::View& v : remote_)
-          if (v.station == towedBy_) {
+          if (v.station == tow_.towedBy) {
             v.pos.y += float(lift);
-            proxyLifts_.push_back({towedBy_, lift});
+            proxyLifts_.push_back({tow_.towedBy, lift});
           }
       }
     }
@@ -577,8 +570,8 @@ void World::update(float dt) {
   }
   if (sub_.silentRefused) {  // FUN_004bdca0: "Dein SARAC ist" / "auf Schleichfahrt" (3000 ms)
     sub_.silentRefused = false;
-    message_ = catalog_.text(118) + "\n" + catalog_.text(125);
-    nextMessageMs_ = 3000;
+    msg_.text = catalog_.text(118) + "\n" + catalog_.text(125);
+    msg_.nextMs = 3000;
   }
   if (sub_.blocked) animalCollision();
   else hitAnimal_ = -1;
@@ -622,15 +615,15 @@ void World::update(float dt) {
       if (autopilot_) autopilotOff(0);
       for (int a = 0; a < int(SubAction::Count); ++a) sub_.setAction(SubAction(a), false);
       allStop();  // asm 0x4b69e8: DAT_00643be4 = 0, FUN_004be4e0(0), DAT_00643be4 = 1 (lights 3, silent running off)
-      if (dormantMsgMs_ <= 0) { message_ = catalog_.text(232); nextMessageMs_ = 1000; nextMessageSilent_ = true; dormantMsgMs_ = 1000; }
+      if (dormantMsgMs_ <= 0) { msg_.text = catalog_.text(232); msg_.nextMs = 1000; msg_.nextSilent = true; dormantMsgMs_ = 1000; }
     } else {
       dormantMs_ += dt * 1000.0f;
       for (int a = 0; a < int(SubAction::Count); ++a) sub_.setAction(SubAction(a), false);
       sub_.halt();  // FUN_004bc9f0
       if (dormantMs_ < 10000 && dormantMsgMs_ <= 0) {
-        message_ = catalog_.text(232) + " " + std::to_string(std::max(0, (10000 - int(dormantMs_)) / 1000));
-        nextMessageMs_ = 1000;
-        nextMessageSilent_ = true;  // FUN_0043a880(1, 1000, 232, "%d", 0, 0, 0, 1, 1)
+        msg_.text = catalog_.text(232) + " " + std::to_string(std::max(0, (10000 - int(dormantMs_)) / 1000));
+        msg_.nextMs = 1000;
+        msg_.nextSilent = true;  // FUN_0043a880(1, 1000, 232, "%d", 0, 0, 0, 1, 1)
         dormantMsgMs_ = 1000;
       }
     }
@@ -785,32 +778,8 @@ void World::drawTerrain() {
   }
 }
 
-const BiAnim* World::anim(const std::string& path) {
-  if (auto it = anims_.find(path); it != anims_.end()) return it->second.get();
-  auto a = loadBi(vfs_, path);
-  auto& slot = anims_[path];
-  if (a) slot = std::make_unique<BiAnim>(std::move(*a));
-  return slot.get();
-}
-
 World::Effect* World::spawnEffect(const std::string& bi, const Vec3& pos, int frameMs, int size, bool fixedFile) {
-  const std::string file = !fixedFile && !gfx_.explosions && bi == "OBJECT\\EXPL\\EXPL.BI" ? "OBJECT\\EXPL\\LOWEXPL.BI" : bi;
-  const BiAnim* a = anim(file);
-  if (!a) return nullptr;
-  effects_.push_back({a, pos, std::max(1, frameMs), size, 0});
-  Effect& e = effects_.back();
-  e.light = file.find("EXPL.BI") != std::string::npos;  // EXPL / LOWEXPL / BLEXPL (FUN_0052b1f0 param_4 = 1)
-  // bitmap operation (FUN_0052b1f0 param_6 at every call site): lighten for expl / blexpl, copy for lowexpl and
-  // cloud, darken for blood (FUN_0052c5f0 callers 0x47ff81 / 0x5436ab)
-  e.op = file.find("LOWEXPL") != std::string::npos ? 0 : e.light ? 1 : file.find("BLOOD") != std::string::npos ? 2 : 0;
-  if (file.find("CLOUD") != std::string::npos || file.find("BLOOD") != std::string::npos) e.emit = Effect::Emit::None;
-  if (file.find("CLOUD") != std::string::npos) {
-    e.cloudClass = true;
-    // FUN_0052c060: rising cloud, +0xA0 = 2500 at every caller, +0xA8 = 2500 * 20 / (frames * frame time)
-    e.maxSpeed = 2500;
-    e.inc = (2500 * 20) / std::max(1, int(a->frames.size()) * e.frameMs);
-  }
-  return &e;
+  return sprites_.spawn(bi, pos, frameMs, size, fixedFile, gfx_.explosions);
 }
 
 void World::drawEffects() {
@@ -818,12 +787,12 @@ void World::drawEffects() {
   // bitmap facet (FUN_00446d70 -> FUN_00446e10) with the sprite's operation: 1 lighten (FUN_00573aa6) / 2 darken
   // (FUN_005740fa) on the raw texels without fog, 0 a keyed copy with fog, as a light facet for light sprites
   // (FUN_0052b400: colour RGB(0, 0, 255) & DAT_00620370 -> second fog step, no darkness)
-  for (const Effect& e : effects_) {
+  for (const Effect& e : sprites_.list) {
     if (!e.visible) continue;
     rast_.setBlend(e.op == 1 ? Rasterizer::Blend::Lighten : e.op == 2 ? Rasterizer::Blend::Darken
                                                               : Rasterizer::Blend::Opaque);
     rast_.setLit(e.op == 0 && e.light);
-    const int frame = std::min(int(e.anim->frames.size()) - 1, int(e.t * 1000.0f) / e.frameMs);
+    const int frame = std::min(int(e.anim->frames.size()) - 1, e.ageMs / e.frameMs);
     const Image& img = e.anim->frames[size_t(frame)];
     const float h = float(e.size > 0 ? e.size : e.anim->size) * 0.5f;
     const Vec3 c = rast_.toCamera(e.pos);
@@ -858,18 +827,6 @@ int World::debugFlick(const std::string& file, int* frames, int* ms, int* distin
       }
     }
   return n;
-}
-
-bool World::flightStep(Vec3& pos, const Vec3& target, int speed, int arrive) {
-  int n[3] = {int(std::lround(target.x - pos.x)), int(std::lround(target.y - pos.y)), int(std::lround(target.z - pos.z))};
-  fx::norm1024(n);
-  for (int k = 0; k < 3; ++k) {
-    const int t = n[k] * speed / 1000 * 20;
-    const int s = (t + ((t >> 31) & 0x3FF)) >> 10;
-    (k == 0 ? pos.x : k == 1 ? pos.y : pos.z) += float(s);
-  }
-  const Vec3 r = target - pos;
-  return std::sqrt(r.x * r.x + r.y * r.y + r.z * r.z) > float(arrive);
 }
 
 std::array<int, 3> World::launchHeading() const {
@@ -936,7 +893,7 @@ std::vector<World::LightCone> World::makeCones(int mask, const std::string& file
 
 void World::queueCones(const Instance& carrier, const std::vector<LightCone>& cones, bool own) {
   const bool outside = view_ == View::External || view_ == View::Seraphim || view_ == View::Photo;
-  if (own && (!outside || sonarRelief_)) return;  // FUN_0051e340: inside views / player +0x27C
+  if (own && (!outside || sonar_.relief)) return;  // FUN_0051e340: inside views / player +0x27C
   if (!own && !moverCones_) return;  // DAT_005dadc0 = 0 (Strg Alt F2): the movers' cones are out of the scene
   const int carrierMask = carrier.lightMask;      // carrier +0x150
   const Vec3 o = rast_.toCamera(cam_.pos);         // view direction in world space = camera-space z of the axes

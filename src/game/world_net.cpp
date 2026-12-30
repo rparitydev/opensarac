@@ -1,6 +1,7 @@
 // World (game/world.h), online: own reports, weapon copies, rams, docking, hits and other submarines.
 #include "game/world.h"
 #include "game/world_internal.h"
+#include "game/blast_rules.h"
 
 #include "core/own_texts.h"
 #include "game/weapon_rules.h"
@@ -52,7 +53,7 @@ RemoteReport World::ownReport() const {
   r.silent = silentRunning_;                 // v48: the server computes the noise (sensor_rules.h)
   r.relief = reliefActive();
   r.autopilot = autopilot_;                  // v50: the server's crash check
-  r.towedBy = towedBy_;            // byte +0x10 bit 7 and +0x1D: the tower's station (+0x1BC +0x20E)
+  r.towedBy = tow_.towedBy;            // byte +0x10 bit 7 and +0x1D: the tower's station (+0x1BC +0x20E)
   // the other artifact bits (+0x404..+0x41C), the damper (+7 bit 28) and the engines (+0x19C)
   r.sight = artFlags_.sight;
   r.copy = artFlags_.copy;
@@ -80,7 +81,7 @@ RemoteReport World::ownReport() const {
   if (kingpin_.on && kingpin_.netId) {
     KingpinStep k;
     k.id = kingpin_.netId;
-    k.target = towTarget_;
+    k.target = tow_.target;
     k.speed = kingpin_.speed;
     k.dist = kingpin_.dist;
     for (int i = 0; i < 3; ++i) {
@@ -92,135 +93,25 @@ RemoteReport World::ownReport() const {
   return r;
 }
 
-// Copies of foreign weapons (FUN_004a28a0 loop over the stepInfo entries): found by station, type and running number
-// (FUN_00533b60) or created (FUN_00534fa0); position and direction from the entry, the time since the report is caught
-// up with the copy's own ticks (Movers_Tick: now - report time, at most 3000 ms), +0xBC(0) shows it again. A copy missing
-// from a newer report keeps flying (FUN_004a28a0 removes none) until 0x0F (remoteWeaponEnded) or its owner is gone (0x01;
-// OpenSARAC: the owner no longer reports). Own (A215): kCopyLostMs without an entry ends it as well.
-void World::ownerLeft(uint16_t station) {
-  std::erase_if(weaponCopies_, [&](const WeaponCopy& c) {
-    if (c.station != station) return false;
-    explodeCopy(c, c.pos);
-    return true;
-  });
-  std::erase_if(kingpinCopies_, [&](const KingpinCopy& c) { return c.station == station; });
-  weaponNet_.erase(station);
-}
-
-void World::clearRemoteWeapons() {
-  weaponCopies_.clear();
-  kingpinCopies_.clear();
-  weaponNet_.clear();
-}
-
-void World::syncRemoteWeapons(const std::vector<RemoteWeapons>& reports) {
-  // A215: an owner who only stopped reporting (out of sight, 4000 ms without a report - A209) is no 0x01:
-  // his copies fly on until their 0x0F (relayed to every receiver of their entries), and one without entries for
-  // kCopyLostMs ends silently; the explosion belongs to ownerLeft
-  std::erase_if(weaponCopies_, [&](const WeaponCopy& c) { return clockMs_ - c.seenMs > kCopyLostMs; });
-  std::erase_if(kingpinCopies_, [&](const KingpinCopy& c) {
-    return std::none_of(reports.begin(), reports.end(), [&](const RemoteWeapons& r) { return r.station == c.station; });
-  });
-  for (auto it = weaponNet_.begin(); it != weaponNet_.end();)
-    it = std::any_of(reports.begin(), reports.end(), [&](const RemoteWeapons& r) { return r.station == it->first; })
-             ? std::next(it)
-             : weaponNet_.erase(it);
-  for (const RemoteWeapons& r : reports) {
-    auto [nt, fresh] = weaponNet_.try_emplace(r.station, r.netTime);
-    if (!fresh && r.netTime <= nt->second) continue;
-    nt->second = r.netTime;
-    for (const WeaponStep& s : r.steps) {
-      auto c = std::find_if(weaponCopies_.begin(), weaponCopies_.end(), [&](const WeaponCopy& w) {
-        return w.station == r.station && w.type == s.type && w.id == s.id;
-      });
-      if (c == weaponCopies_.end()) {
-        WeaponCopy w;
-        w.station = r.station;
-        w.type = s.type;
-        w.id = s.id;
-        // FUN_00534fa0: torpedo.ob (1, 0x13), heavy.ob (2), harpoon.ob (3), packnet.ob (0x0E), net.ob (0x0F)
-        w.model = model(s.type == 2 ? "object\\weapon\\heavtorp\\heavy.ob"
-                        : s.type == 3 ? "object\\weapon\\harpoon\\harpoon.ob"
-                        : s.type == 0x0E ? "object\\weapon\\net\\packnet.ob"
-                        : s.type == 0x0F ? "object\\weapon\\net\\net.ob"
-                                         : "object\\weapon\\torpedo\\torpedo.ob");
-        for (const LaunchMark& lm : launchMarks_)
-          if (lm.station == w.station && lm.type == w.type && lm.id == w.id) {
-            w.launched = true;
-            w.aimed = lm.aimed;
-            w.stealth = lm.stealth;
-          }
-        // A215: the package copy FUN_0052a0e0 starts with +0x154 = 0 (FUN_00525b40) and +0x158 = 2000;
-        // FUN_004a28a0 never sets its speed, so the reported values do not reach it
-        if (w.type == 0x0E) {
-          w.speed = 0;
-          w.maxSpeed = kPackageCopyMaxSpeed;
-        }
-        weaponCopies_.push_back(w);
-        c = weaponCopies_.end() - 1;
-      }
-      c->pos = s.pos;
-      c->dir = s.dir;
-      c->roll = s.roll;  // the side row +0x98 of the entry (FUN_004a28a0)
-      if (c->type != 0x0E) {
-        c->speed = s.speed;
-        c->maxSpeed = s.maxSpeed;
-      }
-      c->hidden = false;
-      c->seenMs = clockMs_;
-      bool alive = true;
-      for (int ms = std::min(r.ageMs, 3000); alive && ms >= 20; ms -= 20) alive = weaponCopyTick(*c);
-      if (!alive) weaponCopies_.erase(c);
+WeaponCopies::Hooks World::copyHooks() {
+  WeaponCopies::Hooks h;
+  h.model = [this](const std::string& file) { return model(file); };
+  h.kingpinMoves = [this]() {
+    if (!kingpinModel_) kingpinModel_ = model("object\\weapon\\kingpin\\kingpin.ob");
+    return newMoves(kingpinModel_);
+  };
+  h.touches = [this](const WeaponCopy& c) { return weaponCopyTouches(c); };
+  h.bubble = [this](const Vec3& at) {
+    if (Effect* e = spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", at, 200, 70)) {
+      e->maxSpeed = 500;
+      e->inc = (500 * 20) / std::max(1, int(e->anim->frames.size()) * 200);
     }
-    // entry 0xFF (FUN_004a28a0 at 0x4a2a28): the copy of the owner's kingpin found (FUN_00533b60(0x4E29)) or made
-    // (FUN_00529030 with the distance); speed, distance, rows +0x80 / +0x98 (+0x8C = their cross product, FUN_00553370),
-    // tow target +0x230, then placed (FUN_005290e0)
-    auto kc = std::find_if(kingpinCopies_.begin(), kingpinCopies_.end(),
-                           [&](const KingpinCopy& k) { return k.station == r.station; });
-    if (!r.kingpin) {
-      if (kc != kingpinCopies_.end()) kingpinCopies_.erase(kc);
-      continue;
-    }
-    if (kc == kingpinCopies_.end() || kc->id != r.kingpin->id) {
-      if (kc != kingpinCopies_.end()) kingpinCopies_.erase(kc);
-      if (!kingpinModel_) kingpinModel_ = model("object\\weapon\\kingpin\\kingpin.ob");
-      KingpinCopy k;
-      k.station = r.station;
-      k.moves = newMoves(kingpinModel_);
-      kingpinCopies_.push_back(k);
-      kc = kingpinCopies_.end() - 1;
-    }
-    const KingpinStep& ks = *r.kingpin;
-    kc->id = ks.id;
-    kc->target = ks.target;
-    kc->speed = ks.speed;
-    kc->dist = ks.dist;
-    for (int i = 0; i < 3; ++i) {
-      kc->fwd[i] = ks.fwd[i];
-      kc->side[i] = ks.side[i];
-    }
-    crossNormalized(kc->fwd, kc->side, kc->up);
-    for (int ms = std::min(r.ageMs, 3000); ms >= 20; ms -= 20) kingpinCopyTick(*kc);
-    kingpinCopyPlace(*kc);
-  }
-}
-
-// FUN_00553370: n(a x b), 1024 long
-void World::crossNormalized(const int a[3], const int b[3], int out[3]) {
-  const double c[3] = {double(a[1]) * b[2] - double(a[2]) * b[1], double(a[2]) * b[0] - double(a[0]) * b[2],
-                       double(a[0]) * b[1] - double(a[1]) * b[0]};
-  const double l = std::sqrt(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
-  for (int i = 0; i < 3; ++i) out[i] = l > 0 ? int(std::lround(c[i] * 1024 / l)) : 0;
-}
-
-// FUN_00529330 without a tow target: speed +-5 (DAT_005daddc) up to +-1000 (+0x158, the sign kept), distance += mean
-// speed * 20 / 1000, then placed. The original never removes a copy here (the owner's report does).
-void World::kingpinCopyTick(KingpinCopy& k) {
-  if (k.target) return;  // hanging at the tow target: placed only
-  const int v = k.speed;
-  if (v > 0 && v < 1000) k.speed = std::min(1000, v + 5);
-  else if (v < 0 && v > -1000) k.speed = std::max(-1000, v - 5);
-  k.dist += ((k.speed + v) / 2) * 20 / 1000;
+  };
+  h.explosion = [this](int type, const Vec3& at) {
+    spawnEffect(type == 0x13 ? "OBJECT\\EXPL\\BLEXPL.BI" : "OBJECT\\EXPL\\EXPL.BI", at);
+  };
+  h.placeKingpin = [this](KingpinCopy& k) { kingpinCopyPlace(k); };
+  return h;
 }
 
 // FUN_005290e0: position = owner - up * distance >> 10. With a tow target (FUN_00529330): on top of the target (its up
@@ -271,120 +162,6 @@ void World::kingpinCopyPlace(KingpinCopy& k) {
     for (int i = 0; i < 3; ++i) (&k.pos.x)[i] = float(o[i] - ((k.up[i] * k.dist) >> 10));
   if (k.moves && kingpinModel_)
     k.moves->set(kingpinModel_->ob, 1, k.dist - kingpinModel_->ob.maxY - 200, 0, 0, uint32_t(clockMs_));
-}
-
-// FUN_0052a550 (20 ms, asm checked with the decompile): without the owner's proxy (DAT_00641808[station - 1]) nothing;
-// first tick: +0x234 = |net - (owner + forward * 500 >> 10 - up * 100 >> 10)|; phase 0: 500 ms, then the rings unfold
-// (phase 1, t = 0); phase 1: t += 20, after 4000 ms phase 2; phase 2: speed += 40 up to 1000, distance -= speed * 20 /
-// 1000, below 301 -> 300 and phase 3 (t = 0); phase 3: folding, at 3500 ms phase 4 (radius 0). The same numbers as the
-// own net (updateNet); the copy only shows the net, its place still comes from the owner's reports.
-void World::netCopyPhase(WeaponCopy& c) const {
-  const RemoteSubs::View* o = nullptr;
-  for (const RemoteSubs::View& v : remote_)
-    if (v.station == c.station) o = &v;
-  if (!o) return;
-  if (c.netDist == 0) {
-    int sd[3], up[3], fw[3];
-    subAxesRad(o->yaw, o->pitch, o->roll, sd, up, fw);
-    const double f[3] = {double(int(o->pos.x) + ((fw[0] * 500) >> 10) - ((up[0] * 100) >> 10)),
-                         double(int(o->pos.y) + ((fw[1] * 500) >> 10) - ((up[1] * 100) >> 10)),
-                         double(int(o->pos.z) + ((fw[2] * 500) >> 10) - ((up[2] * 100) >> 10))};
-    c.netDist = int(std::sqrt((c.pos.x - f[0]) * (c.pos.x - f[0]) + (c.pos.y - f[1]) * (c.pos.y - f[1]) +
-                              (c.pos.z - f[2]) * (c.pos.z - f[2])));
-  }
-  switch (c.netPhase) {
-    case 0:
-      if (c.netT == 500) {
-        c.netT = 0;
-        c.netPhase = 1;
-      } else {
-        c.netT += 20;
-      }
-      break;
-    case 1:
-      c.netT += 20;
-      if (c.netT > 4000) c.netPhase = 2;
-      break;
-    case 2:
-      if (c.netSpeed < 1000) c.netSpeed += 40;  // +0x158 = 1000 (FUN_0052a4a0)
-      c.netDist += -c.netSpeed * 20 / 1000;
-      if (c.netDist < 301) {
-        c.netDist = 300;
-        c.netT = 0;
-        c.netPhase = 3;
-      }
-      break;
-    case 3:
-      if (c.netT == 3500) c.netPhase = 4;
-      c.netT += 20;
-      break;
-    default:
-      break;
-  }
-}
-
-// FUN_00529840 (torpedoes 1/2/0x13) and the harpoon FUN_00528e70: speed +10 (harpoon +40, 0x28) per 20 ms tick up to
-// the maximum, moved by the mean speed along +0x80. A contact (Object_CollideObjects FUN_0054a240) with an object other
-// than the owner's proxy (DAT_00641808[station - 1]; +0x228 = 1 from FUN_00528d20) hides it (+0x224 = 1, vtable +0xBC
-// FUN_0052cf80) until the next entry. The ground is no object: the copy flies on until 0x0F. its ten box
-// points (weaponCopyTouches). The torpedo copy's bubble trail (FUN_00529840 after
-// the collision: +0x22C += 20, from 100 ms and not hidden a cloud.bi at pos + dir * (box minZ +0xCC - 100) >> 10, the
-// same FUN_0052c120(.., 200 ms, light 0, rise 500, size 70) as the own torpedo). The package copy FUN_0052a140 has no
-// movement of its own: without the owner's proxy it is gone (return 0); else speed +40 while below +0x158 (no clamp),
-// +0x22C += speed * 20 / 1000 and its place = the owner's front point (pos + forward * 500 >> 10 - up * 100 >> 10) +
-// its direction * +0x22C >> 10 - every tick overwrites the reported place (FUN_004a28a0 sets only +0x74 / the rows).
-bool World::weaponCopyTick(WeaponCopy& c) {
-  if (c.type == 0x0E) {
-    const RemoteSubs::View* o = nullptr;
-    for (const RemoteSubs::View& v : remote_)
-      if (v.station == c.station) o = &v;
-    if (!o) return false;
-    if (c.speed < c.maxSpeed) c.speed += 40;
-    c.pkgDist += c.speed * 20 / 1000;
-    int sd[3], up[3], fw[3];
-    subAxesRad(o->yaw, o->pitch, o->roll, sd, up, fw);
-    const int d[3] = {int(std::lround(c.dir.x * 1024)), int(std::lround(c.dir.y * 1024)),
-                      int(std::lround(c.dir.z * 1024))};
-    const float op[3] = {o->pos.x, o->pos.y, o->pos.z};
-    float q[3];
-    for (int k = 0; k < 3; ++k)
-      q[k] = float(int(op[k]) + ((fw[k] * 500) >> 10) - ((up[k] * 100) >> 10) + ((d[k] * c.pkgDist) >> 10));
-    c.pos = {q[0], q[1], q[2]};
-    return true;
-  }
-  if (c.type == 0x0F) netCopyPhase(c);
-  int v = c.speed;
-  if (c.speed < c.maxSpeed) {
-    c.speed = std::min(c.maxSpeed, c.speed + (c.type == 3 ? 40 : 10));
-    v = (c.speed + v) / 2;
-  }
-  c.pos = c.pos + c.dir * float(v * 20 / 1000);
-  if (!c.hidden && weaponCopyTouches(c)) c.hidden = true;
-  if ((c.type == 1 || c.type == 2 || c.type == 0x13) && (c.bubbleMs += 20) > 99) {
-    if (!c.hidden) {
-      const int back = (c.model ? c.model->ob.minZ : 0) - 100;
-      const int d[3] = {int(std::lround(c.dir.x * 1024)), int(std::lround(c.dir.y * 1024)),
-                        int(std::lround(c.dir.z * 1024))};
-      const Vec3 at{float(int(c.pos.x) + ((d[0] * back) >> 10)), float(int(c.pos.y) + ((d[1] * back) >> 10)),
-                    float(int(c.pos.z) + ((d[2] * back) >> 10))};
-      if (Effect* e = spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", at, 200, 70)) {
-        e->maxSpeed = 500;
-        e->inc = (500 * 20) / std::max(1, int(e->anim->frames.size()) * 200);
-      }
-      ++copyBubbles_;
-    }
-    c.bubbleMs = 0;
-  }
-  return true;
-}
-
-// FUN_00529840 with +0x146 = 0 (0x0F FUN_004a3290 or the owner's 0x01 FUN_004a33c0): expl.bi, blexpl.bi for the shock
-// torpedo (+0x230); harpoon, package and net copies end without one
-void World::explodeCopy(const WeaponCopy& c, const Vec3& at) {
-  if (c.type == 1 || c.type == 2 || c.type == 0x13) {
-    spawnEffect(c.type == 0x13 ? "OBJECT\\EXPL\\BLEXPL.BI" : "OBJECT\\EXPL\\EXPL.BI", at);
-    ++copyExplosions_;
-  }
 }
 
 // FUN_0054a240 for a copy: the solid objects (statics, ground objects, debris, police boats, transport ships - as for
@@ -440,43 +217,6 @@ bool World::weaponCopyTouches(const WeaponCopy& c) {
   return false;
 }
 
-uint8_t World::launcherNetType(int ammoType) {
-  switch (ammoType) {
-    case 2: return 0x13;
-    case 4: return 2;
-    case 6: return 3;
-    default: return 1;
-  }
-}
-
-void World::updateWeaponCopies() {
-  std::erase_if(weaponCopies_, [&](WeaponCopy& c) { return !weaponCopyTick(c); });
-  for (KingpinCopy& k : kingpinCopies_) {
-    kingpinCopyTick(k);
-    kingpinCopyPlace(k);
-  }
-}
-
-// FUN_004a3290: copy found (or made) by type and number, removed, and with +0x146 = 0 its next tick shows the
-// explosion at the reported place: expl.bi (lowexpl.bi without the graphics option), the second torpedo kind blexpl.bi
-// 0xAE received (FUN_004a9040): the shooter's torpedo copy (FUN_00529b90) warns (+0x98) and, aimed at the own station
-// (+0x244), raises the guided-torpedo warning (+0x9C). The copy is not guided at the receiver either (A267):
-// vtable 0x595564 +0x14 FUN_00529de0 holds it at the shooter's proxy for DAT_005dadd0 = 1000 ms (+0x24C), then
-// FUN_00529840 runs it straight on (+10 per tick up to +0x158, FUN_004b07d0) - new places only from the shooter's
-// stepInfo entries, as weaponCopyTick. Own: the copy itself comes from SubState.weapons; a mark waits up to 3000 ms.
-void World::launcherShotFrom(uint16_t station, uint8_t type, uint8_t id, bool atMe, bool stealth) {
-  std::erase_if(launchMarks_, [&](const LaunchMark& m) { return clockMs_ - m.ms > 3000.0; });
-  bool found = false;
-  for (WeaponCopy& c : weaponCopies_)
-    if (c.station == station && c.type == type && c.id == id) {
-      c.launched = true;
-      c.aimed = atMe;
-      c.stealth = stealth;
-      found = true;
-    }
-  if (!found) launchMarks_.push_back({station, type, id, atMe, stealth, clockMs_});
-}
-
 void World::applyDeposit(int kind, uint32_t id, int itemId, const Vec3& pos, int beaconPoints, int beaconHome) {
   if (kind == 1) {
     for (const Carcass& c : carcasses_)
@@ -508,16 +248,6 @@ void World::applyDeposit(int kind, uint32_t id, int itemId, const Vec3& pos, int
   dropFrom(c, {pos.x, pos.y + 100, pos.z}, {0, 0, 1024}, 0, 0, 0, 0, true);
 }
 
-// only the torpedo copies (FUN_00529840: +0x146 = 0 -> FUN_00549140(this, 1), explosion) explode; harpoon
-// (FUN_00528e70), package (FUN_0052a140) and net copies end silently (return 0). The mines near the end point are the
-// server's (A216): it triggers them once when it accepts the end.
-void World::remoteWeaponEnded(uint16_t station, uint8_t type, uint8_t id, const Vec3& pos) {
-  std::erase_if(weaponCopies_, [&](const WeaponCopy& c) { return c.station == station && c.type == type && c.id == id; });
-  WeaponCopy c;
-  c.type = type;
-  explodeCopy(c, pos);
-}
-
 void World::applyServerMines(const std::vector<ServerMine>& list) {
   for (const ServerMine& m : list) serverMines_[m.id] = m;
 }
@@ -533,7 +263,7 @@ void World::serverMineGone(uint32_t id, const Vec3& pos, bool exploded) {
       const Vec3 d = b.pos - pos;
       const float dist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) - policeRadius_;
       if (dist > 1000) continue;
-      policeNet_.push_back({5, b.city + 1, b.n, 0, 0, dist <= 0 ? 0 : dist <= 500 ? 1 : 2, id, b.pos, b.dir});
+      policeNet_.push_back({5, b.city + 1, b.n, 0, 0, blast_rules::bandOf(dist), id, b.pos, b.dir});
     }
   if (mixer_) playAt(Sfx::Blow, pos, 1.0f);
   spawnEffect("OBJECT\\EXPL\\EXPL.BI", pos);
@@ -541,7 +271,7 @@ void World::serverMineGone(uint32_t id, const Vec3& pos, bool exploded) {
 
 void World::drawWeaponCopies() {
   if (kingpinModel_)
-    for (const KingpinCopy& k : kingpinCopies_) {  // the foreign kingpin with its cable, as the own one
+    for (const KingpinCopy& k : weaponCopies_.kingpins) {  // the foreign kingpin with its cable, as the own one
       if (!k.shown) continue;
       Instance in{kingpinModel_, k.pos, 1, 0, 0, 1};
       in.full = true;
@@ -551,7 +281,7 @@ void World::drawWeaponCopies() {
       in.moves = k.moves;
       drawInstance(in);
     }
-  for (const WeaponCopy& c : weaponCopies_) {
+  for (const WeaponCopy& c : weaponCopies_.list) {
     if (c.hidden || !c.model) continue;
     const Vec3 d = c.type == 0x0F ? c.dir * -1.0f : c.dir;  // the open net points back
     Instance in{c.model, c.pos, 1, 0, 0, 1};
@@ -599,7 +329,7 @@ int World::remoteSolidAt(const Vec3& p) {
   for (size_t i = 0; i < remote_.size(); ++i) {
     const RemoteSubs::View& v = remote_[i];
     // **assumption** A223: the towed SARAC and the tower are not obstacles of each other (it hangs 400 below)
-    if (v.station && (v.station == towing_ || v.station == towedBy_)) continue;
+    if (v.station && (v.station == tow_.towing || v.station == tow_.towedBy)) continue;
     const Model* m = remoteModel(v.shipClass);
     if (!m) continue;
     const ObModel& ob = m->ob;
@@ -639,7 +369,7 @@ void World::ownHit(int amount, int part, bool ground, uint16_t shooter) {
   char buf[128];
   std::snprintf(buf, sizeof buf, "%s: Schaden %d - H\xFCllenschaden %d%%", ground ? "Grundber\xFChrung" : "Kollision",
                 amount, ship_ ? ship_->hullPercent() : 0);
-  message_ = buf;
+  msg_.text = buf;
   if (!was && destroyed()) startCapsule(false);
   lastRemoteHit_ = 0;
 }
@@ -673,7 +403,7 @@ void World::processRams() {
     }
     const bool even = c.point < 8 && c.point % 2 == 0;
     bool dock = false;
-    if (!even && other == 0 && face == 1 && dockDevice_ && pdState_ == 0 && v.dockDevice) {
+    if (!even && other == 0 && face == 1 && dockDevice_ && pd_.state == 0 && v.dockDevice) {
       dock = true;
     } else {
       const int own = impactDamage(impact, even ? 2 : 1);
@@ -692,8 +422,8 @@ void World::playerDockStart(size_t idx) {
   if (idx >= remote_.size() || !remote_[idx].dockDevice) return;
   const RemoteSubs::View& v = remote_[idx];
   sub_.halt();
-  pdState_ = 1;
-  pdWaitMs_ = 3000;
+  pd_.state = 1;
+  pd_.waitMs = 3000;
   const int pos[3] = {int(sub_.pos.x), int(sub_.pos.y), int(sub_.pos.z)};
   const std::array<int, 3> otherDc = v.shipClass >= 0 && size_t(v.shipClass) < classes_.size()
                                          ? classes_[size_t(v.shipClass)].dockingCoord
@@ -702,20 +432,20 @@ void World::playerDockStart(size_t idx) {
   m.kind = 0;
   m.station = v.station;
   m.pose = dockPose(pos, sub_.sideRow(), sub_.upRow(), sub_.fwdRow(), sub_.shipClass().dockingCoord, otherDc);
-  dockOut_.push_back(m);
+  pd_.out.push_back(m);
 }
 
 // FUN_004c06e0: undocked - the open dialog closes, 0xB8 to the partner while its proxy exists, +0x290 / +0x294 = 0
 void World::playerUndock() {
-  if (pdPartner_) {
+  if (pd_.partner) {
     for (const RemoteSubs::View& v : remote_)
-      if (v.station == pdPartner_) {
-        dockOut_.push_back({2, pdPartner_, {}});
+      if (v.station == pd_.partner) {
+        pd_.out.push_back({2, pd_.partner, {}});
         break;
       }
   }
-  pdState_ = 0;
-  pdPartner_ = 0;
+  pd_.state = 0;
+  pd_.partner = 0;
   trade_.close();  // event 0x15: the trade dialog closes with the undocking (FUN_004c06e0)
 }
 
@@ -736,11 +466,11 @@ void World::setSubFrame(const int fwd[3], const int up[3]) {
 // "Andocken erfolgreich" (3000 ms)
 void World::dockRequestFrom(uint16_t station, const DockPose& pose) {
   if (!dockDevice_ || destroyed() || inCapsule() || docking()) return;
-  if (pdState_ == 2) {
-    if (pdPartner_ == station) dockOut_.push_back({1, station, {}});
+  if (pd_.state == 2) {
+    if (pd_.partner == station) pd_.out.push_back({1, station, {}});
     return;
   }
-  if (pdState_ == 1 && station <= ownStation_) return;
+  if (pd_.state == 1 && station <= ownStation_) return;
   bool device = false;
   for (const RemoteSubs::View& v : remote_)
     if (v.station == station) device = v.dockDevice;
@@ -748,52 +478,49 @@ void World::dockRequestFrom(uint16_t station, const DockPose& pose) {
   sub_.halt();
   sub_.pos = {float(pose.pos[0]), float(pose.pos[1]), float(pose.pos[2])};
   setSubFrame(pose.fwd, pose.up);
-  pdPartner_ = station;
-  pdState_ = 2;
-  pdWaitMs_ = 0;
-  dockOut_.push_back({1, station, {}});
+  pd_.partner = station;
+  pd_.state = 2;
+  pd_.waitMs = 0;
+  pd_.out.push_back({1, station, {}});
   // asm 0x4c0294: FUN_0041ebb0(ECX = partner, DL = 6, room 0) -> the trade room is asked for (0x17 kind 6)
   if (netChat_) priv_.receive(station, 6, 0, {}, 0, false, false, true, false);
   if (netChat_) trade_.open(station);  // DAT_005dbd40 |= 0x4002: the trade dialog with the partner
-  message_ = catalog_.text(123);
-  nextMessageMs_ = 3000;
+  msg_.text = catalog_.text(123);
+  msg_.nextMs = 3000;
 }
 
 // FUN_004c0610 (0x1D received): not already docked; the device out if it is not (FUN_004bef40(1, 0)); +0x290 = 2 with
 // the sender, text 123
 void World::dockAcceptFrom(uint16_t station) {
-  if (pdState_ == 2) return;
+  if (pd_.state == 2) return;
   if (!dockDevice_) setDockingDevice(true);
-  pdState_ = 2;
-  pdPartner_ = station;
-  pdWaitMs_ = 0;
+  pd_.state = 2;
+  pd_.partner = station;
+  pd_.waitMs = 0;
   if (netChat_) trade_.open(station);
-  message_ = catalog_.text(123);
-  nextMessageMs_ = 3000;
+  msg_.text = catalog_.text(123);
+  msg_.nextMs = 3000;
 }
 
 void World::dockReleaseFrom(uint16_t station) {  // FUN_004aa570
-  if (station == pdPartner_ && station != 0) playerUndock();
+  if (station == pd_.partner && station != 0) playerUndock();
 }
 
 // FUN_004b66a0 0x4b6e22..0x4b6ff0, before the movement: +0x290 == 2 -> destroyed or the partner's proxy gone ->
 // undocked; the tick ends (no movement). +0x290 == 1 -> +0x298 -= 20 per tick, the tick ends while > 0; at 0 back to
 // +0x290 = 0 and 300 / 1024 of the forward row backwards
 void World::playerDockTick(float dt) {
-  if (pdState_ == 2) {
+  if (pd_.state == 2) {
     bool present = false;
     for (const RemoteSubs::View& v : remote_)
-      if (v.station == pdPartner_) {
+      if (v.station == pd_.partner) {
         present = true;
         // proxy FUN_00526d70: its docking device goes in while docked with it -> FUN_004c06e0
         if (!v.dockDevice) present = false;
       }
     if (destroyed() || !present) playerUndock();
-  } else if (pdState_ == 1) {
-    pdWaitMs_ -= dt * 1000.0f;
-    if (pdWaitMs_ <= 0) {
-      pdState_ = 0;
-      pdWaitMs_ = 0;
+  } else if (pd_.state == 1) {
+    if (pd_.waitOver(dt * 1000.0f)) {
       const int* f = sub_.fwdRow();
       sub_.pos.x -= float((f[0] * 300) >> 10);
       sub_.pos.y -= float((f[1] * 300) >> 10);
@@ -942,8 +669,8 @@ void World::debugFireTorpedo(const Vec3& from, const Vec3& dir, int damage, uint
 }
 
 bool World::towerFire(int refinery, int place, int upgrades) {
-  if (refinery < 0 || size_t(refinery) >= refineryPlaceInst_.size() || place < 0 ||
-      size_t(place) >= refineryPlaceInst_[size_t(refinery)].size() || destroyed() || inCapsule())
+  if (refinery < 0 || size_t(refinery) >= refineryLinks_.placeInst.size() || place < 0 ||
+      size_t(place) >= refineryLinks_.placeInst[size_t(refinery)].size() || destroyed() || inCapsule())
     return false;
   Torpedo t;
   if (!towerLaunch(refinery, place, upgrades, sub_.pos, t, t.damage)) return false;
@@ -960,10 +687,10 @@ bool World::towerFire(int refinery, int place, int upgrades) {
 // flies the tower torpedoes itself (server/tower_check.h)
 bool World::towerLaunch(int refinery, int place, int upgrades, const Vec3& target, torpedo_sim::Flight& t,
                         int& damage) const {
-  if (refinery < 0 || size_t(refinery) >= refineryPlaceInst_.size() || place < 0 ||
-      size_t(place) >= refineryPlaceInst_[size_t(refinery)].size())
+  if (refinery < 0 || size_t(refinery) >= refineryLinks_.placeInst.size() || place < 0 ||
+      size_t(place) >= refineryLinks_.placeInst[size_t(refinery)].size())
     return false;
-  const int inst = refineryPlaceInst_[size_t(refinery)][size_t(place)];
+  const int inst = refineryLinks_.placeInst[size_t(refinery)][size_t(place)];
   if (inst < 0 || size_t(inst) >= instances_.size()) return false;
   const Vec3 at = instances_[size_t(inst)].pos;
   // FUN_004a7340: aim = player - platform (+0x74.. - +0x28.., y - 0x9E), FUN_00553290(10) -> 1024 long
@@ -1018,11 +745,11 @@ bool World::takeTowerKill(int& refinery) {
 
 void World::setRefineryName(int ri, const std::string& name) {
   if (ri < 0 || ri >= int(refineries_.refineries.size())) return;
-  if (refineryFileNames_.size() != refineries_.refineries.size()) {
-    refineryFileNames_.clear();
-    for (const Refinery& r : refineries_.refineries) refineryFileNames_.push_back(r.name);
+  if (refineryLinks_.fileNames.size() != refineries_.refineries.size()) {
+    refineryLinks_.fileNames.clear();
+    for (const Refinery& r : refineries_.refineries) refineryLinks_.fileNames.push_back(r.name);
   }
-  refineries_.refineries[size_t(ri)].name = name.empty() ? refineryFileNames_[size_t(ri)] : name;  // FUN_00517b50
+  refineries_.refineries[size_t(ri)].name = name.empty() ? refineryLinks_.fileNames[size_t(ri)] : name;  // FUN_00517b50
 }
 
 // Foreign submarines with the model of their ship class (TRN\PLAYER.GXT) and the orientation rows of Submarine::axes.

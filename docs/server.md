@@ -9,6 +9,9 @@ the game state** with the same rules the client uses (shared code) – it never 
 ```
 sarac_server [--config <file>] [--data <game dir>] [--port <n>] [--db <url>] [--mode <game mode>]
 ```
+- `--port` takes 1–65535 and `--mode` 0–255, like `Port` and `GameMode` in the configuration file. A value that is
+  not a whole number in its range stops the start with a message (exit status 2); every numeric key of the
+  configuration file is checked the same way.
 - The server needs the original game files (terrain, ship classes and models, catalogue, deposits) for its checks;
   without them it does not start. They are found like the client finds them: `--data`, the configuration key
   `GameDir`, the environment variable `OPENSARAC_DATA`, then `GameDir = <dir>` in the user configuration
@@ -71,7 +74,7 @@ number. All keys are optional.
 | BandwidthBytesPerSec | 1800 | sighting budget per player and direction |
 | ReportDir | `SARAC` | directory of player reports (`*.rep`, index `sarac.rep`) |
 | DownloadUrl | the project's release page | named to clients of another version when their login is refused (empty: none; only `https://` addresses are shown) |
-| EconomySaveSeconds / MineSaveSeconds | 60 / 60 | changed city stocks / mines are written at least this often (also on every price calculation and at the end) |
+| EconomySaveSeconds / MineSaveSeconds | 60 / 60 | changed city stocks / mines are written at least this often (also on every price calculation and at the end); 1–86400 |
 
 ### Checks (anti-manipulation)
 Every check can be tuned; the tolerances were measured with honest clients (self-tests `moveHonest`, `ramHonest`,
@@ -125,6 +128,12 @@ Every file documents its keys in its comments.
   accounts, goods, production, mailbox), transports, outposts, police boats, animals, taken seabed objects, deposits and
   salvage pools are stored in the database and loaded at the start. Every new state of the server follows the same
   rule: load at the start, save on change or by timer, and a self-test of a restart.
+- **Database errors** (A323): a write the database refuses (disk full, locked file, lost connection) is counted and
+  written to the log (`sarac_server` prints `database: … not written (…)` on stderr). A state - a refinery, a player's
+  record, the cameras - is written again every 5 s with its state of that moment until it succeeds; a booking -
+  credits for an absent player, a money record, a score, the refinery bonus - is done again exactly once, in order.
+  Timed saves (mines, economy, animals, police boats, seabed objects, deposits) simply run again at their next time.
+  At the stop the server tries once more and reports what could not be written.
 
 ## Checks per message (overview)
 The rule: the server never trusts the client. Everything that changes the game state or goes to other players is
@@ -147,7 +156,7 @@ sanitizer finding, accounts ≥ 0, valid inventories, a database that loads agai
 | Transports | TransportReport | owner, war state, stock, price, flight time, hits and mines near the route, arrival by the server's clock | refused |
 | Outposts | OutpostInfo, OutpostBox, OutpostDamage | control box from the server inventory, free place, reach, own launch, hit limits; mine damage computed by the server | refused |
 | Police | PoliceRequest, PoliceBoatState, PoliceDamage, SubState escorts, EnvHit 5 | the server runs attacking boats, starts attacks the client hides and refuses stops while the attack rule holds; hit and mine limits; escort paths | refused, attack forced, hit delivered |
-| Animals and seabed | AnimalAttack, AnimalKilled, AnimalEvent, AnimalSquare, Pickup, TerrainCellsRequest, WeaponEffect, DockFlight, CitySaracsRequest | sender is the actor, reach, own shot before a kill, nets for schools, global taking of seabed objects until regrowth, device installed, rates; the exit gate of a city is chosen by the server | refused, hit forced |
+| Animals and seabed | AnimalAttack, AnimalKilled, AnimalEvent, AnimalSquare, Pickup, TerrainCellsRequest, WeaponEffect, DockFlight, CitySaracsRequest | sender is the actor, reach, own shot before a kill, nets for schools, bleed points of the animal model (A322), global taking of seabed objects until regrowth, device installed, rates; the exit gate of a city is chosen by the server | refused, hit forced |
 | Radio | ChatChannel, ChatSay, ChatPrivate, ChatFind, ReportPlayer | channel rules of the client (`Radio::maySend`, `Radio::reaches` with the server's inventory), rooms only for members, jammers, flood limit, reports only with lines the server heard | refused |
 | Cameras | Camera | printable name, at the own SARAC, limit | refused |
 | Read-only | CargoRequest, ScoresRequest, MissionsRequest | – | – |

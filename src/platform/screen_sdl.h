@@ -1,4 +1,4 @@
-// The screen in other sizes than 640x480 (I9, A314; render/compose.h): the scene's texture, the 640x480 picture on
+// The screen in other sizes than 640x480 (A314; render/compose.h): the scene's texture, the 640x480 picture on
 // top in the 4:3 middle, the mouse in 640x480
 #pragma once
 

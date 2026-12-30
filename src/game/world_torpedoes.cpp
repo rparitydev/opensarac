@@ -1,6 +1,7 @@
 // World (game/world.h), torpedoes, schools, pieces and syncing.
 #include "game/world.h"
 #include "game/world_internal.h"
+#include "game/blast_rules.h"
 
 #include "core/own_texts.h"
 #include "game/weapon_rules.h"
@@ -60,7 +61,7 @@ void World::updateTorpedoes(float dt) {
     updateTransports(0.02f);
     updateGates();  // FUN_00534aa0
     updateRefineryLifts();
-    if (player_ && (!transports_.empty() || !player_->transports.empty())) syncTransports();
+    if (player_ && (!transports_.ships.empty() || !player_->transports.empty())) syncTransports();
     // FUN_0041f3e0 (from the player update FUN_004b66a0): a running jammer costs 2 energy units every 10000 ms; without
     // them it switches off (DAT_00603b60 = 0, DAT_00603b64 = 0 unless jammed by others DAT_00603b6c)
     if (jamming_ && clockMs_ - jamStart_ > 9999) {
@@ -85,29 +86,21 @@ void World::updateTorpedoes(float dt) {
       const int h = int(subRadius()) / 2;
       return sub_.pos + Vec3{float(debrisRng_.range(-h, h)), float(debrisRng_.range(-h, h)), float(debrisRng_.range(-h, h))};
     };
-    if (smokeMs_ > 0) {  // next after rand(30, 60) ms
-      smokeMs_ -= 20;
-      smokeNext_ -= 20;
-      if (smokeNext_ < 1) {
-        spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", ownPuff(), 250, 300);  // FUN_0052c060(cloud.bi, .., 250, 0, 2500, 300, 0, ..)
-        smokeNext_ = debrisRng_.range(30, 60);
-      }
+    if (trails_.smoke.tick()) {  // next after rand(30, 60) ms
+      spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", ownPuff(), 250, 300);  // FUN_0052c060(cloud.bi, .., 250, 0, 2500, 300, 0, ..)
+      trails_.smoke.next = debrisRng_.range(30, 60);
     }
-    if (sparkMs_ > 0) {  // the same places (asm 0x4baeca.. / 0x521d50..), next after rand(20, 30) ms
-      sparkMs_ -= 20;
-      sparkNext_ -= 20;
-      if (sparkNext_ < 1) {
-        // FUN_0052c060(blexpl.bi, .., 50 ms, light 1, rise 0, size 100, op 1), then FUN_004c5800: +0xB0 = SARAC speed
-        // (+0x154), +0xB4..BC = its forward row (+0x80) - the spark drifts with the SARAC
-        if (Effect* e = spawnEffect("OBJECT\\EXPL\\BLEXPL.BI", ownPuff(), 50, 100, true)) {
-          e->emit = Effect::Emit::None;
-          e->cloudClass = true;
-          const float cp = std::cos(sub_.pitch);
-          const Vec3 f{std::sin(sub_.yaw) * cp, std::sin(sub_.pitch), std::cos(sub_.yaw) * cp};
-          e->drift = f * float(int(sub_.speed) * 20 / 1000);
-        }
-        sparkNext_ = debrisRng_.range(20, 30);
+    if (trails_.sparks.tick()) {  // the same places (asm 0x4baeca.. / 0x521d50..), next after rand(20, 30) ms
+      // FUN_0052c060(blexpl.bi, .., 50 ms, light 1, rise 0, size 100, op 1), then FUN_004c5800: +0xB0 = SARAC speed
+      // (+0x154), +0xB4..BC = its forward row (+0x80) - the spark drifts with the SARAC
+      if (Effect* e = spawnEffect("OBJECT\\EXPL\\BLEXPL.BI", ownPuff(), 50, 100, true)) {
+        e->emit = Effect::Emit::None;
+        e->cloudClass = true;
+        const float cp = std::cos(sub_.pitch);
+        const Vec3 f{std::sin(sub_.yaw) * cp, std::sin(sub_.pitch), std::cos(sub_.yaw) * cp};
+        e->drift = f * float(int(sub_.speed) * 20 / 1000);
       }
+      trails_.sparks.next = debrisRng_.range(20, 30);
     }
     {  // engine bubbles: own SARAC (FUN_004b66a0, +0x19C = engines on; class 0x4E22: EnginesBackward while the throttle
        // +0x15C < 0, z - speed / 20) and the MAAT boats (FUN_0046d6d0: +0x19C = 1, (+-423, -102, -40), z - 500 / 10,
@@ -125,10 +118,9 @@ void World::updateTorpedoes(float dt) {
         engineBubbles(b.bubbleT, b.bubbleD, true, 0, b.pos, b.side, b.up, f, kMaat, 500 / 10);  // DAT_005b753c = 500
       }
     }
-    for (size_t i = 0; i < smokers_.size();) {  // other objects: FUN_00521c60
-      Smoker& sm = smokers_[i];
-      sm.ms -= 20;
-      sm.next -= 20;
+    for (size_t i = 0; i < trails_.smokers.size();) {  // other objects: FUN_00521c60
+      Smoker& sm = trails_.smokers[i];
+      const bool due = sm.clock.tick();
       Vec3 p;
       int r = 0;
       bool ok = false;
@@ -141,103 +133,55 @@ void World::updateTorpedoes(float dt) {
         r = int(policeRadius_);
         ok = true;
       } else if (sm.transport > 0) {
-        for (const Transport& tr : transports_)
+        for (const Transport& tr : transports_.ships)
           if (tr.id == sm.transport) {
             p = tr.pos;
-            r = transportModel_ ? transportModel_->ob.radius : 0;
+            r = transports_.model ? transports_.model->ob.radius : 0;
             ok = true;
           }
       }
-      if (ok && sm.next < 1) {
+      if (ok && due) {
         const int h = r / 2;
         spawnEffect("OBJECT\\CLOUD\\CLOUD.BI",
                     p + Vec3{float(debrisRng_.range(-h, h)), float(debrisRng_.range(-h, h)), float(debrisRng_.range(-h, h))}, 250,
                     300);  // asm 0x521d16: (cloud.bi, .., 250 ms, light 0, rise 2500, size 300, op 0)
-        sm.next = debrisRng_.range(30, 60);
+        sm.clock.next = debrisRng_.range(30, 60);
       }
-      if (!ok || sm.ms <= 0) smokers_.erase(smokers_.begin() + long(i));
+      if (!ok || sm.over()) trails_.smokers.erase(trails_.smokers.begin() + long(i));
       else ++i;
     }
     updateBleeds();  // FUN_004810a0 -> FUN_0047fc80
-    std::vector<Effect> emitted;
     std::vector<Vec3> chainAt;
-    for (size_t i = 0; i < effects_.size();) {  // FUN_0052b350
-      Effect& e = effects_[i];
-      if (e.emit != Effect::Emit::None && (e.emitMs -= 20) < 1) {  // vtable +0x34 (see Effect::emit)
-        const int s = e.size > 0 ? e.size : e.anim->size;
-        const bool smoke = e.emit == Effect::Emit::Smoke;
-        const int h = smoke ? s / 2 : 2 * s / 3;
-        const Vec3 at = e.pos + Vec3{float(debrisRng_.range(-h, h)), float(debrisRng_.range(-h, h)),
-                                     float(debrisRng_.range(-h, h))};
-        if (const BiAnim* an = anim(smoke ? "OBJECT\\CLOUD\\CLOUD.BI" : "OBJECT\\BLOOD\\BLOOD.BI")) {
-          Effect c{an, at, smoke ? 250 : 100, smoke ? s / 3 : s, 0};
-          c.emit = Effect::Emit::None;
-          c.cloudClass = smoke;
-          if (smoke) {
-            c.maxSpeed = 2500;
-            c.inc = (2500 * 20) / std::max(1, int(an->frames.size()) * 250);
-          } else {
-            c.rise = 2500;  // +0xAC, +0xB0 = 0: constant
-            c.op = 2;
-          }
-          emitted.push_back(c);
+    sprites_.tick(debrisRng_, chainAt, [this](SpriteEffect& e, bool end) {
+      // FUN_0052c590: the burst object follows its sprite and ends on hitting an object
+      for (Burst& bu : bursts_)
+        if (bu.id == e.burst) {
+          bu.pos = e.pos;
+          if (insideObject(bu.pos, burstModel_ ? burstModel_->ob.radius : 0) || insideAnimal(bu.pos)) end = true;
         }
-        e.emitMs = smoke ? debrisRng_.range(140, 200) : debrisRng_.range(100, 160);
-      }
-      const int frameBefore = int(e.t * 1000.0f) / e.frameMs;
-      e.t += 0.02f;
-      // FUN_0052b350: on the frame change to n, vtable +0x38 (light +0x3C; clouds 0) and n * ms >= 400 > (n - 1) * ms
-      // -> FUN_00549210(position, 5000): every lying mine within 5000 cm goes off (chain reaction)
-      if (const int n = int(e.t * 1000.0f) / e.frameMs;
-          n > frameBefore && e.light && !e.cloudClass && n * e.frameMs > 399 && (n - 1) * e.frameMs < 400)
-        chainAt.push_back(e.pos);
-      if (e.rise) e.pos.y = float(int(e.pos.y) + (e.rise >> 10));  // FUN_0052c730 (vtable 0x5959AC +0x14)
-      e.pos = e.pos + e.drift;
-      if (e.maxSpeed > 0) {  // FUN_0052c370
-        if (e.speed < e.maxSpeed) e.speed += e.inc;
-        e.pos.y = float(int(e.pos.y) + e.speed * 20 / 1000);
-      }
-      bool end = int(e.t * 1000.0f) / e.frameMs >= int(e.anim->frames.size());
-      if (e.burst >= 0) {  // FUN_0052c590: the burst object follows its sprite and ends on hitting an object
-        for (Burst& bu : bursts_)
-          if (bu.id == e.burst) {
-            bu.pos = e.pos;
-            if (insideObject(bu.pos, burstModel_ ? burstModel_->ob.radius : 0) || insideAnimal(bu.pos)) end = true;
-          }
-        if (end) endBurst(e.burst);
-      }
-      if (end) effects_.erase(effects_.begin() + long(i));
-      else ++i;
-    }
-    effects_.insert(effects_.end(), emitted.begin(), emitted.end());
+      if (end) endBurst(e.burst);
+      return end;
+    });
     for (const Vec3& c : chainAt)  // FUN_00549210: no friend check; each blast as in FUN_005494d0 (explodeMine)
       for (size_t k = mines_.size(); k-- > 0;) {
         if (k >= mines_.size() || !mines_[k].fixed) continue;
         const Vec3 d = mines_[k].pos - c;
-        if (fx::length3(int(d.x), int(d.y), int(d.z)) < 5000) explodeMine(k);
+        if (fx::length3(int(d.x), int(d.y), int(d.z)) < kMineChainCm) explodeMine(k);
       }
     for (size_t i = 0; i < torpedoes_.size();) {
       Torpedo& t = torpedoes_[i];
       // FUN_005244d0: speed +10 per tick up to the maximum (mean of old/new), step = v * 20 / 1000
-      if ((t.target >= 0 || t.police >= 0 || t.towerGuided) && t.ageMs < weapon_rules::kHoldMs) {  // FUN_00525340: held at the launching
-        t.ageMs += 20;                                               // ship for DAT_005dadd0 = 1000 ms
-        if (t.towerGuided) {  // the platform stands still: the start point stays
-        } else if (t.police >= 0 && t.police < int(police_.boats().size())) {
-          const PoliceBoat& b = police_.boats()[size_t(t.police)];
-          t.pos = b.pos + b.dir * 500.0f;
-          t.dir = b.dir;
-          t.yaw = std::atan2(t.dir.x, t.dir.z);
-        } else {
-          t.pos = frontPoint();
-        }
+      const PoliceBoat* launcher =
+          t.police >= 0 && t.police < int(police_.boats().size()) ? &police_.boats()[size_t(t.police)] : nullptr;
+      if (torpedoHold(t, launcher, frontPoint())) {  // FUN_00525340: held at the launching ship
         ++i;
         continue;
       }
-      const bool guided = t.target >= 0 || t.police >= 0 || t.towerGuided;
-      // A215: the unguided harpoon is a plain projectile (FUN_00522ff0, vtable 0x594BF4) with its own tick
-      // FUN_005231f0 - speed +40 (0x28) while below +0x158, step = speed * 20 / 1000, no bubble trail; the guided one
-      // (upgrade 4, FUN_00524860 -> vtable 0x594F64) is a guided torpedo with the harpoon model and type 3
-      const bool harpoon = !guided && t.netType == 3 && t.tower < 0;
+      const bool guided = torpedoGuided(t);
+      // A215: the harpoon's tick FUN_005231f0 - speed +40 (0x28) while below +0x158, step = speed * 20 / 1000, no
+      // bubble trail; the guided one (upgrade 4, FUN_00524860 -> vtable 0x594F64) is a guided torpedo with the
+      // harpoon model and type 3
+      const bool harpoon = torpedoHarpoon(t);
       Vec3 tp;
       bool hasTarget = false;
       if (guided) {
@@ -260,25 +204,18 @@ void World::updateTorpedoes(float dt) {
             for (const RemoteSubs::View& v : remote_)
               if (kSaracTarget + v.station == t.target) foreignChaff = v.chaff;
           if (t.aim == 0 && ((atOwn && t.burst == -1 && (dockDevice_ || artFlags_.chaff)) || foreignChaff)) {
-            const int r = debrisRng_.range(0, 100);
-            t.aim = r < 20 ? 1 : r < 40 ? 2 : r < 60 ? 3 : r < 80 ? 4 : 5;
+            t.aim = chaffAimMode(debrisRng_.range(0, 100));
           }
         }
       }
       // the shared flight step (game/torpedo_sim.h)
       torpedo_sim::step(t, guided, harpoon, hasTarget ? &tp : nullptr);
-      // bubble trail (FUN_005244d0 asm 0x5245d9 / FUN_00524960 asm 0x524d71): +0x220 += 20, from 100 ms a cloud.bi at
-      // pos + dir * (box minZ +0xCC - 100) >> 10 via FUN_0052c120(.., 200 ms, light 0, rise 500, size 70, op 0)
-      if (!harpoon && (t.bubbleMs += 20) > 99) {
-        const int back = (t.model ? t.model->ob.minZ : 0) - 100;
-        const Vec3 at{float(int(t.pos.x) + ((t.dI[0] * back) >> 10)), float(int(t.pos.y) + ((t.dI[1] * back) >> 10)),
-                      float(int(t.pos.z) + ((t.dI[2] * back) >> 10))};
-        if (Effect* e = spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", at, 200, 70)) {
+      // bubble trail: a cloud.bi via FUN_0052c120(.., 200 ms, light 0, rise 500, size 70, op 0)
+      if (!harpoon && torpedoBubbleDue(t))
+        if (Effect* e = spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", torpedoBubblePoint(t), 200, 70)) {
           e->maxSpeed = 500;
           e->inc = (500 * 20) / std::max(1, int(e->anim->frames.size()) * 200);
         }
-        t.bubbleMs = 0;
-      }
       bool end = false;
       const float g = groundHeight(t.pos.x, t.pos.z);
       if (t.pos.y <= g) {  // terrain +0x6C: on the ground -> explodes
@@ -309,7 +246,7 @@ void World::updateTorpedoes(float dt) {
         bool touched = false;
         if (insideObject(p, t.model ? t.model->ob.radius : 0, t.police, &hitInst)) touched = true;
         for (const AnimalPos& ap : animalsNear(p, 3000)) {  // moving objects: direct hit -> +0x48 full damage
-          const float r = animalRadius_[size_t(animals_.animals()[size_t(ap.index)].type)];
+          const float r = animalGrid_.radius[size_t(animals_.animals()[size_t(ap.index)].type)];
           for (const Vec3& mp : animalMembers(ap.index)) {  // schools: every member (FUN_00407230)
             const Vec3 d = mp - p;
             if (d.x * d.x + d.y * d.y + d.z * d.z < r * r) { direct = ap.index; break; }
@@ -331,7 +268,7 @@ void World::updateTorpedoes(float dt) {
         if (directTransport >= 0) touched = true;
         if ((t.police >= 0 || t.tower >= 0) && !destroyed() && sub_.insideBox(p)) { directSub = true; touched = true; }  // box test +0x1C
         // FUN_005231f0: the harpoon passes the SARAC the player tows (Player +0x394 = DAT_00642d94[0xE5])
-        if (harpoon && touched && directRemote >= 0 && towing_ && remote_[size_t(directRemote)].station == towing_ &&
+        if (harpoon && touched && directRemote >= 0 && tow_.towing && remote_[size_t(directRemote)].station == tow_.towing &&
             hitInst < 0 && direct < 0 && !directBoat) {
           directRemote = -1;
           break;
@@ -372,8 +309,7 @@ void World::updateTorpedoes(float dt) {
         // (FUN_00515a70); the police boat passes itself as +0x228 only (asm 0x4700b3: 0, 0, 0, boat), so its torpedo
         // hits with 2 (heavy.ob). Player launch functions: light 1, shock 0x13 (drains energy, FUN_004bf7b0), heavy 2,
         // guided harpoon 3 (FUN_00524860(.., 3, ..)); exit code and scoring of 2 / 3 / 0x13 as 1 (FUN_004ab7e0)
-        const int dtype = t.tower >= 0 ? 0x11
-                          : t.netType == 2 || t.netType == 0x13 || t.netType == 3 ? int(t.netType) : 1;
+        const int dtype = blast_rules::torpedoDamageType(t.tower >= 0, t.netType);
         // FUN_00523190 (projectile destructor): type number +0x20C != 0 -> 0x0F with the position and +0x146
         if (t.netId) weaponsGone_.push_back({0, t.netType, t.netId, at});
         torpedoes_.erase(torpedoes_.begin() + long(i));
@@ -482,14 +418,13 @@ std::vector<Vec3> World::animalMembers(int index) const {
 
 std::vector<World::AnimalPos> World::animalsNear(const Vec3& centre, float radius) const {
   std::vector<AnimalPos> out;
-  if (animalSquares_.empty() || !terrain_) return out;
-  const float half = float(terrain_->width) * float(terrain_->cellSize) / 2;
-  const int sx = int((centre.x + half) / 131072.0f), sz = int((centre.z + half) / 131072.0f);
+  if (animalGrid_.squares.empty() || !terrain_) return out;
+  const int sx = animalGrid_.square(centre.x), sz = animalGrid_.square(centre.z);
   for (int dx = -1; dx <= 1; ++dx)
     for (int dz = -1; dz <= 1; ++dz) {
       const int x = sx + dx, z = sz + dz;
       if (x < 0 || z < 0 || x > 31 || z > 31) continue;
-      for (int i : animalSquares_[size_t(x * 32 + z)]) {
+      for (int i : animalGrid_.squares[size_t(x * 32 + z)]) {
         const Animal& an = animals_.animals()[size_t(i)];
         if (an.dead) continue;
         AnimalPos p{i, {}, 0};
@@ -517,32 +452,9 @@ void World::dropPieces(int index, const CatalogItem& it) {
     if (a.index == index) pose = a;
   const Terrain& t = *terrain_;
   const int cx = int(worldToCellX(ap.x)), cz = int(worldToCellZ(ap.z));
-  uint32_t seed = uint32_t(it.id * 64 + cz * t.width + cx) & 0x7FFF;
-  auto rnd = [&seed]() { seed = seed * 0x343FDu + 0x269EC3u; return int((seed >> 16) & 0x7FFF); };
-  auto range = [&](int a, int b) { if (a > b) std::swap(a, b); return rnd() % (b - a + 1) + a; };  // FUN_0047b1f0
-  const int count = range(it.place[2], it.place[3]);
   const Model* am = animalModels_[size_t(animals_.animals()[size_t(index)].type)];
-  const std::vector<const Model*> vars = itemVariants(it);
-  const int nvar = int(vars.size()), n1 = it.place[1];
-  const Vec3 side = pose.side(), up = pose.up(), dir = pose.dir;
-  for (int k = 0; k < count; ++k) {
-    Piece p;
-    p.item = &it;
-    const int rx = am ? range(am->ob.minX, am->ob.maxX) : 0;
-    const int ry = am ? range(am->ob.minY, am->ob.maxY) : 0;
-    const int rz = am ? range(am->ob.minZ, am->ob.maxZ) : 0;
-    p.pos = ap + side * float(rx) + up * float(ry) + dir * float(rz);
-    int var = k < n1 ? k : (n1 + 1 < nvar ? range(n1, nvar - 1) : n1);
-    var = std::clamp(var, 0, std::max(0, nvar - 1));
-    p.variant = var;
-    p.model = nvar > 0 && vars[size_t(var)] ? vars[size_t(var)] : model(it.model);
-    const int a = range(0, 0x3FF);
-    p.hx = int(std::lround(std::sin(a * 2.0 * M_PI / 1024.0) * 1024.0));  // FUN_0047b0e0 -> +0x14
-    p.hz = int(std::lround(std::cos(a * 2.0 * M_PI / 1024.0) * 1024.0));  // FUN_0047b060 -> +0x1C
-    p.hs = range(500, 1000);
-    p.axis = range(0, 5);
-    pieces_.push_back(p);
-  }
+  spawnCarcassPieces(pieces_, it, uint32_t(it.id * 64 + cz * t.width + cx) & 0x7FFF, ap, pose.side(), pose.up(), pose.dir,
+                     am ? &am->ob : nullptr, itemVariants(it), [&] { return model(it.model); });
 }
 
 // FUN_00543460, every 20 ms: turn by 0x50/1024 about the axis +0x2C (FUN_004b0820..FUN_004b0aa0: 0/1 dir -/+ side,
@@ -553,17 +465,8 @@ void World::dropPieces(int index, const CatalogItem& it) {
 // cloud (FUN_0052c5f0 blood.bi 100 ms, size radius * 3, +0xAC = 2000 / landed 4000) whenever +0x30 runs out, then
 // +0x30 = rand(1500 - timer / 10, 2000 - timer / 10) (asm 0x5436c2)
 void World::updatePieces() {
-  auto gram = [](Vec3& a, Vec3& b, Vec3& c) {
-    auto n = [](Vec3 v) { const float l = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z); return l > 0 ? v * (1.0f / l) : v; };
-    auto dot = [](const Vec3& u, const Vec3& v) { return u.x * v.x + u.y * v.y + u.z * v.z; };
-    a = n(a);
-    b = n(b - a * dot(b, a));
-    c = n(c - a * dot(c, a) - b * dot(c, b));
-  };
-  const float k = 0x50 / 1024.0f;
   for (size_t i = 0; i < pieces_.size();) {
     Piece& p = pieces_[i];
-    const bool meat = p.item->id >= 60 && p.item->id <= 69;  // template +4 (class id = carcass id)
     if (p.landed) {
       p.timer -= 20;
       if (p.timer < 0) {
@@ -586,48 +489,16 @@ void World::updatePieces() {
         continue;
       }
     } else {
-      switch (p.axis) {
-        case 0: p.dir = p.dir - p.side * k; gram(p.dir, p.up, p.side); break;
-        case 1: p.dir = p.dir + p.side * k; gram(p.dir, p.up, p.side); break;
-        case 2: p.dir = p.dir + p.up * k; gram(p.dir, p.side, p.up); break;
-        case 3: p.dir = p.dir - p.up * k; gram(p.dir, p.side, p.up); break;
-        case 4: p.up = p.up - p.side * k; gram(p.up, p.dir, p.side); break;
-        default: p.up = p.up + p.side * k; gram(p.up, p.dir, p.side); break;
-      }
-      if (p.hs > 0) p.hs -= 5;
-      const int step = p.hs * 20 / 1000;
-      p.pos.x += float((step * p.hx) >> 10);
-      p.pos.z += float((step * p.hz) >> 10);
-      if (p.vs > -500) p.vs -= 5;
-      p.pos.y += float(p.vs * 20 / 1000);
-      if (p.vs < 1 && p.model) {
-        // FUN_005414c0: the 8 corners of the turned box (+0xB8..+0xCC along the rows), max(terrain (vtable +0x6C) - y)
-        const ObModel& b = p.model->ob;
-        float low = 1e30f;
-        for (int c = 0; c < 8; ++c) {
-          const Vec3 q = p.pos + p.side * float(c & 1 ? b.maxX : b.minX) + p.up * float(c & 2 ? b.maxY : b.minY) +
-                         p.dir * float(c & 4 ? b.maxZ : b.minZ);
-          low = std::min(low, q.y - groundHeight(q.x, q.z));
-        }
-        if (low < 0) {
-          p.pos.y -= low;
-          p.landed = true;
-          p.timer = meat ? 5000 : 0;
-        }
-      }
+      carcassPieceFall(p, [this](float x, float z) { return groundHeight(x, z); });
     }
-    if (meat && (p.blood -= 20) < 1) {
+    if (carcassPieceBleeds(p, pieceRand_))
       if (const BiAnim* an = anim("OBJECT\\BLOOD\\BLOOD.BI")) {
         Effect e{an, p.pos, 100, p.model ? p.model->ob.radius * 3 : 0, 0};
         e.rise = p.landed ? 4000 : 2000;
         e.op = 2;  // asm 0x5436ab: darken
         e.emit = Effect::Emit::None;
-        effects_.push_back(e);
+        sprites_.list.push_back(e);
       }
-      const int t = p.timer / 10;
-      pieceSeed_ = pieceSeed_ * 0x343FDu + 0x269EC3u;  // own rand state (the original shares the C rand)
-      p.blood = int((pieceSeed_ >> 16) & 0x7FFF) % 501 + 1500 - t;
-    }
     ++i;
   }
 }
@@ -658,7 +529,7 @@ void World::syncMines() {
 void World::syncTransports() {
   if (!player_) return;
   player_->transports.clear();
-  for (const Transport& t : transports_) player_->transports.push_back({t.refinery, int(t.t), t.damage, t.city, t.goods});
+  for (const Transport& t : transports_.ships) player_->transports.push_back({t.refinery, int(t.t), t.damage, t.city, t.goods});
 }
 
 }  // namespace sarac

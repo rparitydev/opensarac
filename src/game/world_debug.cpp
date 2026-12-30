@@ -85,7 +85,7 @@ void World::debugJump(const Vec3& p, bool halt) {
   // and FUN_00521e70 (outpost gun flags +0x17C..+0x18C, recomputed per tick here)
   sub_.pos = p;
   if (halt) sub_.halt();  // FUN_004bc9f0
-  particlesReset_ = true;
+  ambient_.reset = true;
   updateCamera();
 }
 
