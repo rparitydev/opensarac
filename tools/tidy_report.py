@@ -4,7 +4,7 @@
 Two modes:
   tidy_report.py [--build DIR] [--json FILE]
       Runs clang-tidy over every translation unit of src/ and tests/ and counts the readability measures: single-letter
-      names per area, functions over 150 lines, functions with a cognitive complexity over 60, magic numbers, the test
+      names per area (without the pairs and groups .clang-tidy cannot see, see allowed_short_name), functions over 150 lines, functions with a cognitive complexity over 60, magic numbers, the test
       hooks in game/world.h, and the findings of every other check.
   tidy_report.py --changed BASE [--build DIR] [--strict]
       Checks only the lines changed since BASE (a commit, e.g. origin/main): clang-format and clang-tidy. Findings are
@@ -37,6 +37,14 @@ TEST_HOOK = re.compile(r'\bdebug[A-Z]\w*\s*\(')
 # checks that measure a whole function: with --strict still only warnings (a changed line in a long function does not
 # make it long)
 WARN_ONLY = {'readability-function-size', 'readability-function-cognitive-complexity'}
+# short names that are obvious in their context (CONTRIBUTING.md, "Style"); .clang-tidy only knows single names
+SHORT_NAME = re.compile(r"name '(\w+)' is too short")
+PARTNER = {'w': 'h', 'h': 'w'}
+CHANNELS = ('r', 'g', 'b')
+# a lambda with two parameters a and b of the same type
+PAIR_LAMBDA = re.compile(r'\]\s*\(\s*((?:const\s+)?[\w:<>, ]*?)\s*[&*]?\s*a\s*,\s*((?:const\s+)?[\w:<>, ]*?)\s*[&*]?\s*b\s*\)')
+RETURN = re.compile(r'\breturn\b([^;]*);')
+COMPARISON = re.compile(r'(?<![<>=!-])(?:<=?|>=?|==|!=)(?![<>=])')
 
 
 def find_tool(name):
@@ -87,6 +95,30 @@ def translation_units(build):
     return units
 
 
+def whole_word(name):
+    return re.compile(r'(?<![\w.>])' + name + r'(?!\w)')
+
+
+def allowed_short_name(source_lines, line, message):
+    """True for the short names CONTRIBUTING.md allows beside loop counters and x/y/z: w and h of a width and a height
+    together, r, g, b (and a) of colour channels together, and a, b of a lambda that compares two values of one type."""
+    name = SHORT_NAME.search(message)
+    if not name or line > len(source_lines):
+        return False
+    name, text = name.group(1), source_lines[line - 1]
+    if name in PARTNER and whole_word(PARTNER[name]).search(text):
+        return True
+    nearby = '\n'.join(source_lines[max(0, line - 3):line + 2])
+    if name in CHANNELS + ('a',) and all(whole_word(channel).search(nearby) for channel in CHANNELS):
+        return True
+    if name in ('a', 'b'):
+        pair = PAIR_LAMBDA.search(text)
+        if pair and pair.group(1).strip() == pair.group(2).strip():
+            body = RETURN.search('\n'.join([text[pair.end():]] + source_lines[line:line + 3]))
+            return bool(body and COMPARISON.search(body.group(1)))
+    return False
+
+
 def run_tidy(clang_tidy, build, units, extra_checks, jobs):
     """All findings of clang-tidy on these units; findings in headers are counted once."""
     header_filter = '^' + re.escape(ROOT + os.sep) + '(' + '|'.join(SOURCE_DIRS) + ')/'
@@ -115,7 +147,16 @@ def run_tidy(clang_tidy, build, units, extra_checks, jobs):
                 note = NOTE_LINES.search(text_line)
                 if note and last is not None:
                     last['lines'] = int(note.group(1))
-    return findings
+    sources = {}
+
+    def source_lines(rel_path):
+        if rel_path not in sources:
+            with open(os.path.join(ROOT, rel_path), encoding='utf-8', errors='replace') as source:
+                sources[rel_path] = source.read().split('\n')
+        return sources[rel_path]
+    return {key: finding for key, finding in findings.items()
+            if key[3] != 'readability-identifier-length'
+            or not allowed_short_name(source_lines(key[0]), key[1], finding['message'])}
 
 
 def area_of(rel_path):
@@ -152,7 +193,7 @@ def report(args):
     def by_dir(entries):
         return Counter(place.split('/', 1)[0] for _value, place, *_rest in entries)
     print(f'translation units: {len(units)}')
-    print(f'single-letter names (not loop counters, not x/y/z): {sum(names_by_area.values())}  '
+    print(f'single-letter names (not loop counters, x/y/z, w/h, colour channels, comparators): {sum(names_by_area.values())}  '
           + ', '.join(f'{area} {count}' for area, count in names_by_area.most_common()))
     print('  most: ' + ', '.join(f'{path} {count}' for path, count in names_by_file.most_common(args.top)))
     long_dirs, complex_dirs = by_dir(long_functions), by_dir(complex_functions)

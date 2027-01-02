@@ -13,7 +13,8 @@ protocol 56).
 ### Added
 - Style tools for contributors: `.clang-format` close to the existing formatting, a curated `.clang-tidy`, and
   `tools/tidy_report.py`, which measures the readability of all files or, with `--changed BASE`, checks only the lines
-  changed since `BASE`. The CI runs that check on every pull request; in 1.0.5 its findings are warnings, from 1.0.6
+  changed since `BASE`. Single-letter names are reported except loop counters, coordinates and the pairs that are
+  obvious in context (width and height, colour channels, lambdas comparing two values). The CI runs that check on every pull request; in 1.0.5 its findings are warnings, from 1.0.6
   they fail the run (`CONTRIBUTING.md`, "Style").
 
 ### Changed

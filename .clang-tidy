@@ -21,7 +21,8 @@ Checks: >
   readability-function-size,
   readability-function-cognitive-complexity
 CheckOptions:
-  # names: single letters only for loop counters and coordinates (CONTRIBUTING.md, "Style")
+  # names: single letters only for loop counters and coordinates (CONTRIBUTING.md, "Style"); the pairs and groups
+  # that are obvious in context (w/h, colour channels, comparing lambdas) are left out by tools/tidy_report.py
   readability-identifier-length.MinimumVariableNameLength: 2
   readability-identifier-length.MinimumParameterNameLength: 2
   readability-identifier-length.MinimumLoopCounterNameLength: 1

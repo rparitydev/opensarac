@@ -37,8 +37,10 @@ cmake --build build-rel -j
   code keeps its style until someone changes it, and whoever changes a line that declares a short name renames it
   (with its uses). The length and the complexity of a function are reported but never fail the run.
 - **Names say what a value means**, with its unit where it has one (`dtSeconds`, `rangeCm`, `delayMs`, `sender`,
-  `animalType`), in short functions too. Single letters only for loop counters and coordinates (`x`, `y`, `z`). Names
-  of the original (`FUN_…`, `DAT_…`, offsets) are never used as identifiers.
+  `animalType`), in short functions too. Single letters only for loop counters and coordinates (`x`, `y`, `z`), and
+  where the context makes them obvious: `w` and `h` of a width and a height given together, `r`, `g`, `b` (and `a`)
+  of colour channels, and `a`, `b` of a lambda that compares two values (`[](const Row& a, const Row& b) { … }`).
+  Names of the original (`FUN_…`, `DAT_…`, offsets) are never used as identifiers.
 - **Comments say first what the code does and why**, then where it comes from, in parentheses at the end:
   `// the leak runs in the same 20-ms ticks as the consumption (FUN_004b66a0)`.
 - Small, focused commits with a message that says what changed and why.

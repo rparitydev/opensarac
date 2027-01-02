@@ -33,8 +33,10 @@ user's own installation (`--data`, `OPENSARAC_DATA`, `GameDir` in `opensarac.cfg
   pictures are never stretched - fill the sides (blurred), continue their frame (cabin) or replace them by a live scene.
   Each such addition gets its own ID in `docs/deviations.md`; where it clearly changes the picture it can be switched off.
 - **Names say what a value means**, with its unit where it has one (`dtSeconds`, `rangeCm`, `delayMs`, `sender`,
-  `animalType`), in short functions too. Single letters only for loop counters and coordinates (`x`, `y`, `z`). Names
-  of the original (`FUN_…`, `DAT_…`, offsets) are never used as identifiers.
+  `animalType`), in short functions too. Single letters only for loop counters and coordinates (`x`, `y`, `z`), and
+  where the context makes them obvious: `w` and `h` of a width and a height given together, `r`, `g`, `b` (and `a`)
+  of colour channels, and `a`, `b` of a lambda that compares two values (`[](const Row& a, const Row& b) { … }`).
+  Names of the original (`FUN_…`, `DAT_…`, offsets) are never used as identifiers.
 - **Comments say first what the code does and why**, then where it comes from, in parentheses at the end:
   `// the leak runs in the same 20-ms ticks as the consumption (FUN_004b66a0)`.
 - Small, complete steps; update the docs together with the code; comments and docs in English.
