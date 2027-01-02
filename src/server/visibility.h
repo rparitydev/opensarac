@@ -15,10 +15,10 @@ constexpr int64_t kSightRange = 99999;    // original, sum distance
 constexpr int64_t kMinReportMs = 250;     // original: at most one accepted report per 250 ms (0xF9 time units)
 constexpr int64_t kFreshMs = 4000;        // original: a foreign submarine is "fresh" while its report is younger
 
-int32_t wrapDelta(int32_t a, int32_t b);  // b - a in x/z, shortest way around the world
+int32_t wrapDelta(int32_t from, int32_t to);  // b - a in x/z, shortest way around the world
 int squareX(int32_t x);                   // 0..63
-int64_t sumDistance(const int32_t a[3], const int32_t b[3]);
-bool neighbourSquares(const int32_t a[3], const int32_t b[3]);  // same or one of the 8 neighbours (wrapping)
+int64_t sumDistance(const int32_t from[3], const int32_t to[3]);
+bool neighbourSquares(const int32_t from[3], const int32_t to[3]);  // same or one of the 8 neighbours (wrapping)
 
 struct Candidate {
   uint16_t station = 0;

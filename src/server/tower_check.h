@@ -32,15 +32,15 @@ struct VictimPoint { std::array<int32_t, 3> pos{}; int64_t t = 0; };
 struct TowerEnv {
   std::function<bool(int refinery, int place, int upgrades, const Vec3& target, torpedo_sim::Flight&, int& damage)> launch;
   std::function<int(const torpedo_sim::Flight&, Vec3 pts[10], bool objectAt[10], bool& ground)> probe;
-  std::function<bool(const Vec3& p)> othersNear;  // optional
+  std::function<bool(const Vec3& pos)> othersNear;  // optional
   // A293: police shots - the boat's attack movement while the torpedo is held at its bow
-  std::function<void(PoliceBoat& b, const Vec3& victim)> chase;
+  std::function<void(PoliceBoat& boat, const Vec3& victim)> chase;
 };
 
 enum class TowerResult { Flying, Hit, Miss, Unsure };
 
 // the victim's place at net time t between two reports (world coordinates near `near`); false = not known well enough
-bool victimAt(const std::vector<VictimPoint>& tr, int64_t t, const Vec3& near, int maxGapMs, Vec3& out);
+bool victimAt(const std::vector<VictimPoint>& tr, int64_t atNet, const Vec3& near, int maxGapMs, Vec3& out);
 
 struct TowerShotSim {
   int refinery = 0, place = 0, upgrades = 0, damage = 0;
@@ -59,7 +59,7 @@ struct TowerShotSim {
 };
 
 // the victim's reports in time order (moveHist), its latest angles (radians) and flags (net::SubState::Flag)
-void towerAdvance(TowerShotSim& s, const std::vector<VictimPoint>& trace, float yaw, float pitch, float roll,
+void towerAdvance(TowerShotSim& shot, const std::vector<VictimPoint>& trace, float yaw, float pitch, float roll,
                   uint32_t flags, const ShipInfo& si, const TowerEnv& env, const TowerTolerance& tol);
 
 // one tower shot: the client's launch time is not known (the TowerFire's way to it), so the shot is flown once per
@@ -77,7 +77,7 @@ TowerShot towerShot(int refinery, int place, int upgrades, int64_t fireNet, cons
 // A293: a police shot of boat (index 0..31) from its pose in world coordinates (the boat copy carries
 // its geometry; it attacks from there)
 TowerShot policeShot(int boatIndex, const PoliceBoat& boat, int64_t fireNet, const TowerTolerance& tol);
-void towerAdvance(TowerShot& s, const std::vector<VictimPoint>& trace, float yaw, float pitch, float roll,
+void towerAdvance(TowerShot& shot, const std::vector<VictimPoint>& trace, float yaw, float pitch, float roll,
                   uint32_t flags, const ShipInfo& si, const TowerEnv& env, const TowerTolerance& tol);
 
 // A293: the server's copy of a boat attacking a station - from the attack start (0x29 or the server's
@@ -90,7 +90,7 @@ struct PoliceChase {
   int64_t t = 0;         // net time of the boat's state
   bool lost = false;     // a gap in the reports: it waits at its place until they go on
 };
-bool policeChaseAdvance(PoliceChase& c, const std::vector<VictimPoint>& trace, bool inFlight,
+bool policeChaseAdvance(PoliceChase& chaseState, const std::vector<VictimPoint>& trace, bool inFlight,
                         const std::function<void(PoliceBoat&, const Vec3&)>& chase, int maxGapMs, Vec3& firePos,
                         Vec3& fireDir, int64_t& fireT);
 

@@ -7,8 +7,8 @@
 namespace sarac::server {
 
 bool ScoreTable::load(const std::string& dir, std::string* err) {
-  std::filesystem::path p = std::filesystem::path(dir) / "scoretbl.cfg";
-  std::ifstream in(p);
+  std::filesystem::path path = std::filesystem::path(dir) / "scoretbl.cfg";
+  std::ifstream in(path);
   if (!in) {
     if (err) *err = "score table missing: " + (std::filesystem::path(dir) / "scoretbl.cfg").string();
     return false;
@@ -17,25 +17,25 @@ bool ScoreTable::load(const std::string& dir, std::string* err) {
   std::map<std::string, std::vector<int>> rows;
   std::string line;
   while (std::getline(in, line)) {
-    if (const size_t c = line.find(';'); c != std::string::npos) line.resize(c);
+    if (const size_t comment = line.find(';'); comment != std::string::npos) line.resize(comment);
     std::istringstream ss(line);
     std::string key;
     if (!(ss >> key)) continue;
     if (key == "Rank") {
-      ScoreRank r;
-      if (!(ss >> r.name >> r.points)) continue;
+      ScoreRank rank;
+      if (!(ss >> rank.name >> rank.points)) continue;
       bool ok = true;
-      for (int& v : r.values) ok = ok && static_cast<bool>(ss >> v);
+      for (int& value : rank.values) ok = ok && static_cast<bool>(ss >> value);
       if (!ok) {
-        if (err) *err = "score table: incomplete rank " + r.name;
+        if (err) *err = "score table: incomplete rank " + rank.name;
         return false;
       }
-      ranks.push_back(std::move(r));
+      ranks.push_back(std::move(rank));
     } else {
-      std::vector<int> v;
+      std::vector<int> values;
       int x = 0;
-      while (ss >> x) v.push_back(x);
-      rows[key] = std::move(v);
+      while (ss >> x) values.push_back(x);
+      rows[key] = std::move(values);
     }
   }
   if (ranks.size() != size_t(kRanks)) {
@@ -54,9 +54,9 @@ int ScoreTable::rankOf(uint32_t score) const {
 }
 
 int ScoreTable::scoreByAction(int event, int index) const {
-  auto at = [&](const char* key, size_t i) {
-    const auto* r = row(key);
-    return r && i < r->size() ? (*r)[i] : 0;
+  auto at = [&](const char* key, size_t column) {
+    const auto* rowValues = row(key);
+    return rowValues && column < rowValues->size() ? (*rowValues)[column] : 0;
   };
   auto level = [&](int col) {
     if (index < 0 || index > 4) return 0;

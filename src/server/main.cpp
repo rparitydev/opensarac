@@ -73,10 +73,10 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "  - the server also reads \"GameDir = <game directory>\" from its --config file\n");
       return 2;
     }
-    for (const std::string& n : inst.notes) std::fprintf(stderr, "game data: %s\n", n.c_str());
+    for (const std::string& note : inst.notes) std::fprintf(stderr, "game data: %s\n", note.c_str());
     cfg.gameDir = where.dir.string();
-    if (auto v = Vfs::open(where.dir, nullptr))  // the edition only names the data; the rules do not depend on it
-      std::printf("game data: %s - %s%s%s\n", cfg.gameDir.c_str(), chooseEdition(*v, std::nullopt).describe().c_str(),
+    if (auto vfs = Vfs::open(where.dir, nullptr))  // the edition only names the data; the rules do not depend on it
+      std::printf("game data: %s - %s%s%s\n", cfg.gameDir.c_str(), chooseEdition(*vfs, std::nullopt).describe().c_str(),
                   inst.version.empty() ? "" : ", ", inst.version.c_str());
   }
   // the server's own rule files (EconomyDir) - the configured / built-in directory, else next to the
@@ -86,9 +86,10 @@ int main(int argc, char** argv) {
     std::error_code ec;
     if (!fs::exists(fs::path(cfg.economyDir) / "prices.cfg", ec)) {
       const fs::path exe = fs::absolute(fs::path(argv[0]), ec).parent_path();
-      for (const fs::path& p : {exe / "../share/opensarac/config/server", exe / "config/server", exe / "../config/server"})
-        if (fs::exists(p / "prices.cfg", ec)) {
-          cfg.economyDir = fs::weakly_canonical(p, ec).string();
+      for (const fs::path& dir :
+           {exe / "../share/opensarac/config/server", exe / "config/server", exe / "../config/server"})
+        if (fs::exists(dir / "prices.cfg", ec)) {
+          cfg.economyDir = fs::weakly_canonical(dir, ec).string();
           break;
         }
     }

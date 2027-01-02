@@ -19,9 +19,9 @@ MineField& MineField::operator=(MineField&&) noexcept = default;
 bool MineField::load(const std::string& gameDir, std::string* err) {
   auto vfs = Vfs::open(gameDir, err);
   if (!vfs) return false;
-  auto t = loadTerrain(*vfs, err);
-  if (!t) return false;
-  terrain_ = std::make_unique<Terrain>(std::move(*t));
+  auto terrain = loadTerrain(*vfs, err);
+  if (!terrain) return false;
+  terrain_ = std::make_unique<Terrain>(std::move(*terrain));
   // World::groundHeight: world x / z -> cell space (x / cell + width / 2, depth / 2 - z / cell)
   ground_ = [tr = terrain_.get()](float x, float z) {
     return tr->heightAt((x / float(tr->cellSize) + float(tr->width / 2)) * float(tr->cellSize),
@@ -64,45 +64,45 @@ const std::array<int, 6>* MineField::box(int shipClass, int* radius) const {
   return &si->box;
 }
 
-uint32_t MineField::lay(uint16_t owner, int ownerCity, const MineSim& m, uint32_t ownerPlayer) {
-  Entry e;
-  e.id = nextId_++;
-  e.owner = owner;
-  e.ownerPlayer = ownerPlayer;
+uint32_t MineField::lay(uint16_t owner, int ownerCity, const MineSim& sim, uint32_t ownerPlayer) {
+  Entry entry;
+  entry.id = nextId_++;
+  entry.owner = owner;
+  entry.ownerPlayer = ownerPlayer;
   ++changes_;
-  e.ownerCity = ownerCity;
-  e.m = m;
-  mines_.push_back(e);
-  return e.id;
+  entry.ownerCity = ownerCity;
+  entry.m = sim;
+  mines_.push_back(entry);
+  return entry.id;
 }
 
 void MineField::attachOwner(uint32_t ownerPlayer, uint16_t station) {
   if (!ownerPlayer) return;
-  for (Entry& e : mines_)
-    if (e.ownerPlayer == ownerPlayer) e.owner = station;
+  for (Entry& mine : mines_)
+    if (mine.ownerPlayer == ownerPlayer) mine.owner = station;
 }
 
 void MineField::detachOwner(uint16_t station) {
   if (!station) return;
-  for (Entry& e : mines_)
-    if (e.owner == station) e.owner = 0;
+  for (Entry& mine : mines_)
+    if (mine.owner == station) mine.owner = 0;
 }
 
 void MineField::restore(std::vector<Entry> list) {
   mines_ = std::move(list);
-  for (Entry& e : mines_) {
-    e.owner = 0;
-    e.version = 1;
-    e.chainMs = 0;
-    nextId_ = std::max(nextId_, e.id + 1);
+  for (Entry& mine : mines_) {
+    mine.owner = 0;
+    mine.version = 1;
+    mine.chainMs = 0;
+    nextId_ = std::max(nextId_, mine.id + 1);
   }
   ++changes_;
 }
 
 bool MineField::fuse(uint32_t id) {
-  for (Entry& e : mines_)
-    if (e.id == id && !e.m.fuse) {
-      e.m.fuse = true;
+  for (Entry& mine : mines_)
+    if (mine.id == id && !mine.m.fuse) {
+      mine.m.fuse = true;
       return true;
     }
   return false;
@@ -110,73 +110,79 @@ bool MineField::fuse(uint32_t id) {
 
 void MineField::ignite(uint16_t owner) {  // World::manualDetonate: every manual mine of the player goes off
   if (!owner) return;
-  for (Entry& e : mines_)
-    if (e.owner == owner && e.m.manual) e.m.fuse = true;
+  for (Entry& mine : mines_)
+    if (mine.owner == owner && mine.m.manual) mine.m.fuse = true;
 }
 
-void MineField::triggerNear(const Vec3& p, float r) {
-  for (Entry& e : mines_) {
-    const Vec3 d = e.m.pos - p;
-    if (d.x * d.x + d.y * d.y + d.z * d.z < r * r) e.m.fuse = true;
+void MineField::triggerNear(const Vec3& pos, float radius) {
+  for (Entry& mine : mines_) {
+    const Vec3 delta = mine.m.pos - pos;
+    if (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z < radius * radius) mine.m.fuse = true;
   }
 }
 
 // FUN_005494d0 / FUN_00533420 from the server's view: every submarine within (4000) takes the full damage, within
 // (8000) a third, the layer's own one included; lying mines within 5000 follow 400 ms later (FUN_00549210).
-void MineField::explode(size_t i, const std::vector<Ship>& ships) {
-  const Entry e = mines_[i];
-  mines_.erase(mines_.begin() + long(i));
-  const DamageKind kind = mineDamageType(e.m);
-  for (const Ship& s : ships) {
-    const Vec3 d = s.pos - e.m.pos;
-    const int dmg = mineBlast(e.m.damage, std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z));
-    if (dmg > 0) hits_.push_back({s.station, e.owner, kind, e.m.fixed ? 0 : 3, std::min(dmg, 255)});
+void MineField::explode(size_t index, const std::vector<Ship>& ships) {
+  const Entry mine = mines_[index];
+  mines_.erase(mines_.begin() + long(index));
+  const DamageKind kind = mineDamageType(mine.m);
+  for (const Ship& ship : ships) {
+    const Vec3 delta = ship.pos - mine.m.pos;
+    const int dmg = mineBlast(mine.m.damage, std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z));
+    if (dmg > 0) hits_.push_back({ship.station, mine.owner, kind, mine.m.fixed ? 0 : 3, std::min(dmg, 255)});
   }
-  for (Entry& o : mines_) {  // the blast picture reaches 400 ms -> lying mines within 5000 cm (World: chainAt)
-    const Vec3 d = o.m.pos - e.m.pos;
-    if (o.m.fixed && !o.chainMs && fx::length3(int(d.x), int(d.y), int(d.z)) < kMineChainCm) o.chainMs = 400;
+  for (Entry& other : mines_) {  // the blast picture reaches 400 ms -> lying mines within 5000 cm (World: chainAt)
+    const Vec3 delta = other.m.pos - mine.m.pos;
+    if (other.m.fixed && !other.chainMs && fx::length3(int(delta.x), int(delta.y), int(delta.z)) < kMineChainCm)
+      other.chainMs = 400;
   }
-  gone_.push_back({e.id, e.m.pos, true, e.m.damage});
+  gone_.push_back({mine.id, mine.m.pos, true, mine.m.damage});
   ++changes_;
 }
 
 void MineField::step(const std::vector<Ship>& ships, const AtWar& atWar) {
   if (!ground_) return;
   for (size_t i = 0; i < mines_.size();) {
-    Entry& e = mines_[i];
-    if (e.chainMs > 0 && (e.chainMs -= 20) <= 0) e.m.fuse = true;
-    if (e.m.fuse) {  // set by a blast: goes off in its next tick
+    Entry& mine = mines_[i];
+    if (mine.chainMs > 0 && (mine.chainMs -= 20) <= 0) mine.m.fuse = true;
+    if (mine.m.fuse) {  // set by a blast: goes off in its next tick
       explode(i, ships);
       continue;
     }
-    if (mineArmed(e.m)) {
+    if (mineArmed(mine.m)) {
       // lying mines: |d| <= ship radius + 2000 (FUN_005494d0); armed depth charges: |d| < mine radius + 2000
       // (FUN_00522a90); then the gap to the ship's box < 2000 and the friend test from the layer's view
       bool hit = false;
-      for (const Ship& s : ships) {
+      for (const Ship& ship : ships) {
         int radius = 0;
-        const std::array<int, 6>* b = box(s.shipClass, &radius);
-        if (!b) continue;
-        const Vec3 d = s.pos - e.m.pos;
-        const int dist = fx::length3(int(d.x), int(d.y), int(d.z));
-        const int pre = mineReach(e.m, radius, mineRadius_);
+        const std::array<int, 6>* shipBox = box(ship.shipClass, &radius);
+        if (!shipBox) continue;
+        const Vec3 delta = ship.pos - mine.m.pos;
+        const int dist = fx::length3(int(delta.x), int(delta.y), int(delta.z));
+        const int pre = mineReach(mine.m, radius, mineRadius_);
         if (dist > pre) continue;
-        const int tag = e.m.smart ? e.m.tag : -1;
-        if (!mineHostile(tag, s.city, [&](int c, int t) { return atWar(e.ownerCity, c, t); })) continue;
-        const int g = mineShipGap(b->data(), s.pos, s.yaw, s.pitch, s.roll, e.m.pos);
-        if (mineTouches(g)) { hit = true; break; }
+        const int tag = mine.m.smart ? mine.m.tag : -1;
+        if (!mineHostile(tag, ship.city, [&](int cityA, int cityB) { return atWar(mine.ownerCity, cityA, cityB); }))
+          continue;
+        const int gap = mineShipGap(shipBox->data(), ship.pos, ship.yaw, ship.pitch, ship.roll, mine.m.pos);
+        if (mineTouches(gap)) {
+          hit = true;
+          break;
+        }
       }
       if (hit) { explode(i, ships); continue; }
     }
-    const MineSim before = e.m;
-    if (mineMoveTick(e.m, ground_) || before.fixed != e.m.fixed) {
+    const MineSim before = mine.m;
+    if (mineMoveTick(mine.m, ground_) || before.fixed != mine.m.fixed) {
       // the clients see the position in steps of 1 m and the state changes
-      if (before.settled != e.m.settled || before.fixed != e.m.fixed || int(before.pos.x / 100) != int(e.m.pos.x / 100) ||
-          int(before.pos.y / 100) != int(e.m.pos.y / 100) || int(before.pos.z / 100) != int(e.m.pos.z / 100))
-        ++e.version;
+      if (before.settled != mine.m.settled || before.fixed != mine.m.fixed ||
+          int(before.pos.x / 100) != int(mine.m.pos.x / 100) || int(before.pos.y / 100) != int(mine.m.pos.y / 100) ||
+          int(before.pos.z / 100) != int(mine.m.pos.z / 100))
+        ++mine.version;
       ++changes_;
     }
-    if (e.m.kind == 2 && before.timer > 0 && e.m.timer <= 0) ++e.version;  // armed
+    if (mine.m.kind == 2 && before.timer > 0 && mine.m.timer <= 0) ++mine.version;  // armed
     ++i;
   }
 }

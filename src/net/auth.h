@@ -44,11 +44,11 @@ Key randomKey();   // cryptographic random numbers; throws std::runtime_error wh
 Salt randomSalt();
 
 ClientKeys deriveKeys(std::string_view password, const Salt& salt, uint32_t iterations);  // slow on purpose
-Key clientProof(const ClientKeys& k, const Exchange& x);
+Key clientProof(const ClientKeys& keys, const Exchange& x);
 Key serverProof(const Key& serverKey, const Exchange& x);
-bool checkClientProof(const Verifier& v, const Exchange& x, const Key& proof);
+bool checkClientProof(const Verifier& verifier, const Exchange& x, const Key& proof);
 // the same; on success the client key it recovers (the secret of the session keys)
-bool checkClientProof(const Verifier& v, const Exchange& x, const Key& proof, Key& clientKey);
+bool checkClientProof(const Verifier& verifier, const Exchange& x, const Key& proof, Key& clientKey);
 
 // A312: the keys of the sealed messages after the login (net/seal.h), from a secret both sides hold and the exchange.
 // Secret: the client key for a known name (never sent, the relay of a login cannot compute it); the server key for a new
@@ -62,8 +62,8 @@ Key sessionMask(const Key& secret, const Exchange& x, std::string_view label);
 void xorInto(Key& value, const Key& mask);
 // the tag of a sealed message: HMAC-SHA-256(key, data) truncated to 16 bytes
 std::array<uint8_t, 16> tag(const Key& key, const uint8_t* data, size_t size);
-bool equalTag(const std::array<uint8_t, 16>& a, const std::array<uint8_t, 16>& b);
-bool equal(const Key& a, const Key& b);  // time does not depend on the content
+bool equalTag(const std::array<uint8_t, 16>& lhs, const std::array<uint8_t, 16>& rhs);
+bool equal(const Key& lhs, const Key& rhs);  // time does not depend on the content
 void wipe(std::string& secret);          // overwrites and clears
 
 }  // namespace sarac::net::auth

@@ -11,21 +11,21 @@ bool Client::start(const std::string& address, const std::string& name, uint8_t 
     if (err) *err = "invalid player name";
     return false;
   }
-  const auto a = parseAddress(address);
-  if (!a) {
+  const auto parsed = parseAddress(address);
+  if (!parsed) {
     if (err) *err = "invalid address '" + address + "'";
     return false;
   }
-  address_ = *a;
+  address_ = *parsed;
   lookup_.reset();
   hosts_.clear();
   hostUnknown_ = false;
   conn_ = 0;
-  if (a->numeric) {
-    hosts_ = {a->host};
+  if (parsed->numeric) {
+    hosts_ = {parsed->host};
     if (!connectNext(err)) return false;
   } else {
-    lookup_.emplace(a->host, lookup);
+    lookup_.emplace(parsed->host, lookup);
   }
   name_ = name;
   gameMode_ = gameMode;
@@ -45,24 +45,24 @@ std::string Client::defaultPassword;
 
 bool Client::connectNext(std::string* err) {
   while (!hosts_.empty() && !conn_) {
-    const Address a{hosts_.back(), address_.port, true};
+    const Address hostAddress{hosts_.back(), address_.port, true};
     hosts_.pop_back();
-    conn_ = t_.connect(a.str(), err);
+    conn_ = t_.connect(hostAddress.str(), err);
   }
   return conn_ != 0;
 }
 
-bool Client::providePassword(const std::string& p) { return providePassword(p, std::string()); }
+bool Client::providePassword(const std::string& password) { return providePassword(password, std::string()); }
 
-bool Client::providePassword(const std::string& p, const std::string& newPassword) {
-  if (state_ != State::NeedPassword || !challenge_ || p.empty() ||
-      (challenge_->newAccount && !auth::validPassword(p)))
+bool Client::providePassword(const std::string& password, const std::string& newPassword) {
+  if (state_ != State::NeedPassword || !challenge_ || password.empty() ||
+      (challenge_->newAccount && !auth::validPassword(password)))
     return false;
   if (!newPassword.empty() && (challenge_->newAccount || !auth::validPassword(newPassword) ||
                                challenge_->newIterations < auth::kMinIterations ||
                                challenge_->newIterations > auth::kMaxIterations))
     return false;
-  password_ = p;
+  password_ = password;
   newPassword_ = newPassword;
   state_ = State::LoggingIn;
   answerChallenge();
@@ -70,38 +70,39 @@ bool Client::providePassword(const std::string& p, const std::string& newPasswor
 }
 
 void Client::answerChallenge() {
-  const AuthChallenge& c = *challenge_;
-  const auth::ClientKeys keys = auth::deriveKeys(password_, c.salt, c.iterations);
-  exchange_ = {name_, auth::randomKey(), c.serverNonce, c.salt, c.iterations};
+  const AuthChallenge& challenge = *challenge_;
+  const auth::ClientKeys keys = auth::deriveKeys(password_, challenge.salt, challenge.iterations);
+  exchange_ = {name_, auth::randomKey(), challenge.serverNonce, challenge.salt, challenge.iterations};
   serverKey_ = keys.serverKey;
-  AuthReply r;
-  r.newAccount = c.newAccount;
-  r.clientNonce = exchange_.clientNonce;
-  r.proof = c.newAccount ? keys.storedKey : auth::clientProof(keys, exchange_);
-  if (c.newAccount) r.serverKey = keys.serverKey;
+  AuthReply reply;
+  reply.newAccount = challenge.newAccount;
+  reply.clientNonce = exchange_.clientNonce;
+  reply.proof = challenge.newAccount ? keys.storedKey : auth::clientProof(keys, exchange_);
+  if (challenge.newAccount) reply.serverKey = keys.serverKey;
   // A312: the session's secret - the client key of a known name, the (sent) server key of a new account
-  const auth::Key& secret = c.newAccount ? keys.serverKey : keys.clientKey;
-  if (!c.newAccount && !newPassword_.empty()) {  // A310: the new password's keys with a fresh salt, masked (A312)
-    r.change = true;
-    r.newSalt = auth::randomSalt();
-    const auth::ClientKeys nk = auth::deriveKeys(newPassword_, r.newSalt, c.newIterations);
-    r.newStoredKey = nk.storedKey;
-    r.newServerKey = nk.serverKey;
-    auth::xorInto(r.newStoredKey, auth::sessionMask(secret, exchange_, "new stored key"));
-    auth::xorInto(r.newServerKey, auth::sessionMask(secret, exchange_, "new server key"));
+  const auth::Key& secret = challenge.newAccount ? keys.serverKey : keys.clientKey;
+  if (!challenge.newAccount &&
+      !newPassword_.empty()) {  // A310: the new password's keys with a fresh salt, masked (A312)
+    reply.change = true;
+    reply.newSalt = auth::randomSalt();
+    const auth::ClientKeys nk = auth::deriveKeys(newPassword_, reply.newSalt, challenge.newIterations);
+    reply.newStoredKey = nk.storedKey;
+    reply.newServerKey = nk.serverKey;
+    auth::xorInto(reply.newStoredKey, auth::sessionMask(secret, exchange_, "new stored key"));
+    auth::xorInto(reply.newServerKey, auth::sessionMask(secret, exchange_, "new server key"));
     auth::wipe(newPassword_);
   }
-  t_.send(conn_, encode(r), Delivery::Reliable);
+  t_.send(conn_, encode(reply), Delivery::Reliable);
   t_.seal(conn_, auth::sessionKeys(secret, exchange_, true), {MsgType::Reject});
 }
 
 // A313: sign the exchange with the device key; the session's secret from X25519 with the server's value
 void Client::answerWithKey() {
-  const AuthChallenge& c = *challenge_;
+  const AuthChallenge& challenge = *challenge_;
   const auth::Ephemeral eph = auth::ephemeral();
-  exchange_ = {name_, auth::randomKey(), c.serverNonce, c.salt, c.iterations};
-  const auto t = auth::keyTranscript(exchange_, c.serverEph, eph.pub, deviceKey_->pub);
-  const auto shared = auth::agree(eph.priv, c.serverEph);
+  exchange_ = {name_, auth::randomKey(), challenge.serverNonce, challenge.salt, challenge.iterations};
+  const auto transcript = auth::keyTranscript(exchange_, challenge.serverEph, eph.pub, deviceKey_->pub);
+  const auto shared = auth::agree(eph.priv, challenge.serverEph);
   if (!shared) {
     t_.close(conn_, "bad login challenge");
     conn_ = 0;
@@ -109,16 +110,17 @@ void Client::answerWithKey() {
     state_ = State::Closed;
     return;
   }
-  AuthReply r;
-  r.keyLogin = true;
-  r.clientNonce = exchange_.clientNonce;
-  r.clientEph = eph.pub;
-  r.device = deviceKey_->pub;
-  r.signature = auth::signWith(*deviceKey_, t);
-  t_.send(conn_, encode(r), Delivery::Reliable);
+  AuthReply reply;
+  reply.keyLogin = true;
+  reply.clientNonce = exchange_.clientNonce;
+  reply.clientEph = eph.pub;
+  reply.device = deviceKey_->pub;
+  reply.signature = auth::signWith(*deviceKey_, transcript);
+  t_.send(conn_, encode(reply), Delivery::Reliable);
   keyLogin_ = true;
   // a server that does not know the key asks again, for the password (plain: it has not sealed yet)
-  t_.seal(conn_, auth::sessionKeys(auth::keySecret(*shared, t), exchange_, true), {MsgType::Reject, MsgType::AuthChallenge});
+  t_.seal(conn_, auth::sessionKeys(auth::keySecret(*shared, transcript), exchange_, true),
+          {MsgType::Reject, MsgType::AuthChallenge});
 }
 
 void Client::tick(int64_t nowMs) {
@@ -133,9 +135,9 @@ void Client::tick(int64_t nowMs) {
   }
   std::vector<Event> ev;
   t_.poll(ev);
-  for (auto& e : ev) {
-    if (e.conn != conn_) continue;
-    if (!t_.open(e)) {  // A312: not sealed with the session keys
+  for (auto& event : ev) {
+    if (event.conn != conn_) continue;
+    if (!t_.open(event)) {  // A312: not sealed with the session keys
       if (state_ == State::LoggingIn) {  // a server that does not know the account cannot seal its answer
         t_.close(conn_, "server proof wrong");
         conn_ = 0;
@@ -145,24 +147,24 @@ void Client::tick(int64_t nowMs) {
       }
       continue;
     }
-    switch (e.type) {
+    switch (event.type) {
       case Event::Type::Connected: {
-        Hello h;
-        h.name = name_;
-        h.gameMode = gameMode_;
-        h.arena = arena_;
-        t_.send(conn_, encode(h), Delivery::Reliable);
+        Hello hello;
+        hello.name = name_;
+        hello.gameMode = gameMode_;
+        hello.arena = arena_;
+        t_.send(conn_, encode(hello), Delivery::Reliable);
         state_ = State::LoggingIn;
         break;
       }
       case Event::Type::Disconnected:
-        closeReason_ = e.reason;
+        closeReason_ = event.reason;
         conn_ = 0;
         if (state_ == State::Connecting && connectNext(nullptr)) break;  // the next address of the host name
         if (state_ != State::Rejected) state_ = State::Closed;
         break;
       case Event::Type::Message: {
-        const auto type = peekType(e.data);
+        const auto type = peekType(event.data);
         if (!type) break;
         const bool again = *type == MsgType::AuthChallenge && keyLogin_ && !keyRefused_ && state_ == State::LoggingIn;
         if (again) {  // A313: the device key is not registered - the password, without the seal of the key login
@@ -172,7 +174,7 @@ void Client::tick(int64_t nowMs) {
           challenge_.reset();
         }
         if (*type == MsgType::AuthChallenge && state_ == State::LoggingIn && !challenge_) {
-          challenge_ = decodeAuthChallenge(e.data);
+          challenge_ = decodeAuthChallenge(event.data);
           if (!challenge_ || challenge_->iterations < auth::kMinIterations || challenge_->iterations > auth::kMaxIterations) {
             t_.close(conn_, "bad login challenge");
             conn_ = 0;
@@ -184,31 +186,33 @@ void Client::tick(int64_t nowMs) {
           else if (!password_.empty() && (!challenge_->newAccount || createAccounts)) answerChallenge();
           else state_ = State::NeedPassword;
         } else if (*type == MsgType::Welcome && state_ == State::LoggingIn) {
-          if (auto w = decodeWelcome(e.data)) {
+          if (auto welcome = decodeWelcome(event.data)) {
             // the server must know the account as well (RFC 5802 server signature), else it only pretends to
             // a key login: the sealed answer shows the server took the signature (it proves no account knowledge)
-            if (!challenge_ || (!keyLogin_ && !auth::equal(w->serverProof, auth::serverProof(serverKey_, exchange_)))) {
+            if (!challenge_ ||
+                (!keyLogin_ && !auth::equal(welcome->serverProof, auth::serverProof(serverKey_, exchange_)))) {
               t_.close(conn_, "server proof wrong");
               conn_ = 0;
               closeReason_ = "the server could not prove that it knows this account";
               state_ = State::Closed;
               return;
             }
-            welcome_ = *w;
+            welcome_ = *welcome;
             state_ = State::Online;
             if (deviceKey_ && !keyLogin_) t_.send(conn_, encode(KeyAdd{deviceKey_->pub}), Delivery::Reliable);  // A313
             timeSent_ = 0;
             nextTime_ = nowMs;
           }
         } else if (*type == MsgType::Reject) {
-          if (auto r = decodeReject(e.data)) reject_ = *r;
+          if (auto reject = decodeReject(event.data)) reject_ = *reject;
           state_ = State::Rejected;
         } else if (*type == MsgType::TimeReply) {
-          if (auto r = decodeTimeReply(e.data)) clock_.addSample(r->clientTime, r->serverTime, nowMs);
+          if (auto timeReply = decodeTimeReply(event.data))
+            clock_.addSample(timeReply->clientTime, timeReply->serverTime, nowMs);
         } else if (*type == MsgType::Sightings) {
-          if (auto m = decodeSightings(e.data)) {
-            for (auto& s : m->subs)
-              if (s.station != welcome_.station) others_[s.station] = {s.state, nowMs};
+          if (auto sightings = decodeSightings(event.data)) {
+            for (auto& sighting : sightings->subs)
+              if (sighting.station != welcome_.station) others_[sighting.station] = {sighting.state, nowMs};
             // an answer means a report was accepted: a reported jump is done (the server may ignore early reports)
             if (teleportSent_) {
               own_.flags &= ~SubState::Teleported;
@@ -218,25 +222,26 @@ void Client::tick(int64_t nowMs) {
             stateInterval_ = kStateStartMs;
           }
         } else if (*type == MsgType::PlayerInfo) {
-          if (auto p = decodePlayerInfo(e.data)) {
-            if (p->name.empty()) {
-              peers_.erase(p->station);
-              others_.erase(p->station);
+          if (auto playerInfo = decodePlayerInfo(event.data)) {
+            if (playerInfo->name.empty()) {
+              peers_.erase(playerInfo->station);
+              others_.erase(playerInfo->station);
             } else {
-              peers_[p->station] = {p->name, p->city, p->cityFlags, p->beaconFlags, p->rank};
+              peers_[playerInfo->station] = {playerInfo->name, playerInfo->city, playerInfo->cityFlags,
+                                             playerInfo->beaconFlags, playerInfo->rank};
             }
           }
         } else if (*type == MsgType::GameInfo) {
-          if (auto g = decodeGameInfo(e.data)) gameInfo_ = *g;
+          if (auto game = decodeGameInfo(event.data)) gameInfo_ = *game;
         } else if (*type == MsgType::StartInfoDone) {  // 0x8C FUN_004a8880: DAT_006427f4 = 1
           startInfoDone_ = true;
         } else if (*type == MsgType::Correction) {
-          if (auto m = decodeCorrection(e.data)) correction_ = *m;
+          if (auto correction = decodeCorrection(event.data)) correction_ = *correction;
         } else if (*type == MsgType::Bye) {
           state_ = State::Closed;
           closeReason_ = "server closed the session";
         } else {
-          inbox_.push_back(std::move(e.data));
+          inbox_.push_back(std::move(event.data));
         }
         break;
       }
@@ -248,10 +253,10 @@ void Client::tick(int64_t nowMs) {
     nextTime_ = nowMs + (timeSent_ < kBurst ? kBurstMs : kIntervalMs);
   }
   if (state_ == State::Online && hasOwn_ && clock_.valid() && nowMs >= nextState_) {
-    SubState s = own_;
-    s.netTime = clock_.serverTime(nowMs);
-    t_.send(conn_, encode(s), Delivery::Unreliable);
-    if (s.flags & SubState::Teleported) teleportSent_ = true;
+    SubState state = own_;
+    state.netTime = clock_.serverTime(nowMs);
+    t_.send(conn_, encode(state), Delivery::Unreliable);
+    if (state.flags & SubState::Teleported) teleportSent_ = true;
     nextState_ = nowMs + stateInterval_;
     stateInterval_ = std::min(stateInterval_ + kStateStepMs, kStateMaxMs);
   }

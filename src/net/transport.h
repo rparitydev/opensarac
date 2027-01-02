@@ -39,13 +39,15 @@ public:
   // Client: start connecting to "host:port" (numeric IPv4/IPv6 address); 0 + error text on failure. The
   // Connected event follows in poll().
   virtual ConnId connect(const std::string& address, std::string* err = nullptr) = 0;
-  virtual bool send(ConnId c, const void* data, size_t size, Delivery d) = 0;
-  bool send(ConnId c, const std::vector<uint8_t>& data, Delivery d) { return send(c, data.data(), data.size(), d); }
+  virtual bool send(ConnId conn, const void* data, size_t size, Delivery delivery) = 0;
+  bool send(ConnId conn, const std::vector<uint8_t>& data, Delivery delivery) {
+    return send(conn, data.data(), data.size(), delivery);
+  }
   // Closes the connection (reliable data still pending is flushed first); no Disconnected event for own closes.
-  virtual void close(ConnId c, const std::string& reason = {}) = 0;
+  virtual void close(ConnId conn, const std::string& reason = {}) = 0;
   // Appends all pending events.
   virtual void poll(std::vector<Event>& out) = 0;
-  virtual ConnStats stats(ConnId c) const = 0;
+  virtual ConnStats stats(ConnId conn) const = 0;
 };
 
 // Library lifetime (once per process; reference counted). Must succeed before createTransport().

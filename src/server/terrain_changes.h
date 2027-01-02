@@ -39,14 +39,14 @@ class TakenObjects {
   size_t size() const { return m_.size(); }
   uint64_t changes() const { return changes_; }
   const std::unordered_map<long long, int64_t>& all() const { return m_; }
-  void put(long long key, int64_t s) { m_[key] = s; }
+  void put(long long key, int64_t takenAt) { m_[key] = takenAt; }
 
  private:
   std::unordered_map<long long, int64_t> m_;
   uint64_t changes_ = 0;
 };
 
-bool loadTaken(db::Connection& c, TakenObjects& t);
-void saveTaken(db::Connection& c, const TakenObjects& t);
+bool loadTaken(db::Connection& conn, TakenObjects& taken);
+void saveTaken(db::Connection& conn, const TakenObjects& taken);
 
 }  // namespace sarac::server

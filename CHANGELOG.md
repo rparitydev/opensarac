@@ -18,8 +18,9 @@ protocol 56).
 
 ### Changed
 - Code readability (no change in behaviour; every step checked against the full self test output):
-  - Names say what a value means, with its unit, in the server's message handlers, the network protocol, the online
-    session, the transport ships and the network tests; header and definition use the same parameter names.
+  - Names say what a value means, with its unit, in the whole server (message handlers, database, stores and checks),
+    the whole network layer, the online session, the transport ships and the network tests; header and definition
+    use the same parameter names.
   - Types instead of number codes: weapon types, damage kinds, animal events and transport messages are `enum class`
     types (the values on the wire stay the same).
   - Shared definitions instead of copies: the 20-ms tick (`game/tick.h`), the π constants (`core/math_constants.h`),

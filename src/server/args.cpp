@@ -13,30 +13,30 @@ bool parseServerArgs(const std::vector<std::string>& args, Config& cfg, ServerAr
     return value;
   };
   for (size_t i = 0; i < args.size(); ++i) {
-    const std::string& a = args[i];
+    const std::string& arg = args[i];
     const bool more = i + 1 < args.size();
-    if (a == "--version") {
+    if (arg == "--version") {
       out.version = true;
       return true;
     }
-    if (a == "--config" && more) {
+    if (arg == "--config" && more) {
       std::string why;
       if (!loadConfig(args[++i], cfg, &why)) {
         if (err) *err = "config: " + why;
         return false;
       }
-    } else if (a == "--data" && more) {
+    } else if (arg == "--data" && more) {
       out.dataDir = args[++i];
-    } else if (a == "--port" && more) {
-      const auto port = number(a, args[++i], 1, 65535);  // the same bounds as Port in the config file
+    } else if (arg == "--port" && more) {
+      const auto port = number(arg, args[++i], 1, 65535);  // the same bounds as Port in the config file
       if (!port) return false;
       cfg.port = static_cast<uint16_t>(*port);
-    } else if (a == "--db" && more) {
+    } else if (arg == "--db" && more) {
       cfg.database = args[++i];
-    } else if (a == "--reset-password" && more) {
+    } else if (arg == "--reset-password" && more) {
       out.resetPassword = args[++i];
-    } else if (a == "--mode" && more) {
-      const auto mode = number(a, args[++i], 0, 255);  // the same bounds as GameMode in the config file
+    } else if (arg == "--mode" && more) {
+      const auto mode = number(arg, args[++i], 0, 255);  // the same bounds as GameMode in the config file
       if (!mode) return false;
       cfg.gameMode = static_cast<int>(*mode);
     } else {

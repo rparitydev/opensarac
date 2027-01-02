@@ -13,23 +13,23 @@ bool ClockSync::addSample(int64_t t0, int64_t server, int64_t t1) {
   window_.push_back({rtt, off});
   if (window_.size() > kWindow) window_.pop_front();
   const auto best = std::min_element(window_.begin(), window_.end(),
-                                     [](const Sample& a, const Sample& b) { return a.rtt < b.rtt; });
+                                     [](const Sample& lhs, const Sample& rhs) { return lhs.rtt < rhs.rtt; });
   target_ = best->offset;
   bestRtt_ = best->rtt;
   if (!valid_) {
     applied_ = target_;
     valid_ = true;
   } else {
-    const int64_t d = target_ - applied_;
-    if (d > kStepMs || d < -kStepMs) applied_ = target_;
-    else applied_ += std::clamp(d, -kSlewMs, kSlewMs);
+    const int64_t offsetMs = target_ - applied_;
+    if (offsetMs > kStepMs || offsetMs < -kStepMs) applied_ = target_;
+    else applied_ += std::clamp(offsetMs, -kSlewMs, kSlewMs);
   }
   return true;
 }
 
 int64_t ClockSync::serverTime(int64_t now) {
-  const int64_t t = now + applied_;
-  last_ = std::max(last_, t);  // a backward correction holds the clock instead of turning it back
+  const int64_t correctedMs = now + applied_;
+  last_ = std::max(last_, correctedMs);  // a backward correction holds the clock instead of turning it back
   return last_;
 }
 

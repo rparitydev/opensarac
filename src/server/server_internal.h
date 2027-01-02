@@ -23,20 +23,25 @@ inline constexpr int64_t kWeaponLeftMs = 4000;
 inline constexpr size_t kMaxWeaponsShown = 4096;
 
 // the original server: city, CityFlags & 0x3F, BeaconFlags
-inline net::PlayerInfo playerInfo(const Server::Session& s) {
-  return {s.station, static_cast<uint8_t>(s.player.city), static_cast<uint8_t>(s.player.cityFlags & 0x3F),
-          static_cast<uint8_t>(s.player.beaconFlags & 0xFF), s.player.name, static_cast<uint8_t>(s.player.rank)};
+inline net::PlayerInfo playerInfo(const Server::Session& session) {
+  return {session.station,
+          static_cast<uint8_t>(session.player.city),
+          static_cast<uint8_t>(session.player.cityFlags & 0x3F),
+          static_cast<uint8_t>(session.player.beaconFlags & 0xFF),
+          session.player.name,
+          static_cast<uint8_t>(session.player.rank)};
 }
 
 // a net position inside the world (0..kWorldSize): reports outside it (forged / garbage) take no part in the police
-inline bool netInWorld(const int32_t p[3]) {
+inline bool netInWorld(const int32_t pos[3]) {
   using net::kWorldSize;
-  return p[0] >= 0 && p[0] < kWorldSize && p[2] >= 0 && p[2] < kWorldSize;
+  return pos[0] >= 0 && pos[0] < kWorldSize && pos[2] >= 0 && pos[2] < kWorldSize;
 }
-inline Vec3 worldOfNet(const int32_t p[3]) {
+inline Vec3 worldOfNet(const int32_t pos[3]) {
   using net::kWorldSize;
-  const int32_t h = kWorldSize / 2;
-  return Vec3{float(p[0] >= h ? p[0] - kWorldSize : p[0]), float(p[1]), float(p[2] >= h ? p[2] - kWorldSize : p[2])};
+  const int32_t half = kWorldSize / 2;
+  return Vec3{float(pos[0] >= half ? pos[0] - kWorldSize : pos[0]), float(pos[1]),
+              float(pos[2] >= half ? pos[2] - kWorldSize : pos[2])};
 }
 
 }  // namespace sarac::server

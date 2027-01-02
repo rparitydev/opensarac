@@ -8,8 +8,8 @@
 namespace sarac::server {
 
 // restores stocks, consumption, war flags, prices and the last calculation time; false = no (complete) stored state
-bool loadEconomy(db::Connection& c, CityEconomy& e);
+bool loadEconomy(db::Connection& conn, CityEconomy& economy);
 // replaces the stored rows (one transaction)
-void saveEconomy(db::Connection& c, const CityEconomy& e);
+void saveEconomy(db::Connection& conn, const CityEconomy& economy);
 
 }  // namespace sarac::server

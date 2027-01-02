@@ -7,39 +7,40 @@
 namespace sarac::server {
 
 bool TerrainRules::load(const std::string& dir, std::string* err) {
-  const std::filesystem::path p = std::filesystem::path(dir) / "terrain.cfg";
-  std::ifstream in(p);
+  const std::filesystem::path path = std::filesystem::path(dir) / "terrain.cfg";
+  std::ifstream in(path);
   if (!in) {
-    if (err) *err = "terrain rules missing: " + p.string();
+    if (err) *err = "terrain rules missing: " + path.string();
     return false;
   }
-  TerrainRules r;
+  TerrainRules rules;
   std::string line;
   while (std::getline(in, line)) {
-    if (const size_t c = line.find(';'); c != std::string::npos) line.resize(c);
+    if (const size_t comment = line.find(';'); comment != std::string::npos) line.resize(comment);
     std::istringstream ss(line);
     std::string key;
-    int v = 0;
-    if (!(ss >> key >> v)) continue;
-    if (key == "CellRadius") r.cellRadius = v;
-    else if (key == "RequestReach") r.requestReach = v;
-    else if (key == "RequestMinMs") r.requestMinMs = v;
-    else if (key == "RestoreUnitSeconds") r.restoreUnitSeconds = v;
-    else if (key == "EffectMinMs") r.effectMinMs = v;
-    else if (key == "DockReach") r.dockReach = v;
-    else if (key == "DockMinMs") r.dockMinMs = v;
-    else if (key == "CitySaracsMinMs") r.citySaracsMinMs = v;
-    else if (key == "LauncherReloadMs") r.launcherReloadMs = v;
-    else if (key == "LauncherShotReach") r.launcherShotReach = v;
-    else if (key == "LauncherLockReach") r.launcherLockReach = v;
+    int value = 0;
+    if (!(ss >> key >> value)) continue;
+    if (key == "CellRadius") rules.cellRadius = value;
+    else if (key == "RequestReach") rules.requestReach = value;
+    else if (key == "RequestMinMs") rules.requestMinMs = value;
+    else if (key == "RestoreUnitSeconds") rules.restoreUnitSeconds = value;
+    else if (key == "EffectMinMs") rules.effectMinMs = value;
+    else if (key == "DockReach") rules.dockReach = value;
+    else if (key == "DockMinMs") rules.dockMinMs = value;
+    else if (key == "CitySaracsMinMs") rules.citySaracsMinMs = value;
+    else if (key == "LauncherReloadMs") rules.launcherReloadMs = value;
+    else if (key == "LauncherShotReach") rules.launcherShotReach = value;
+    else if (key == "LauncherLockReach") rules.launcherLockReach = value;
   }
-  if (r.cellRadius <= 0 || r.cellRadius > 32 || r.requestReach <= 0 || r.requestMinMs < 0 || r.restoreUnitSeconds <= 0 ||
-      r.effectMinMs < 0 || r.dockReach <= 0 || r.dockMinMs < 0 || r.citySaracsMinMs <= 0 ||
-      r.launcherReloadMs <= 0 || r.launcherShotReach <= 0 || r.launcherLockReach <= 0) {
-    if (err) *err = "terrain rules incomplete: " + p.string();
+  if (rules.cellRadius <= 0 || rules.cellRadius > 32 || rules.requestReach <= 0 || rules.requestMinMs < 0 ||
+      rules.restoreUnitSeconds <= 0 || rules.effectMinMs < 0 || rules.dockReach <= 0 || rules.dockMinMs < 0 ||
+      rules.citySaracsMinMs <= 0 || rules.launcherReloadMs <= 0 || rules.launcherShotReach <= 0 ||
+      rules.launcherLockReach <= 0) {
+    if (err) *err = "terrain rules incomplete: " + path.string();
     return false;
   }
-  *this = r;
+  *this = rules;
   return true;
 }
 
@@ -60,30 +61,30 @@ void TakenObjects::take(long long key, int64_t nowS) {
 }
 
 std::vector<long long> TakenObjects::keys(const std::function<bool(long long)>& keep) const {
-  std::vector<long long> v;
-  for (const auto& [k, s] : m_)
-    if (keep(k)) v.push_back(k);
-  return v;
+  std::vector<long long> keys;
+  for (const auto& [key, takenAt] : m_)
+    if (keep(key)) keys.push_back(key);
+  return keys;
 }
 
-bool loadTaken(db::Connection& c, TakenObjects& t) {
+bool loadTaken(db::Connection& conn, TakenObjects& taken) {
   bool any = false;
-  auto st = c.prepare("SELECT SpawnKey, TakenAt FROM TakenObjects");
+  auto st = conn.prepare("SELECT SpawnKey, TakenAt FROM TakenObjects");
   while (st->step()) {
     if (st->integer(0) < 0) continue;
-    t.put(st->integer(0), st->integer(1));
+    taken.put(st->integer(0), st->integer(1));
     any = true;
   }
   return any;
 }
 
-void saveTaken(db::Connection& c, const TakenObjects& t) {
-  db::Transaction tr(c);
-  c.exec("DELETE FROM TakenObjects");
-  auto ins = c.prepare("INSERT INTO TakenObjects (SpawnKey, TakenAt) VALUES (?, ?)");
-  for (const auto& [k, s] : t.all()) {
-    ins->bind(1, int64_t{k});
-    ins->bind(2, s);
+void saveTaken(db::Connection& conn, const TakenObjects& taken) {
+  db::Transaction tr(conn);
+  conn.exec("DELETE FROM TakenObjects");
+  auto ins = conn.prepare("INSERT INTO TakenObjects (SpawnKey, TakenAt) VALUES (?, ?)");
+  for (const auto& [key, takenAt] : taken.all()) {
+    ins->bind(1, int64_t{key});
+    ins->bind(2, takenAt);
     ins->step();
     ins->reset();
   }

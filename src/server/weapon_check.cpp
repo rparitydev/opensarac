@@ -13,101 +13,104 @@ namespace sarac::server {
 namespace wr = weapon_rules;
 
 WeaponLimits weaponLimitsOf(const inv::Items& items, const Catalog& cat, WeaponType type, bool tower) {
-  WeaponLimits l;
+  WeaponLimits limits;
   if (tower) {
-    l.maxSpeed = weapons::kProjectileSpeedUpgraded;
-    l.range = 40000;
-    l.guided = true;
-    return l;
+    limits.maxSpeed = weapons::kProjectileSpeedUpgraded;
+    limits.range = 40000;
+    limits.guided = true;
+    return limits;
   }
   const int ammo = type == WeaponType::LightTorpedo ? 0 : inv::launcherAmmoFor(type);
-  if (ammo < 0) return l;
+  if (ammo < 0) return limits;
   const bool u2 = inv::launcherInstalled(items, cat, ammo, 2);
-  const weapons::Shot b = weapons::baseShot(ammo, false, u2);
-  l.maxSpeed = b.maxSpeed;
-  l.range = b.range;
-  l.net = ammo == 14;
-  l.harpoon = ammo == 6;
-  l.guided = !l.net && inv::launcherInstalled(items, cat, ammo, 4);
-  return l;
+  const weapons::Shot base = weapons::baseShot(ammo, false, u2);
+  limits.maxSpeed = base.maxSpeed;
+  limits.range = base.range;
+  limits.net = ammo == 14;
+  limits.harpoon = ammo == 6;
+  limits.guided = !limits.net && inv::launcherInstalled(items, cat, ammo, 4);
+  return limits;
 }
 
-void entryDir(const net::WeaponEntry& e, float out[3]) {
-  const float y = net::unpackAngle(e.yaw), p = net::unpackAngle(e.pitch);
-  out[0] = std::sin(y) * std::cos(p);
-  out[1] = std::sin(p);
-  out[2] = std::cos(y) * std::cos(p);
+void entryDir(const net::WeaponEntry& entry, float out[3]) {
+  const float yaw = net::unpackAngle(entry.yaw), pitch = net::unpackAngle(entry.pitch);
+  out[0] = std::sin(yaw) * std::cos(pitch);
+  out[1] = std::sin(pitch);
+  out[2] = std::cos(yaw) * std::cos(pitch);
 }
 
 namespace {
-double distance(const std::array<int32_t, 3>& a, const int32_t b[3]) {
-  return std::sqrt(double(wrapDelta(a[0], b[0])) * wrapDelta(a[0], b[0]) + double(b[1] - a[1]) * (b[1] - a[1]) +
-                   double(wrapDelta(a[2], b[2])) * wrapDelta(a[2], b[2]));
+double distance(const std::array<int32_t, 3>& from, const int32_t to[3]) {
+  return std::sqrt(double(wrapDelta(from[0], to[0])) * wrapDelta(from[0], to[0]) +
+                   double(to[1] - from[1]) * (to[1] - from[1]) +
+                   double(wrapDelta(from[2], to[2])) * wrapDelta(from[2], to[2]));
 }
-double toSub(const net::WeaponEntry& e, const int32_t sub[3]) {
-  const std::array<int32_t, 3> p{e.pos[0], e.pos[1], e.pos[2]};
-  return distance(p, sub);
+double toSub(const net::WeaponEntry& entry, const int32_t sub[3]) {
+  const std::array<int32_t, 3> pos{entry.pos[0], entry.pos[1], entry.pos[2]};
+  return distance(pos, sub);
 }
-void take(WeaponTrack& tr, const net::WeaponEntry& e, int64_t t) {
-  tr.type = e.type;
-  tr.pos = {e.pos[0], e.pos[1], e.pos[2]};
-  entryDir(e, tr.dir);
-  tr.speed = e.speed;
-  tr.t = t;
+void take(WeaponTrack& tr, const net::WeaponEntry& entry, int64_t timeMs) {
+  tr.type = entry.type;
+  tr.pos = {entry.pos[0], entry.pos[1], entry.pos[2]};
+  entryDir(entry, tr.dir);
+  tr.speed = entry.speed;
+  tr.t = timeMs;
 }
 }  // namespace
 
-WeaponVerdict weaponLaunch(const net::WeaponEntry& e, const int32_t sub[3], int subRadius, int subSpeed, int64_t t,
-                           const WeaponLimits& lim, const WeaponTolerance& tol, bool fromTower, WeaponTrack& out) {
-  if (e.speed > std::max(lim.maxSpeed, subSpeed) + tol.speedSlack) return WeaponVerdict::Speed;
+WeaponVerdict weaponLaunch(const net::WeaponEntry& entry, const int32_t sub[3], int subRadius, int subSpeed,
+                           int64_t timeMs, const WeaponLimits& lim, const WeaponTolerance& tol, bool fromTower,
+                           WeaponTrack& out) {
+  if (entry.speed > std::max(lim.maxSpeed, subSpeed) + tol.speedSlack) return WeaponVerdict::Speed;
   if (!fromTower) {
     const double reach = subRadius + wr::kLaunchAhead + wr::kLaunchDown + tol.launchSlackCm +
                          double(lim.maxSpeed) * tol.launchMs / 1000.0;
-    if (toSub(e, sub) > reach) return WeaponVerdict::Launch;
+    if (toSub(entry, sub) > reach) return WeaponVerdict::Launch;
   }
   out = WeaponTrack{};
   out.lim = lim;
-  out.firstT = t;
+  out.firstT = timeMs;
   out.held = lim.guided;
-  take(out, e, t);
+  take(out, entry, timeMs);
   return WeaponVerdict::Ok;
 }
 
-WeaponVerdict weaponStep(WeaponTrack& tr, const net::WeaponEntry& e, const int32_t sub[3], int subRadius, int subSpeed,
-                         int64_t t, const WeaponTolerance& tol) {
-  const int64_t dt = std::max<int64_t>(t - tr.t, 0);
+WeaponVerdict weaponStep(WeaponTrack& tr, const net::WeaponEntry& entry, const int32_t sub[3], int subRadius,
+                         int subSpeed, int64_t timeMs, const WeaponTolerance& tol) {
+  const int64_t dt = std::max<int64_t>(timeMs - tr.t, 0);
   const int ticks = int((dt + kTickMs - 1) / kTickMs);
-  const WeaponLimits& L = tr.lim;
-  if (L.net) {  // the package / net hang at the SARAC: speed, within its range of it
-    if (e.speed > std::max({L.maxSpeed, subSpeed, tr.speed}) + tol.speedSlack) return WeaponVerdict::Speed;
-    if (toSub(e, sub) > subRadius + wr::kLaunchAhead + wr::kLaunchDown + L.range + tol.rangeSlackCm)
+  const WeaponLimits& limits = tr.lim;
+  if (limits.net) {  // the package / net hang at the SARAC: speed, within its range of it
+    if (entry.speed > std::max({limits.maxSpeed, subSpeed, tr.speed}) + tol.speedSlack) return WeaponVerdict::Speed;
+    if (toSub(entry, sub) > subRadius + wr::kLaunchAhead + wr::kLaunchDown + limits.range + tol.rangeSlackCm)
       return WeaponVerdict::Range;
-    take(tr, e, t);
+    take(tr, entry, timeMs);
     return WeaponVerdict::Ok;
   }
   // guided: held at the launching ship (FUN_00525340) - only near the SARAC, the speed stays
-  if (L.guided && t - tr.firstT < wr::kHoldMs + tol.holdSlackMs &&
-      toSub(e, sub) <= subRadius + wr::kLaunchAhead + wr::kLaunchDown + tol.launchSlackCm) {
-    if (e.speed > L.maxSpeed + tol.speedSlack) return WeaponVerdict::Speed;
-    take(tr, e, t);
+  if (limits.guided && timeMs - tr.firstT < wr::kHoldMs + tol.holdSlackMs &&
+      toSub(entry, sub) <= subRadius + wr::kLaunchAhead + wr::kLaunchDown + tol.launchSlackCm) {
+    if (entry.speed > limits.maxSpeed + tol.speedSlack) return WeaponVerdict::Speed;
+    take(tr, entry, timeMs);
     tr.held = true;
     return WeaponVerdict::Ok;
   }
-  const int accel = wr::accelPerTick(L.guided, L.harpoon);
+  const int accel = wr::accelPerTick(limits.guided, limits.harpoon);
   // after the hold the time since the hold's end counts (the speed was held)
-  const int vEnd = wr::reachableSpeed(tr.speed, ticks, accel, L.maxSpeed);
-  if (e.speed > vEnd + tol.speedSlack) return WeaponVerdict::Speed;
-  const double way = distance(tr.pos, e.pos);
-  if (way > wr::longestWay(tr.speed, ticks, accel, L.maxSpeed) + tol.posSlackCm) return WeaponVerdict::Way;
-  float d[3];
-  entryDir(e, d);
-  const double c = std::clamp(double(d[0]) * tr.dir[0] + double(d[1]) * tr.dir[1] + double(d[2]) * tr.dir[2], -1.0, 1.0);
-  const double turn = std::acos(c);
-  const double allowed = (L.guided ? ticks * wr::guidedTurnPerTick() : 0.0) + tol.turnSlackMrad / 1000.0;
+  const int vEnd = wr::reachableSpeed(tr.speed, ticks, accel, limits.maxSpeed);
+  if (entry.speed > vEnd + tol.speedSlack) return WeaponVerdict::Speed;
+  const double way = distance(tr.pos, entry.pos);
+  if (way > wr::longestWay(tr.speed, ticks, accel, limits.maxSpeed) + tol.posSlackCm) return WeaponVerdict::Way;
+  float dir[3];
+  entryDir(entry, dir);
+  const double cosTurn =
+      std::clamp(double(dir[0]) * tr.dir[0] + double(dir[1]) * tr.dir[1] + double(dir[2]) * tr.dir[2], -1.0, 1.0);
+  const double turn = std::acos(cosTurn);
+  const double allowed = (limits.guided ? ticks * wr::guidedTurnPerTick() : 0.0) + tol.turnSlackMrad / 1000.0;
   if (!tr.held && turn > allowed) return WeaponVerdict::Turn;
   tr.travelled += way;
-  if (tr.travelled > L.range + tol.rangeSlackCm) return WeaponVerdict::Range;
-  take(tr, e, t);
+  if (tr.travelled > limits.range + tol.rangeSlackCm) return WeaponVerdict::Range;
+  take(tr, entry, timeMs);
   tr.held = false;
   return WeaponVerdict::Ok;
 }

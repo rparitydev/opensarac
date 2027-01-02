@@ -41,7 +41,7 @@ public:
   // the seabed object with this spawn key: catalog id and position (world coordinates, not wrapped)
   bool spawn(long long key, int& itemId, float pos[3]) const;
   // the area of SEL_CITY `sel` (1..6) in world coordinates (World::cityArea): x / z corner, w / d size
-  bool cityArea(int sel, int& x, int& z, int& w, int& d) const;
+  bool cityArea(int sel, int& x, int& z, int& width, int& depth) const;
   // the refineries of REFINERY.TX$ (the clients' layout, all free)
   const RefineryData& refineries() const;
   // the outposts of CITY\REMOTE.TX$ (platform positions, kinds; all boxes empty)
@@ -62,7 +62,7 @@ public:
   // A293: a police boat of the world (index (city - 1) * 8 + n: geometry, sector) and its attack
   // movement (Police::chase, world coordinates)
   bool policeBoat(int index, PoliceBoat& out) const;
-  void policeChase(PoliceBoat& b, const Vec3& player) const;
+  void policeChase(PoliceBoat& boat, const Vec3& player) const;
   static int depthDamageRate(int depth, bool deepHull);  // World::depthDamageRate per 20-ms tick (FUN_004bf650)
   const ObModel* animalOb(int type) const;  // World::animalOb
   // the animals of ANIMALS.TX$ distributed like the clients (FUN_0047ffe0, fixed seed); nullptr without data
@@ -79,10 +79,11 @@ public:
   // a player of that class with the server's items and ship parts (inv::apply / inv::applyShip); false = they do not fit
   bool playerOf(int shipClass, const inv::Items& items, const inv::Ship& ship, Player& out) const;
   // the launch of a tower torpedo and one tick's probe (World::towerLaunch / torpedoProbe)
-  bool towerLaunch(int refinery, int place, int upgrades, const Vec3& target, torpedo_sim::Flight& f, int& damage) const;
-  int torpedoProbe(const torpedo_sim::Flight& f, Vec3 pts[10], bool objectAt[10], bool& ground) const;
+  bool towerLaunch(int refinery, int place, int upgrades, const Vec3& target, torpedo_sim::Flight& flight,
+                   int& damage) const;
+  int torpedoProbe(const torpedo_sim::Flight& flight, Vec3 pts[10], bool objectAt[10], bool& ground) const;
 
-private:
+ private:
   std::unique_ptr<Vfs> vfs_;
   Catalog catalog_;
   std::vector<ShipClass> classes_;

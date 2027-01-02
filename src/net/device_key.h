@@ -27,9 +27,9 @@ std::optional<DeviceKey> loadDeviceKey(const std::filesystem::path& file, std::s
 std::optional<DeviceKey> createDeviceKey(const std::filesystem::path& file, std::string* err = nullptr);
 // the file's key, a new one when there is no file yet (a damaged file is not replaced: nullopt + err)
 std::optional<DeviceKey> deviceKey(const std::filesystem::path& file, std::string* err = nullptr);
-void wipe(DeviceKey& k);  // overwrites the private key
+void wipe(DeviceKey& key);  // overwrites the private key
 
-Signature signWith(const DeviceKey& k, const std::vector<uint8_t>& message);
+Signature signWith(const DeviceKey& key, const std::vector<uint8_t>& message);
 bool verifySignature(const PublicKey& pub, const std::vector<uint8_t>& message, const Signature& sig);
 bool validPublicKey(const PublicKey& pub);  // a point OpenSSL takes as an Ed25519 key
 

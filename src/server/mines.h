@@ -24,15 +24,15 @@ namespace sarac::server {
 // War table of the mine's layer (World::setCombatWars from his view): free for all everybody, team combat peace only
 // between the layer's team and the lower ones (original quirk); full game: the city war table the clients get with 0x26
 // (FUN_00422540 - before, every foreign city counted as friendly; A216). Game types as in combat.h.
-inline bool mineLayerAtWar(int gameMode, int ownerCity, int a, int b, const std::function<bool(int, int)>& fullGameWar) {
-  if (a < 1 || b < 1 || a > 6 || b > 6) return false;
+inline bool mineLayerAtWar(int gameMode, int ownerCity, int cityA, int cityB,
+                           const std::function<bool(int, int)>& fullGameWar) {
+  if (cityA < 1 || cityB < 1 || cityA > 6 || cityB > 6) return false;
   if (gameMode == 2) return true;            // kFreeForAll
-  if (gameMode != 1) return a != b && fullGameWar(a, b);  // not kTeamCombat: full game / demo
-  if (a == b) return false;
-  const int i = (a > b ? a : b) - 1;
-  return i != ownerCity - 1;
+  if (gameMode != 1) return cityA != cityB && fullGameWar(cityA, cityB);  // not kTeamCombat: full game / demo
+  if (cityA == cityB) return false;
+  const int higherCity = (cityA > cityB ? cityA : cityB) - 1;
+  return higherCity != ownerCity - 1;
 }
-
 
 // what the server knows of a ship class (TRN\PLAYER.GXT and its model): box maxX minX maxY minY maxZ minZ, radius,
 // DockingCoord (class), NoisePercent - for the mines and the checks of game/ram_sim.h
@@ -81,7 +81,7 @@ public:
   // the ship class (class 0 for unknown ones), nullptr before load / setFlat
   const ShipInfo* ship(int shipClass) const;
 
-  uint32_t lay(uint16_t owner, int ownerCity, const MineSim& m, uint32_t ownerPlayer = 0);
+  uint32_t lay(uint16_t owner, int ownerCity, const MineSim& sim, uint32_t ownerPlayer = 0);
   // the player's mines follow him from station to station: login -> attach, logout -> detach (owner 0)
   void attachOwner(uint32_t ownerPlayer, uint16_t station);
   void detachOwner(uint16_t station);
@@ -90,28 +90,36 @@ public:
   uint64_t changes() const { return changes_; }  // +1 per laid / changed / removed mine (save when it moved on)
   void ignite(uint16_t owner);                 // manual detonation: the owner's mines with "manual"
   bool fuse(uint32_t id);                      // set off at the next step (a transport ship touched it)
-  void triggerNear(const Vec3& p, float r);    // FUN_00549140: a weapon ended there (500 cm)
+  void triggerNear(const Vec3& pos, float radius);  // FUN_00549140: a weapon ended there (500 cm)
   // one 20 ms step per call; ships = submarines with a fresh state
   void step(const std::vector<Ship>& ships, const AtWar& atWar);
-  std::vector<Hit> takeHits() { std::vector<Hit> h; h.swap(hits_); return h; }
-  std::vector<Gone> takeGone() { std::vector<Gone> g; g.swap(gone_); return g; }
+  std::vector<Hit> takeHits() {
+    std::vector<Hit> hits;
+    hits.swap(hits_);
+    return hits;
+  }
+  std::vector<Gone> takeGone() {
+    std::vector<Gone> gone;
+    gone.swap(gone_);
+    return gone;
+  }
   const std::vector<Entry>& mines() const { return mines_; }
   float groundAt(float x, float z) const { return ground_ ? ground_(x, z) : 0.0f; }
 
 private:
-  void explode(size_t i, const std::vector<Ship>& ships);
-  const std::array<int, 6>* box(int shipClass, int* radius) const;
-  std::function<float(float, float)> ground_;
-  std::unique_ptr<Terrain> terrain_;
-  std::map<int, ShipInfo> ships_;  // ship class -> box, radius, docking point, noise
-  ShipInfo flatShip_{};
-  bool flat_ = false;
-  int mineRadius_ = 0;  // object\weapon\mine\mine.ob
-  std::vector<Entry> mines_;
-  uint32_t nextId_ = 1;
-  uint64_t changes_ = 0;
-  std::vector<Hit> hits_;
-  std::vector<Gone> gone_;
+ void explode(size_t index, const std::vector<Ship>& ships);
+ const std::array<int, 6>* box(int shipClass, int* radius) const;
+ std::function<float(float, float)> ground_;
+ std::unique_ptr<Terrain> terrain_;
+ std::map<int, ShipInfo> ships_;  // ship class -> box, radius, docking point, noise
+ ShipInfo flatShip_{};
+ bool flat_ = false;
+ int mineRadius_ = 0;  // object\weapon\mine\mine.ob
+ std::vector<Entry> mines_;
+ uint32_t nextId_ = 1;
+ uint64_t changes_ = 0;
+ std::vector<Hit> hits_;
+ std::vector<Gone> gone_;
 };
 
 }  // namespace sarac::server

@@ -33,7 +33,7 @@ enum class ColumnType { Integer, BigInt, Real, Text, Blob };
 class Statement {
 public:
   virtual ~Statement() = default;
-  virtual void bind(int index, const Value& v) = 0;
+  virtual void bind(int index, const Value& value) = 0;
   virtual bool step() = 0;
   virtual void reset() = 0;  // ready to run again; bindings stay
   virtual int columnCount() const = 0;
@@ -51,7 +51,7 @@ public:
   virtual std::string_view backend() const = 0;  // "sqlite", later "postgresql", ...
   virtual void exec(std::string_view sql) = 0;  // one or more statements without parameters
   virtual std::unique_ptr<Statement> prepare(std::string_view sql) = 0;
-  virtual std::string typeName(ColumnType t, int length = 0) const = 0;  // DDL type for this backend
+  virtual std::string typeName(ColumnType type, int length = 0) const = 0;  // DDL type for this backend
   virtual void begin() = 0;
   virtual void commit() = 0;
   virtual void rollback() = 0;
@@ -66,11 +66,13 @@ public:
 // RAII transaction: rolls back unless commit was called.
 class Transaction {
 public:
-  explicit Transaction(Connection& c) : c_(c) { c_.begin(); }
-  ~Transaction() {
-    if (!done_) {
-      try { c_.rollback(); } catch (...) {}
-    }
+ explicit Transaction(Connection& conn) : c_(conn) { c_.begin(); }
+ ~Transaction() {
+   if (!done_) {
+     try {
+       c_.rollback();
+     } catch (...) {}
+   }
   }
   void commit() { c_.commit(); done_ = true; }
   Transaction(const Transaction&) = delete;

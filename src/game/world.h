@@ -614,7 +614,9 @@ class World {
   bool docking() const { return dock_.inst >= 0; }
   // FUN_00420e20 -> FUN_00420630(.., player): docking starts (gate opens, the SARAC glides to the gate)
   // area of SEL_CITY `sel` (DAT_006396fc[sel] +0 / +4 / +8 / +0xC) in world coordinates; false = unknown
-  bool cityArea(int sel, int& x, int& z, int& w, int& d) const { return cityRectBySel(sel, x, z, w, d); }
+  bool cityArea(int sel, int& x, int& z, int& width, int& depth) const {
+    return cityRectBySel(sel, x, z, width, depth);
+  }
   bool startDockingIfPossible();                 // city index if the sub is docking (original rule), else -1
   void towingPoints(int cityIndex);  // FUN_004bffc0 points for towing a SARAC home (0x1B / 0x1C)
   int lastTowPoints() const { return tow_.lastPoints; }  // tests: the last towing event (0 = none)
@@ -1041,11 +1043,11 @@ class World {
  private:
   using Transport = TransportShip;  // game/transports.h
   void destroyTransport(size_t i);  // FUN_00552d30
-  void netTransportMines(size_t i);  // lying server mines touched by ship i (FUN_00533d40 -> 0x99)
+  void netTransportMines(size_t index);  // lying server mines touched by the ship at this index (FUN_00533d40 -> 0x99)
   // TRANSPORT_SHIP vtable 0x595E90: +0x20 FUN_004b10c0 (point test), +0x48 FUN_00552590 (damage) -> FUN_00552d30
   int transportHitBy(const Vec3& p, int radius) const { return transports_.hitBy(p, radius); }
   static int transportPhase(const Transport& t) { return Transports::phase(t); }
-  bool cityRectBySel(int sel, int& x, int& z, int& w, int& d) const;    // DAT_006396fc[sel] +0 / +4 / +8 / +0xC
+  bool cityRectBySel(int sel, int& x, int& z, int& width, int& depth) const;  // DAT_006396fc[sel] +0 / +4 / +8 / +0xC
   int transportMineGap(const Transport& t, const Vec3& m) const { return transports_.mineGap(t, m); }
   void damageTransport(size_t i, int points);
   void areaDamageTransports(const Vec3& at, int damage, int exclude);
@@ -1536,10 +1538,10 @@ class World {
  private:
   using Carcass = sarac::Carcass;  // game/carcass.h
   long long nextCarcassKey_ = -1;  // keys of carcasses / beacons (< 0, unique even after removals)
-  bool cellVisible(const Vec3& p) const;  // the cell of p is in the visible square around the camera (A158)
+  bool cellVisible(const Vec3& pos) const;  // the cell of pos is in the visible square around the camera (A158)
   void updateSalvage();  // FUN_005221c0 for the falling carcasses (beacons, dropped devices)
   // FUN_00521e90 with direction d (horizontal, 1024) and speed +0x154 at p (model origin)
-  void dropSalvage(Carcass c, const Vec3& p, const std::array<int, 3>& d, int speed);
+  void dropSalvage(Carcass carcass, const Vec3& pos, const std::array<int, 3>& dir, int speed);
   void dropFromSub(Carcass c);  // FUN_00521ab0 (param 5 = 1000, 6 = 0): 100 cm below the SARAC
   // FUN_00521ab0(.., vs, hi, lo, visible) from an object at p with heading d and speed: 100 cm lower, +0x238 = vs,
   // FUN_00522110(hi, lo): drift direction rand(0, 0x3FF), drift speed rand(lo, hi)

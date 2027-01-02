@@ -16,7 +16,7 @@ struct CameraRules {
   bool load(const std::string& dir, std::string* err = nullptr);
 };
 
-std::vector<net::CameraEntry> loadCameras(db::Connection& c, uint32_t player);
-void saveCameras(db::Connection& c, uint32_t player, const std::vector<net::CameraEntry>& v);
+std::vector<net::CameraEntry> loadCameras(db::Connection& conn, uint32_t player);
+void saveCameras(db::Connection& conn, uint32_t player, const std::vector<net::CameraEntry>& cameras);
 
 }  // namespace sarac::server

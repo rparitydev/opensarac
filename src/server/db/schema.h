@@ -8,9 +8,9 @@ namespace sarac::db {
 // Current schema version of this build.
 int schemaVersion();
 // Version stored in the database (0 = empty database).
-int storedSchemaVersion(Connection& c);
+int storedSchemaVersion(Connection& conn);
 // Creates or upgrades the schema to schemaVersion in one transaction per step. Throws Error if the database is
 // newer than this build.
-void migrate(Connection& c);
+void migrate(Connection& conn);
 
 }  // namespace sarac::db

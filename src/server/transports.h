@@ -42,21 +42,22 @@ struct ShipTransport {
   int64_t notice = 0;            // (wall seconds)
   std::vector<std::pair<int, int>> goods;  // catalogue id, units
   uint16_t asker = 0;            // own, not stored: the station that got the 0x6E
-  bool operator==(const ShipTransport& o) const {
-    return id == o.id && refinery == o.refinery && city == o.city && automatic == o.automatic &&
-           cityOwned == o.cityOwned && owner == o.owner && name == o.name && start == o.start && wayMs == o.wayMs &&
-           wayReported == o.wayReported && damage == o.damage && notice == o.notice && goods == o.goods;
+  bool operator==(const ShipTransport& other) const {
+    return id == other.id && refinery == other.refinery && city == other.city && automatic == other.automatic &&
+           cityOwned == other.cityOwned && owner == other.owner && name == other.name && start == other.start &&
+           wayMs == other.wayMs && wayReported == other.wayReported && damage == other.damage &&
+           notice == other.notice && goods == other.goods;
   }
 };
 
 class TransportBoard {
  public:
   // TRANSPORT0C: the next ident (16 bit, 0 skipped; the original starts at 1 after -1)
-  ShipTransport& add(ShipTransport t);
+  ShipTransport& add(ShipTransport transport);
   ShipTransport* find(uint16_t id);
   void remove(uint16_t id);
   const std::vector<ShipTransport>& all() const { return list_; }
-  void restore(std::vector<ShipTransport> v);
+  void restore(std::vector<ShipTransport> transports);
   void changed() { ++changes_; }
   uint64_t changes() const { return changes_; }
 
@@ -66,7 +67,7 @@ class TransportBoard {
   uint64_t changes_ = 0;
 };
 
-void loadTransports(db::Connection& c, TransportBoard& b);
-void saveTransports(db::Connection& c, const TransportBoard& b);  // replaces the table (one transaction)
+void loadTransports(db::Connection& conn, TransportBoard& board);
+void saveTransports(db::Connection& conn, const TransportBoard& board);  // replaces the table (one transaction)
 
 }  // namespace sarac::server

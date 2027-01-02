@@ -5,27 +5,27 @@ namespace sarac::db {
 std::unique_ptr<Connection> openSqlite(const std::string& path);  // sqlite.cpp
 
 int64_t Statement::integer(int index) const {
-  const Value v = column(index);
-  if (auto p = std::get_if<int64_t>(&v)) return *p;
-  if (auto p = std::get_if<double>(&v)) return static_cast<int64_t>(*p);
-  if (auto p = std::get_if<std::string>(&v)) return std::stoll(*p);
+  const Value value = column(index);
+  if (auto asInteger = std::get_if<int64_t>(&value)) return *asInteger;
+  if (auto asReal = std::get_if<double>(&value)) return static_cast<int64_t>(*asReal);
+  if (auto asText = std::get_if<std::string>(&value)) return std::stoll(*asText);
   return 0;
 }
 
 double Statement::real(int index) const {
-  const Value v = column(index);
-  if (auto p = std::get_if<double>(&v)) return *p;
-  if (auto p = std::get_if<int64_t>(&v)) return static_cast<double>(*p);
-  if (auto p = std::get_if<std::string>(&v)) return std::stod(*p);
+  const Value value = column(index);
+  if (auto asReal = std::get_if<double>(&value)) return *asReal;
+  if (auto asInteger = std::get_if<int64_t>(&value)) return static_cast<double>(*asInteger);
+  if (auto asText = std::get_if<std::string>(&value)) return std::stod(*asText);
   return 0.0;
 }
 
 std::string Statement::text(int index) const {
-  const Value v = column(index);
-  if (auto p = std::get_if<std::string>(&v)) return *p;
-  if (auto p = std::get_if<int64_t>(&v)) return std::to_string(*p);
-  if (auto p = std::get_if<double>(&v)) return std::to_string(*p);
-  if (auto p = std::get_if<Blob>(&v)) return std::string(p->begin(), p->end());
+  const Value value = column(index);
+  if (auto asText = std::get_if<std::string>(&value)) return *asText;
+  if (auto asInteger = std::get_if<int64_t>(&value)) return std::to_string(*asInteger);
+  if (auto asReal = std::get_if<double>(&value)) return std::to_string(*asReal);
+  if (auto asBlob = std::get_if<Blob>(&value)) return std::string(asBlob->begin(), asBlob->end());
   return {};
 }
 

@@ -15,20 +15,20 @@
 namespace sarac::server {
 namespace {
 
-std::string trim(std::string s) {
-  auto sp = [](unsigned char c) { return std::isspace(c) != 0; };
-  s.erase(s.begin(), std::find_if_not(s.begin(), s.end(), sp));
-  s.erase(std::find_if_not(s.rbegin(), s.rend(), sp).base(), s.end());
-  return s;
+std::string trim(std::string text) {
+  auto sp = [](unsigned char ch) { return std::isspace(ch) != 0; };
+  text.erase(text.begin(), std::find_if_not(text.begin(), text.end(), sp));
+  text.erase(std::find_if_not(text.rbegin(), text.rend(), sp).base(), text.end());
+  return text;
 }
 
-std::string lower(std::string s) {
-  for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  return s;
+std::string lower(std::string text) {
+  for (auto& ch : text) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  return text;
 }
 
-bool toInt(const std::string& v, long lo, long hi, long& out) {
-  const std::optional<long long> value = parseInteger(v, lo, hi);
+bool toInt(const std::string& text, long lo, long hi, long& out) {
+  const std::optional<long long> value = parseInteger(text, lo, hi);
   if (value) out = static_cast<long>(*value);
   return value.has_value();
 }
@@ -45,7 +45,7 @@ bool parseConfig(const std::string& text, Config& cfg, std::string* err) {
   };
   while (std::getline(in, line)) {
     ++no;
-    if (auto c = line.find(';'); c != std::string::npos) line.erase(c);
+    if (auto comment = line.find(';'); comment != std::string::npos) line.erase(comment);
     line = trim(line);
     if (line.empty()) continue;
     const auto eq = line.find('=');
@@ -53,10 +53,10 @@ bool parseConfig(const std::string& text, Config& cfg, std::string* err) {
     const std::string key = lower(trim(line.substr(0, eq)));
     std::string val = trim(line.substr(eq + 1));
     if (val.size() >= 2 && val.front() == '"' && val.back() == '"') val = val.substr(1, val.size() - 2);
-    long n = 0;
+    long number = 0;
     auto num = [&](long lo, long hi, auto& field) {
-      if (!toInt(val, lo, hi, n)) return bad("invalid value for " + key);
-      field = static_cast<std::remove_reference_t<decltype(field)>>(n);
+      if (!toInt(val, lo, hi, number)) return bad("invalid value for " + key);
+      field = static_cast<std::remove_reference_t<decltype(field)>>(number);
       return true;
     };
     if (key == "port") { if (!num(1, 65535, cfg.port)) return false; }
@@ -103,9 +103,9 @@ bool parseConfig(const std::string& text, Config& cfg, std::string* err) {
     else if (key == "weaponholdslackms") { if (!num(0, 10000, cfg.weaponHoldSlackMs)) return false; }
     else if (key == "weapontowerms") { if (!num(0, 60000, cfg.weaponTowerMs)) return false; }
     else if (key == "checkweapons") {
-      int v = 1;
-      if (!num(0, 1, v)) return false;
-      cfg.checkWeapons = v != 0;
+      int flag = 1;
+      if (!num(0, 1, flag)) return false;
+      cfg.checkWeapons = flag != 0;
     }
     else if (key == "towerhitmargincm") { if (!num(0, 10000, cfg.towerHitMarginCm)) return false; }
     else if (key == "towerlaunchlagms") { if (!num(0, 10000, cfg.towerLaunchLagMs)) return false; }
@@ -124,32 +124,32 @@ bool parseConfig(const std::string& text, Config& cfg, std::string* err) {
     else if (key == "policesectormargincm") { if (!num(0, 100000, cfg.policeSectorMarginCm)) return false; }
     else if (key == "policehitwindowms") { if (!num(1000, 600000, cfg.policeHitWindowMs)) return false; }
     else if (key == "runpolice") {
-      int v = 1;
-      if (!num(0, 1, v)) return false;
-      cfg.runPolice = v != 0;
+      int flag = 1;
+      if (!num(0, 1, flag)) return false;
+      cfg.runPolice = flag != 0;
     }
     else if (key == "checkcrashes") {
-      int v = 1;
-      if (!num(0, 1, v)) return false;
-      cfg.checkCrashes = v != 0;
+      int flag = 1;
+      if (!num(0, 1, flag)) return false;
+      cfg.checkCrashes = flag != 0;
     }
     else if (key == "checktowerhits") {
-      int v = 1;
-      if (!num(0, 1, v)) return false;
-      cfg.checkTowerHits = v != 0;
+      int flag = 1;
+      if (!num(0, 1, flag)) return false;
+      cfg.checkTowerHits = flag != 0;
     }
     else if (key == "escorttolerancepercent") { if (!num(0, 1000, cfg.escortTolerancePercent)) return false; }
     else if (key == "escortslackcm") { if (!num(0, 100000, cfg.escortSlackCm)) return false; }
     else if (key == "escortliftcm") { if (!num(0, 100000, cfg.escortLiftCm)) return false; }
     else if (key == "checkescorts") {
-      int v = 1;
-      if (!num(0, 1, v)) return false;
-      cfg.checkEscorts = v != 0;
+      int flag = 1;
+      if (!num(0, 1, flag)) return false;
+      cfg.checkEscorts = flag != 0;
     }
     else if (key == "checknoise") {
-      int v = 1;
-      if (!num(0, 1, v)) return false;
-      cfg.checkNoise = v != 0;
+      int flag = 1;
+      if (!num(0, 1, flag)) return false;
+      cfg.checkNoise = flag != 0;
     }
     else if (key == "ramspeedwindowms") { if (!num(0, 10000, cfg.ramSpeedWindowMs)) return false; }
     else if (key == "ramextrapolatems") { if (!num(0, 5000, cfg.ramExtrapolateMs)) return false; }
@@ -158,24 +158,24 @@ bool parseConfig(const std::string& text, Config& cfg, std::string* err) {
     else if (key == "lifeslackunits") { if (!num(0, 1000, cfg.lifeSlackUnits)) return false; }
     else if (key == "lifegapms") { if (!num(0, 600000, cfg.lifeGapMs)) return false; }
     else if (key == "checklife") {
-      int v = 1;
-      if (!num(0, 1, v)) return false;
-      cfg.checkLife = v != 0;
+      int flag = 1;
+      if (!num(0, 1, flag)) return false;
+      cfg.checkLife = flag != 0;
     }
     else if (key == "checkmoves") {
-      int v = 1;
-      if (!num(0, 1, v)) return false;
-      cfg.checkMoves = v != 0;
+      int flag = 1;
+      if (!num(0, 1, flag)) return false;
+      cfg.checkMoves = flag != 0;
     }
     else if (key == "checkjumps") {
-      int v = 1;
-      if (!num(0, 1, v)) return false;
-      cfg.checkJumps = v != 0;
+      int flag = 1;
+      if (!num(0, 1, flag)) return false;
+      cfg.checkJumps = flag != 0;
     }
     else if (key == "checkstartplace") {
-      int v = 1;
-      if (!num(0, 1, v)) return false;
-      cfg.checkStartPlace = v != 0;
+      int flag = 1;
+      if (!num(0, 1, flag)) return false;
+      cfg.checkStartPlace = flag != 0;
     }
     else if (key == "logintimeoutms") { if (!num(100, 600000, cfg.loginTimeoutMs)) return false; }
     else if (key == "authtimeoutms") { if (!num(1000, 600000, cfg.authTimeoutMs)) return false; }
@@ -193,13 +193,13 @@ bool parseConfig(const std::string& text, Config& cfg, std::string* err) {
 }
 
 bool loadConfig(const std::string& path, Config& cfg, std::string* err) {
-  std::ifstream f(path, std::ios::binary);
-  if (!f) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
     if (err) *err = "cannot read " + path;
     return false;
   }
   std::stringstream ss;
-  ss << f.rdbuf();
+  ss << in.rdbuf();
   return parseConfig(ss.str(), cfg, err);
 }
 
