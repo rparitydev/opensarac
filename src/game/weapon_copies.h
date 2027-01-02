@@ -18,7 +18,8 @@ namespace sarac {
 
 struct WeaponCopy {
   uint16_t station = 0;
-  uint8_t type = 0, id = 0;
+  WeaponType type = WeaponType::None;
+  uint8_t id = 0;
   Vec3 pos, dir;
   int speed = 0, maxSpeed = 0;
   bool hidden = false;  // +0x224: hit something locally, shown again with the next report
@@ -59,7 +60,13 @@ struct RemoteWeapons {
   std::optional<KingpinStep> kingpin;
 };
 
-struct LaunchMark { uint16_t station = 0; uint8_t type = 0, id = 0; bool aimed = false, stealth = false; double ms = 0; };
+struct LaunchMark {
+  uint16_t station = 0;
+  WeaponType type = WeaponType::None;
+  uint8_t id = 0;
+  bool aimed = false, stealth = false;
+  double ms = 0;
+};
 
 class WeaponCopies {
  public:
@@ -68,7 +75,7 @@ class WeaponCopies {
     std::function<std::shared_ptr<MoveState>()> kingpinMoves;     // move groups of a new kingpin copy
     std::function<bool(const WeaponCopy&)> touches;  // Object_CollideObjects FUN_0054a240 without the owner's proxy
     std::function<void(const Vec3&)> bubble;          // the cloud.bi of a torpedo copy's trail
-    std::function<void(int type, const Vec3&)> explosion;  // expl.bi / blexpl.bi (0x13)
+    std::function<void(WeaponType type, const Vec3&)> explosion;  // expl.bi / blexpl.bi (shock torpedo)
     std::function<void(KingpinCopy&)> placeKingpin;   // FUN_005290e0 at the owner (or the tow target)
   };
   WeaponCopies(const WorldContext& ctx, Hooks hooks) : ctx_(ctx), hooks_(std::move(hooks)) {}
@@ -88,11 +95,11 @@ class WeaponCopies {
   void update();  // one 20 ms tick of every copy and kingpin copy
   void ownerLeft(uint16_t station);  // 0x01: the owner's copies explode and are gone
   void clear();
-  void launcherShotFrom(uint16_t station, uint8_t type, uint8_t id, bool atMe, bool stealth);
-  void ended(uint16_t station, uint8_t type, uint8_t id, const Vec3& pos);  // 0x0F
+  void launcherShotFrom(uint16_t station, WeaponType type, uint8_t id, bool atMe, bool stealth);
+  void ended(uint16_t station, WeaponType type, uint8_t id, const Vec3& pos);  // 0x0F
   // stepInfo type number of a launcher (vtable +0x60 = +0x20C from its launch function): light 1 (FUN_00555790),
   // shock 0x13 (FUN_00555ee0), heavy 2 (FUN_00556670), harpoon 3 (FUN_00556c00)
-  static uint8_t launcherNetType(int ammoType);
+  static WeaponType launcherNetType(int ammoType);
   static void crossNormalized(const int a[3], const int b[3], int out[3]);  // FUN_00553370: n(a x b), 1024 long
   static void kingpinTick(KingpinCopy& k);
   bool tick(WeaponCopy& c);             // FUN_00529840 / FUN_00528e70 / FUN_0052a140 (20 ms); false = gone

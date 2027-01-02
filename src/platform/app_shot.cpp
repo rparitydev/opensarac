@@ -118,6 +118,53 @@ void blitCentered(Framebuffer& fb, const Image& img) {
   }
 }
 
+// --event-track (headless, with --state world): every key with every modifier through onEvent at sea, one 20 ms step
+// after each; prints a fingerprint of what the events changed (compared before and after moving the event code). The
+// beam (it moves the window's mouse) and the screenshot key (it writes a file) are left out
+int App::eventTrack() {
+  ensureWorld();
+  if (!netSession) netSession = std::make_unique<OnlineSession>(front, world, OnlineSession::Hooks{});
+  uint64_t hash = 0xcbf29ce484222325ULL;
+  auto fnv = [&](const void* data, size_t size) {
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    for (size_t i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
+  };
+  int events = 0;
+  const SDL_Keymod kMods[] = {SDL_KMOD_NONE, SDL_KMOD_LSHIFT, SDL_KMOD_LCTRL, SDL_KMOD_LALT};
+  for (const SDL_Keymod mod : kMods)
+    for (int code = SDL_SCANCODE_A; code < SDL_SCANCODE_KP_HEXADECIMAL; ++code) {
+      const auto scancode = SDL_Scancode(code);
+      const int command = front.keymap.dispatch(dikCode(scancode), keyMods(mod));
+      if (command == kCmdBeam || command == kCmdScreenshot) continue;
+      for (const bool down : {true, false}) {
+        SDL_Event ev{};
+        ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        ev.key.scancode = scancode;
+        ev.key.key = SDL_GetKeyFromScancode(scancode, mod, false);
+        ev.key.mod = mod;
+        ev.key.down = down;
+        ev.key.timestamp = SDL_GetTicksNS();
+        onEvent(ev);
+        ++events;
+      }
+      if (front.state() == FrontEnd::State::World) world->update(0.02f);
+      const Vec3 pos = world->subPos();
+      const int64_t state[] = {int64_t(front.state()), int64_t(world->view()), world->cockpitMode(),
+                               world->autopilotOn(), world->hasNavPoint(), world->radioTyping(), statsLine,
+                               keyHelp.open, front.helpOpen(), front.graphics.size, front.graphics.ground,
+                               front.graphics.objects, front.graphics.visual, front.graphics.lights,
+                               front.graphics.explosions, front.audio.level[0], front.audio.level[1],
+                               world->sub().throttlePercent(), int64_t(std::lround(pos.x)),
+                               int64_t(std::lround(pos.y)), int64_t(std::lround(pos.z)), Terrain::quartering,
+                               netSession->refineryKeyWait, int64_t(worldMsg.size())};
+      fnv(&code, sizeof code);
+      fnv(state, sizeof state);
+      if (front.state() != FrontEnd::State::World) front.jumpTo(FrontEnd::State::World);
+    }
+  std::printf("eventTrack: %d events %016llx\n", events, (unsigned long long)hash);
+  return 0;
+}
+
 // ---- headless screenshot ----
 int App::shot() {
   g_worldClockStart = 0;  // reproducible pictures: the animals' path clock starts at 0 as in the self test
@@ -209,12 +256,12 @@ int App::shot() {
       l.invite = [&](int st) { world->privateChat().open(st, 0, false); };
       front.openRadioScreen(l);
       if (shotState == "radio-invite") {  // CHAT_PRV: Bob invites
-        world->privateChat().receive(3, 3, 0, "Bob", 0, true, false, true, false);
+        world->privateChat().receive(3, 3, 0, "Bob", 0, {.dialogOpen = true, .atSea = true});
         front.radioPrivatePoll();
       }
       if (shotState == "radio-left") {  // CHAT_EPC: Bob left the private chat (FUN_004797e0)
         world->radioMut().enterPrivate(1001);
-        world->privateChat().receive(3, 5, 1001, "", 0, true, false, true, false);
+        world->privateChat().receive(3, 5, 1001, "", 0, {.dialogOpen = true, .atSea = true});
         front.radioPrivatePoll();
       }
       if (shotState == "radio-wait") {  // CHAT_PRS: waiting for Bob (4 s left)
@@ -291,6 +338,7 @@ int App::shot() {
       p = n + 1;
     }
     if (mouseX >= 0) front.mouseMove(mouseX, mouseY);
+    if (shotEventTrack && it->second == FrontEnd::State::World) return eventTrack();
     if (it->second == FrontEnd::State::World) {
       drawWorld();
     } else {

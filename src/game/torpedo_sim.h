@@ -11,6 +11,7 @@
 #include <cmath>
 
 #include "core/fixmath.h"
+#include "game/tick.h"
 #include "game/weapon_rules.h"
 #include "render/raster.h"
 
@@ -33,7 +34,7 @@ inline int step(Flight& t, bool guided, bool harpoon, const Vec3* target) {
   int step;
   if (harpoon) {
     if (t.speed < t.maxSpeed) t.speed += weapon_rules::kGuidedAccel;
-    step = t.speed * 20 / 1000;
+    step = perTick(t.speed);
     t.pos = t.pos + t.dir * float(step);  // FUN_004b07d0
   } else if (!guided) {
     int v = t.speed;
@@ -41,11 +42,11 @@ inline int step(Flight& t, bool guided, bool harpoon, const Vec3* target) {
       t.speed = std::min(t.maxSpeed, v + weapon_rules::kUnguidedAccel);
       v = (v + t.speed) / 2;
     }
-    step = v * 20 / 1000;
+    step = perTick(v);
     t.pos = t.pos + t.dir * float(step);  // FUN_004b07d0
   } else {
     if (t.speed < t.maxSpeed) t.speed += weapon_rules::kGuidedAccel;
-    step = t.speed * 20 / 1000;
+    step = perTick(t.speed);
     if (!t.rows) {  // rows of the object (+0x80 / +0x8C / +0x98, 1024)
       t.rows = true;
       int d[3] = {int(std::lround(t.dir.x * 1024)), int(std::lround(t.dir.y * 1024)), int(std::lround(t.dir.z * 1024))};

@@ -1,4 +1,5 @@
 #include "game/world.h"
+#include "core/math_constants.h"
 #include "game/world_internal.h"
 
 #include "core/own_texts.h"
@@ -40,6 +41,68 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
     return;
   }
   terrain_ = std::make_unique<Terrain>(std::move(*t));
+  loadGroundTextures(vfs);
+  cities_ = loadAllCities(vfs);
+  placeCityObjects();
+  placeOutposts(vfs);
+  placeRefineries(vfs);
+  for (Instance& in : instances_)  // PermanentMoves of the world objects start at the load (locomotive, guns, towers)
+    if (!in.moves) in.moves = newMoves(in.model);
+  for (int i = 0; i < int(refineryLinks_.lift.size()); ++i) applyRefineryLift(i, false);
+  cam_.fovY = 0.9f;
+  cam_.farZ = 60000;
+  cam_.fogStart = 6000;
+  cam_.fogEnd = 55000;
+  catalog_ = loadCatalog(vfs);
+  prizes_ = loadPrizes(vfs);
+  buildPolice();
+  for (const CatalogItem& it : catalog_.items)
+    if (it.kind != "Tool" && it.price[0] + it.price[1] + it.price[2] + it.price[3] > 0) addPlaced(it, false);
+  for (const CatalogItem& it : catalog_.decor) addPlaced(it, true);
+  sortPlaced();
+  classes_ = loadShipClasses(vfs);
+  loadAnimals(vfs);
+  if (auto lines = loadTextLines(vfs, "CABIN\\BDISPLAY.TXT"))
+    for (const std::string& line : *lines) {
+      char key[16] = {};
+      int x, y, width, height;
+      if (std::sscanf(line.c_str(), "%15s %d %d %d %d", key, &x, &y, &width, &height) == 5 &&
+          std::string(key) == "Display") {
+        dispX_ = x;
+        dispY_ = y;
+        dispW_ = width;
+        dispH_ = height;
+      }
+    }
+  setShipClass(0);  // Barracuda (Handelsschiff) for a new agent
+  if (auto lines = loadTextLines(vfs, "CABIN\\DISPLAY.TXT"))  // sonar display (FUN_0043b950)
+    for (const std::string& line : *lines) {
+      char key[16] = {};
+      int x, y, width, height;
+      if (std::sscanf(line.c_str(), "%15s %d %d %d %d", key, &x, &y, &width, &height) == 5 &&
+          std::string(key) == "Display") {
+        sonar_.left = x;
+        sonar_.top = y;
+        sonar_.width = width;
+        sonar_.height = height;
+      }
+    }
+  buildHarvestList();
+  if (auto data = vfs.read("DLG\\NAVIG\\GAMEMAP.CLZ"))
+    if (auto img = decodeImage("DLG\\NAVIG\\GAMEMAP.CLZ", *data)) gameMap_ = std::make_unique<Image>(std::move(*img));
+  loadModeButtons(vfs_.localSuffix("CABIN\\SARAC.CB$").c_str());  // FUN_00530f60: sarac / saracj / saracg.cbn
+  for (int i = 0; i < 2; ++i) {
+    const std::string name = "CABIN\\PROXI" + std::to_string(i + 1) + ".CLZ";
+    if (auto data = vfs.read(name))
+      if (auto img = decodeImage(name, *data)) proxi_[i] = std::make_unique<Image>(std::move(*img));
+  }
+  if (auto data = vfs.read("CABIN\\SARAC_3.CLZ"))
+    if (auto image = decodeImage("CABIN\\SARAC_3.CLZ", *data)) cockpit_ = std::make_unique<Image>(std::move(*image));
+  placeAtCity(0);
+}
+
+// the ground textures with their smaller levels and the flat ground colour per texture
+void World::loadGroundTextures(const Vfs& vfs) {
   for (const std::string& name : terrain_->textureNames) {
     std::unique_ptr<Image> img;
     if (auto d = vfs.read(name + ".CLZ"))
@@ -70,7 +133,10 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
       groundFlat_[k++] = uint16_t((v[0] & 0xF8) << 8 | (v[1] & 0xFC) << 3 | (v[2] & 0xFF) >> 3);
     }
   }
-  cities_ = loadAllCities(vfs);
+}
+
+// the objects of every city as world instances
+void World::placeCityObjects() {
   for (size_t ci = 0; ci < cities_.size(); ++ci) {
     const City& c = cities_[ci];
     const float cornerX = cellToWorldX(float(c.cellX)), cornerZ = cellToWorldZ(float(c.cellZ));
@@ -130,6 +196,9 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
       instances_.push_back(in);
     }
   }
+}
+
+void World::placeOutposts(const Vfs& vfs) {
   // outposts (FUN_0051cea0 -> FUN_0051c810: platforms (empty / with control box), energy guns, building)
   if (loadOutposts(vfs, outposts_)) {
     // Created with y = 0 (FUN_00466fa0 / FUN_0046abb0) and inserted by Terrain vtable +0x70 (FUN_0054c8c0): types 3/4
@@ -194,6 +263,9 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
       }
     }
   }
+}
+
+void World::placeRefineries(const Vfs& vfs) {
   // refineries (MAIN_REFINERY_OBJECT FUN_00513050, box platforms FUN_00514410, torpedo platforms FUN_00514e50)
   if (loadRefineries(vfs, refineries_)) {
     auto place = [&](const std::string& file, float x, float z, int dx, int dz) {
@@ -253,15 +325,10 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
       refineryLinks_.placeInst.push_back(idx);
     }
   }
-  for (Instance& in : instances_)  // PermanentMoves of the world objects start at the load (locomotive, guns, towers)
-    if (!in.moves) in.moves = newMoves(in.model);
-  for (int i = 0; i < int(refineryLinks_.lift.size()); ++i) applyRefineryLift(i, false);
-  cam_.fovY = 0.9f;
-  cam_.farZ = 60000;
-  cam_.fogStart = 6000;
-  cam_.fogEnd = 55000;
-  catalog_ = loadCatalog(vfs);
-  prizes_ = loadPrizes(vfs);
+}
+
+// the police boats of the four cities with their sectors, home points and obstacles
+void World::buildPolice() {
   if (cities_.size() >= 4 && terrain_) {  // FUN_00532f40 -> FUN_00491880 (not in the combat modes)
     static const int kWorldOf[4] = {3, 0, 1, 2};  // original city 0 Passage, 1 Gabriel, 2 Janus, 3 Demeter
     std::array<std::array<int, 4>, 4> rects{};
@@ -305,11 +372,10 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
     police_.build(rects, home, obstacles, box, [this](float x, float z) { return groundHeight(x, z); });
     if (policeModel_) policeRadius_ = float(policeModel_->ob.radius);
   }
-  for (const CatalogItem& it : catalog_.items)
-    if (it.kind != "Tool" && it.price[0] + it.price[1] + it.price[2] + it.price[3] > 0) addPlaced(it, false);
-  for (const CatalogItem& it : catalog_.decor) addPlaced(it, true);
-  sortPlaced();
-  classes_ = loadShipClasses(vfs);
+}
+
+// the animals: loaded, distributed over the sea and sorted into the grid
+void World::loadAnimals(const Vfs& vfs) {
   if (animals_.load(vfs)) {  // ANIMAL_MANAGER (FUN_00532f40 -> FUN_0047ffe0)
     std::vector<std::pair<float, float>> cityPos;
     for (const City& c : cities_) cityPos.push_back({cellToWorldX(c.cellX + c.cellDX * 0.5f), cellToWorldZ(c.cellZ + 7.0f)});
@@ -337,35 +403,6 @@ World::World(const Vfs& vfs) : vfs_(vfs), rast_(640, 480) {
     }
     animalGrid_.build(animals_.animals(), float(terrain_->width) * float(terrain_->cellSize) / 2);
   }
-  if (auto lines = loadTextLines(vfs, "CABIN\\BDISPLAY.TXT"))
-    for (const std::string& l : *lines) {
-      char key[16] = {};
-      int x, y, w, h;
-      if (std::sscanf(l.c_str(), "%15s %d %d %d %d", key, &x, &y, &w, &h) == 5 && std::string(key) == "Display") {
-        dispX_ = x; dispY_ = y; dispW_ = w; dispH_ = h;
-      }
-    }
-  setShipClass(0);  // Barracuda (Handelsschiff) for a new agent
-  if (auto lines = loadTextLines(vfs, "CABIN\\DISPLAY.TXT"))  // sonar display (FUN_0043b950)
-    for (const std::string& l : *lines) {
-      char key[16] = {};
-      int x, y, w, h;
-      if (std::sscanf(l.c_str(), "%15s %d %d %d %d", key, &x, &y, &w, &h) == 5 && std::string(key) == "Display") {
-        sonar_.left = x; sonar_.top = y; sonar_.width = w; sonar_.height = h;
-      }
-    }
-  buildHarvestList();
-  if (auto d = vfs.read("DLG\\NAVIG\\GAMEMAP.CLZ"))
-    if (auto img = decodeImage("DLG\\NAVIG\\GAMEMAP.CLZ", *d)) gameMap_ = std::make_unique<Image>(std::move(*img));
-  loadModeButtons(vfs_.localSuffix("CABIN\\SARAC.CB$").c_str());  // FUN_00530f60: sarac / saracj / saracg.cbn
-  for (int i = 0; i < 2; ++i) {
-    const std::string n = "CABIN\\PROXI" + std::to_string(i + 1) + ".CLZ";
-    if (auto d = vfs.read(n))
-      if (auto img = decodeImage(n, *d)) proxi_[i] = std::make_unique<Image>(std::move(*img));
-  }
-  if (auto d = vfs.read("CABIN\\SARAC_3.CLZ"))
-    if (auto i = decodeImage("CABIN\\SARAC_3.CLZ", *d)) cockpit_ = std::make_unique<Image>(std::move(*i));
-  placeAtCity(0);
 }
 
 void World::setView(View v) {
@@ -536,8 +573,8 @@ World::DockState World::dockState() const {
         best.facing = -(nx * fx + nz * fz);
       }
       best.bearing = std::atan2(d.x, d.z) - sub_.yaw;
-      while (best.bearing > 3.14159265f) best.bearing -= 6.2831853f;
-      while (best.bearing < -3.14159265f) best.bearing += 6.2831853f;
+      while (best.bearing > kPiF) best.bearing -= kTwoPiF;
+      while (best.bearing < -kPiF) best.bearing += kTwoPiF;
       best.inReach = dist < sub_.shipClass().dockingReach;
     }
   }
@@ -562,15 +599,15 @@ int World::dockableOutpost() const {
 // network only) -> 334/335; pirate owner (> 4), escape capsule (+0x388) or a beacon of the owner in the cargo
 // (FUN_004bfc60) -> dock; war with the owner (FUN_004c3760, none in the single player) -> 111/112; expelled
 // (FUN_004bfcb0, +0x3CF bit) -> 111 / 115 / "%s %s" (110 "aus", city); otherwise dock (FUN_0051b210). 3000 ms.
-bool World::outpostRefused(int oi) {
-  const int owner = sarac::outpostOwner(outposts_[size_t(oi)]);
+bool World::outpostRefused(int outpost) {
+  const int owner = sarac::outpostOwner(outposts_[size_t(outpost)]);
   const int beacons = player_ && owner >= 1 && owner <= 4 ? cargo::beaconCityMask(*player_, catalog_) : 0;
   const int why = outpostRefusal(owner, inCapsule(), beacons, player_ ? player_->banned : 0);
   if (why == 0) return false;
   const std::string msg = why == 1 ? catalog_.text(224) + "\n" + catalog_.text(213)
                                    : catalog_.text(111) + "\n" + catalog_.text(115) + "\n" + catalog_.text(110) + " " +
                                          cityNameBySel(owner);
-  if (outpostLinks_.warnOnce(oi, msg)) { msg_.text = msg; msg_.ms = 3000; }
+  if (outpostLinks_.warnOnce(outpost, msg)) { msg_.text = msg; msg_.ms = 3000; }
   return true;
 }
 
@@ -605,8 +642,8 @@ bool World::startDockingIfPossible() {
     dock_.yaw1 = sub_.yaw;
   }
   float dy = dock_.yaw1 - dock_.yaw0;
-  while (dy > 3.14159265f) dy -= 6.2831853f;
-  while (dy < -3.14159265f) dy += 6.2831853f;
+  while (dy > kPiF) dy -= kTwoPiF;
+  while (dy < -kPiF) dy += kTwoPiF;
   dock_.yaw1 = dock_.yaw0 + dy;
   if (s.gate >= 0) dock_.plan(sub_.pos, sub_.yaw, sub_.pitch, sub_.roll, &in.gates[size_t(s.gate)].normal);
   else dock_.plan(sub_.pos, sub_.yaw, sub_.pitch, sub_.roll, nullptr);

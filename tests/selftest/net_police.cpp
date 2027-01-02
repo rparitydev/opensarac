@@ -1,6 +1,217 @@
 // Self test: police online
 #include "selftest/common.h"
 
+namespace {
+
+// The client's police events (FUN_00491a20 / FUN_0046e320 online).
+// given: a World of its own, online, the player on the patrol line of boat 0
+// when:  the police runs a few ticks, the boat attacks and the player leaves the range
+// then:  the client asks once and reports the attack, its end, leaving the range and a new boat
+void policeClientEvents(bool& client) {
+  using namespace sarac::net;
+  using namespace sarac::server;
+  TestWorld world(*vfs);
+  sarac::Police& pol = world.policeForTests();
+  if (pol.boats().size() == 32) {
+    sarac::PoliceBoat& boat = pol.boats()[0];
+    sarac::PoliceInput in;
+    in.online = true;
+    in.player = boat.toWorld(0, float(boat.off));  // on the patrol line: inside the zone
+    in.player.y = 0;
+    std::vector<sarac::Police::Fire> fires;
+    std::vector<sarac::PoliceEvent> ev;
+    pol.update(1000, in, fires, &ev);
+    const bool asked = std::count(ev.begin(), ev.end(), sarac::PoliceEvent{sarac::PoliceEvent::Request, 0, 0}) == 1 &&
+                       !boat.active && boat.requested;
+    ev.clear();
+    pol.update(1020, in, fires, &ev);
+    const bool once = std::none_of(ev.begin(), ev.end(),
+                                   [](const sarac::PoliceEvent& event) { return event.city == 0 && event.n == 0; });
+    pol.netState(boat, 0, 0, boat.pos, boat.dir, 1020);
+    in.enemy[0] = true;
+    in.playerGround = in.player.y - 100;
+    Vec3 inside = in.player;
+    bool attacked = false;
+    for (int t = 0; t < 400 && !attacked; ++t) {  // somewhere in the sector
+      ev.clear();
+      float across = float(t % 20) * 2000.0f - 20000.0f, along = float(boat.off) + float(t / 20) * 2000.0f - 20000.0f;
+      inside = boat.toWorld(across, along);
+      inside.y = in.player.y;
+      in.player = inside;
+      pol.update(1040 + t * 20, in, fires, &ev);
+      attacked = std::any_of(ev.begin(), ev.end(), [](const sarac::PoliceEvent& event) {
+        return event.kind == sarac::PoliceEvent::Attack && event.city == 0 && event.n == 0;
+      });
+    }
+    const bool attack = attacked && boat.state == 2 && boat.remote == 0;
+    ev.clear();
+    in.player.x += 900000;  // far away
+    pol.update(20000, in, fires, &ev);
+    const bool left = std::count(ev.begin(), ev.end(), sarac::PoliceEvent{sarac::PoliceEvent::Stop, 0, 0}) == 1 &&
+                      std::count(ev.begin(), ev.end(), sarac::PoliceEvent{sarac::PoliceEvent::Leave, 0, 0}) == 1 &&
+                      !boat.active && !boat.requested;
+    // a boat attacking another player is not steered here; 0x3A: a new boat (state 4)
+    sarac::PoliceBoat& second = pol.boats()[1];
+    pol.netAttack(second, 5, second.pos, second.dir, 500);
+    const Vec3 cp = second.pos;
+    pol.netState(second, 2, 5, cp, second.dir, 500);
+    in.player = second.pos;
+    pol.update(21000, in, fires, nullptr);
+    const bool remote = second.state == 2 && second.remote == 5 && second.pos.x == cp.x;
+    pol.netDestroyed(second, 21000);
+    const bool fresh = second.state == 4 && second.remote == 0 && second.damage == 0;
+    client = CK(asked) && CK(once) && CK(attack) && CK(left) && CK(remote) && CK(fresh);
+  }
+}
+
+// A289: a forged escort path.
+// given: boat 3 attacks Bob and escorts him
+// when:  Bob reports boat 3 20000 cm further and 8000 cm up
+// then:  the server moves it back onto the attack movement since its last place (500 cm/s, 1000 cm/s up plus
+//        tolerances)
+void policeEscortPath(NetRig& rig, sarac::net::Client& bob, const sarac::net::SubState& st,
+                      const sarac::net::SubState& es2, bool& escorts) {
+  using namespace sarac::net;
+  using namespace sarac::server;
+  auto& srv = rig.srv;
+  auto& now = rig.now;
+  auto pump = [&](auto done, int limit) { return rig.pump(done, limit); };
+  const int cp0 = srv->correctedEscortPaths();
+  const int64_t t0 = now;
+  SubState es3 = es2;
+  es3.escorts.resize(1);
+  es3.escorts[0].pos[0] = st.pos[0] + 20200;
+  es3.escorts[0].pos[1] = 8000;
+  bob.setOwnState(es3);
+  const bool jumped = pump([&] { return srv->correctedEscortPaths() > cp0; }, 2000);
+  const double dt = double(now - t0 + 300) / 1000.0;
+  const PoliceRecord& r3 = srv->police().at(1, 3);
+  escorts = escorts && CK(jumped) && CK(r3.pos[0] - (st.pos[0] + 200) <= 500 * dt * 1.1 + 300) &&
+            CK(r3.pos[1] <= 1000 * dt * 1.1 + 500) && CK(r3.pos[0] > st.pos[0] + 200);
+}
+
+// A293: the server runs the police.
+// given: Ada has hit a boat of Passage (she is an attacker) and stays in the sector of another boat she observes
+// when:  she keeps quiet about the attack, asks to stop it and keeps the boat's hit to herself
+// then:  the server starts the attack (state 2 at her), refuses her stop, delivers the hit (Hits from 0, type 2,
+//        100) and refuses forged reports; the next shot reported honestly is matched
+void policeAtTheServer(NetRig& rig, const sarac::server::GameData& gd, sarac::net::Client& ada, uint16_t adaStation,
+                       sarac::server::Server::Session& adaSession, const sarac::net::SubState& st, const auto& states,
+                       bool& serverPolice) {
+  using namespace sarac::net;
+  using namespace sarac::server;
+  auto& srv = rig.srv;
+  auto& inbox = rig.inbox;
+  auto& now = rig.now;
+  auto pump = [&](auto done, int limit) { return rig.pump(done, limit); };
+  // a place deep in the sector of a free boat she observes (not 2 / 3 / 5 / 6 of the steps above)
+  int boatIndex = -1;
+  Vec3 aw;
+  for (int n = 0; n < 8 && boatIndex < 0; ++n) {
+    PoliceBoat boat;
+    if (!gd.policeBoat(n, boat) || n == 2 || n == 3 || n == 5 || n == 6 || !(adaSession.policeObserved >> n & 1))
+      continue;
+    for (int du = -2; du <= 2 && boatIndex < 0; ++du)
+      for (int dv = 1; dv <= 12 && boatIndex < 0; ++dv) {
+        const Vec3 centre = boat.toWorld(float(du) * 4000.0f, boat.offset - float(dv) * 2000.0f);
+        if (boat.inSector(centre) && boat.inSector(centre + Vec3{3000, 0, 0}) &&
+            boat.inSector(centre - Vec3{3000, 0, 0}) && boat.inSector(centre + Vec3{0, 0, 3000}) &&
+            boat.inSector(centre - Vec3{0, 0, 3000})) {
+          boatIndex = n;
+          aw = centre;
+        }
+      }
+  }
+  const int32_t ay = int32_t(gd.groundHeight(aw.x, aw.z)) + 1500;
+  SubState sp = st;
+  sp.pos[0] = wrapWorld(aw.x);
+  sp.pos[1] = ay;
+  sp.pos[2] = wrapWorld(aw.z);
+  sp.flags = SubState::Teleported;
+  ada.setOwnState(sp);
+  pump([&] { return adaSession.state.pos[1] == ay; }, 2000);
+  sp.flags = 0;
+  ada.setOwnState(sp);
+  adaSession.lastShotMs = now;
+  ada.send(encode(PoliceDamage{1, 7, 20, false, 0, 0}), Delivery::Reliable);  // she attacked Passage
+  pump([&] { return srv->police().at(1, 7).damage == 20; }, 2000);
+  const bool enemy = (adaSession.policeAttacker & 1) != 0;
+  // the forced start
+  const int fs0 = srv->policeForcedStarts();
+  const size_t m0 = inbox[0].size();
+  const bool started = boatIndex >= 0 && pump([&] { return srv->policeForcedStarts() == fs0 + 1; }, 3000);
+  pump(
+      [&] {
+        const auto seen = states(0, m0);
+        return std::any_of(seen.begin(), seen.end(),
+                           [&](const PoliceBoatState& x) { return x.boat == boatIndex && x.state == 2; });
+      },
+      1000);
+  const auto sv = states(0, m0);
+  const bool told = std::any_of(sv.begin(), sv.end(), [&](const PoliceBoatState& x) {
+    return x.kind == 0 && x.boat == boatIndex && x.state == 2 && x.target == adaStation;
+  });
+  // her stop refused (she is still an enemy in the sector)
+  const int sr0 = srv->policeStopsRefused();
+  PoliceBoatState stp2;
+  stp2.kind = 2;
+  stp2.city = 1;
+  stp2.boat = uint8_t(std::max(boatIndex, 0));
+  stp2.state = 3;
+  stp2.target = adaStation;
+  for (int i = 0; i < 3; ++i) stp2.pos[i] = srv->police().at(1, std::max(boatIndex, 0)).pos[i];
+  stp2.dir[2] = 1024;
+  ada.send(encode(stp2), Delivery::Reliable);
+  pump([&] { return srv->policeStopsRefused() == sr0 + 1; }, 2000);
+  const bool stopRefused =
+      srv->policeStopsRefused() == sr0 + 1 && srv->police().at(1, std::max(boatIndex, 0)).state == 2;
+  // the shots
+  auto fires = [&](size_t from) {
+    std::vector<PoliceFire> result;
+    for (size_t i = from; i < inbox[0].size(); ++i)
+      if (peekType(inbox[0][i]) == MsgType::PoliceFire)
+        if (auto decoded = decodePoliceFire(inbox[0][i])) result.push_back(*decoded);
+    return result;
+  };
+  auto policeHitIn = [&](size_t from) {
+    for (size_t i = from; i < inbox[0].size(); ++i)
+      if (peekType(inbox[0][i]) == MsgType::HitsTaken)
+        if (auto hits = decodeHits(inbox[0][i], true); hits && hits->station == 0 && hits->entries.size() == 1 &&
+                                                       hits->entries[0].kind == DamageKind::HeavyTorpedo &&
+                                                       hits->entries[0].amount == 100)
+          return true;
+    return false;
+  };
+  const int forced0 = srv->policeHitsForced(), conf0 = srv->policeHitsConfirmed(), rh0 = srv->refusedEnvHits();
+  const size_t f0 = inbox[0].size();
+  const bool shot1 = pump([&] { return !fires(f0).empty(); }, 6000);
+  const auto fv = fires(f0);
+  const bool fireOk = shot1 && fv[0].city == 1 && fv[0].boat == boatIndex && fv[0].target == adaStation;
+  pump([&] { return srv->policeHitsForced() == forced0 + 1 && policeHitIn(f0); }, 6000);
+  const bool delivered = policeHitIn(f0);
+  // forged: a boat that did not shoot, the wrong damage, the wrong type
+  ada.send(encode(EnvHit{5, uint8_t(boatIndex + 1), DamageKind::HeavyTorpedo, 1, 100}), Delivery::Reliable);
+  ada.send(encode(EnvHit{5, uint8_t(boatIndex), DamageKind::HeavyTorpedo, 1, 99}), Delivery::Reliable);
+  ada.send(encode(EnvHit{5, uint8_t(boatIndex), DamageKind::Tower, 1, 100}), Delivery::Reliable);
+  pump([&] { return srv->refusedEnvHits() == rh0 + 3; }, 2000);
+  // shot 2: reported at once
+  const size_t f1 = inbox[0].size();
+  const bool shot2 = pump([&] { return !fires(f1).empty(); }, 8000);
+  ada.send(encode(EnvHit{5, uint8_t(boatIndex), DamageKind::HeavyTorpedo, 1, 100}), Delivery::Reliable);
+  pump([&] { return srv->policeHitsConfirmed() == conf0 + 1; }, 6000);
+  pump([&] { return false; }, 800);
+  std::printf(
+      "  police at the server: boat %d, enemy %d, start %d/%d, stop refused %d, shot %d/%d, "
+      "delivered %d, refused %d, confirmed %d, forced %d\n",
+      boatIndex, int(enemy), int(started), int(told), int(stopRefused), int(shot1), int(shot2), int(delivered),
+      srv->refusedEnvHits() - rh0, srv->policeHitsConfirmed() - conf0, srv->policeHitsForced() - forced0);
+  serverPolice = CK(boatIndex >= 0) && CK(enemy) && CK(started) && CK(told) && CK(stopRefused) && CK(fireOk) &&
+                 CK(delivered) && CK(srv->refusedEnvHits() == rh0 + 3) && CK(shot2) &&
+                 CK(srv->policeHitsConfirmed() == conf0 + 1) && CK(srv->policeHitsForced() == forced0 + 1);
+}
+
+}  // namespace
+
 void runNetPolice() {
   // A263: police boats online - shared points rule, the client's online events (ask, attack, end, out of
   // range), codecs (with the stepInfo 0x40 escorts), the server's board (immunity, FreeMaats, stored damage), then two
@@ -10,9 +221,10 @@ void runNetPolice() {
     using namespace sarac::net;
     using namespace sarac::server;
     bool ex = false;
-    const bool pts = sarac::policeKillPoints(1, 1, false, false, &ex) == 7 && ex &&
-                     sarac::policeKillPoints(2, 1, true, false, &ex) == 5 && !ex &&
-                     sarac::policeKillPoints(2, 1, false, true, &ex) == 5 && sarac::policeKillPoints(0, 1, false, false, &ex) == 6;
+    const bool pts = sarac::policeKillPoints(1, 1, {}, &ex) == 7 && ex &&
+                     sarac::policeKillPoints(2, 1, {.banned = true}, &ex) == 5 && !ex &&
+                     sarac::policeKillPoints(2, 1, {.atWar = true}, &ex) == 5 &&
+                     sarac::policeKillPoints(0, 1, {}, &ex) == 6;
     // codecs
     PoliceBoatState ps0;
     ps0.kind = 1; ps0.city = 3; ps0.boat = 7; ps0.state = 2; ps0.target = 9;
@@ -58,59 +270,7 @@ void runNetPolice() {
     const bool board = CK(d1) && CK(d2) && CK(immune) && CK(freed) && CK(stored) && CK(cfgOk);
     // the client's events (FUN_00491a20 / FUN_0046e320 online)
     bool client = false;
-    {
-      World w(*vfs);
-      sarac::Police& pol = w.policeForTests();
-      if (pol.boats().size() == 32) {
-        sarac::PoliceBoat& b = pol.boats()[0];
-        sarac::PoliceInput in;
-        in.online = true;
-        in.player = b.toWorld(0, float(b.off));  // on the patrol line: inside the zone
-        in.player.y = 0;
-        std::vector<sarac::Police::Fire> fires;
-        std::vector<sarac::PoliceEvent> ev;
-        pol.update(1000, in, fires, &ev);
-        const bool asked = std::count(ev.begin(), ev.end(), sarac::PoliceEvent{sarac::PoliceEvent::Request, 0, 0}) == 1 &&
-                           !b.active && b.requested;
-        ev.clear();
-        pol.update(1020, in, fires, &ev);
-        const bool once = std::none_of(ev.begin(), ev.end(), [](const sarac::PoliceEvent& e) { return e.city == 0 && e.n == 0; });
-        pol.netState(b, 0, 0, b.pos, b.dir, 1020);
-        in.enemy[0] = true;
-        in.playerGround = in.player.y - 100;
-        Vec3 inside = in.player;
-        bool attacked = false;
-        for (int t = 0; t < 400 && !attacked; ++t) {  // somewhere in the sector
-          ev.clear();
-          float u = float(t % 20) * 2000.0f - 20000.0f, v = float(b.off) + float(t / 20) * 2000.0f - 20000.0f;
-          inside = b.toWorld(u, v);
-          inside.y = in.player.y;
-          in.player = inside;
-          pol.update(1040 + t * 20, in, fires, &ev);
-          attacked = std::any_of(ev.begin(), ev.end(), [](const sarac::PoliceEvent& e) {
-            return e.kind == sarac::PoliceEvent::Attack && e.city == 0 && e.n == 0;
-          });
-        }
-        const bool attack = attacked && b.state == 2 && b.remote == 0;
-        ev.clear();
-        in.player.x += 900000;  // far away
-        pol.update(20000, in, fires, &ev);
-        const bool left = std::count(ev.begin(), ev.end(), sarac::PoliceEvent{sarac::PoliceEvent::Stop, 0, 0}) == 1 &&
-                          std::count(ev.begin(), ev.end(), sarac::PoliceEvent{sarac::PoliceEvent::Leave, 0, 0}) == 1 &&
-                          !b.active && !b.requested;
-        // a boat attacking another player is not steered here; 0x3A: a new boat (state 4)
-        sarac::PoliceBoat& c = pol.boats()[1];
-        pol.netAttack(c, 5, c.pos, c.dir, 500);
-        const Vec3 cp = c.pos;
-        pol.netState(c, 2, 5, cp, c.dir, 500);
-        in.player = c.pos;
-        pol.update(21000, in, fires, nullptr);
-        const bool remote = c.state == 2 && c.remote == 5 && c.pos.x == cp.x;
-        pol.netDestroyed(c, 21000);
-        const bool fresh = c.state == 4 && c.remote == 0 && c.damage == 0;
-        client = CK(asked) && CK(once) && CK(attack) && CK(left) && CK(remote) && CK(fresh);
-      }
-    }
+    policeClientEvents(client);
     // the network
     bool net = false;
     std::string err;
@@ -160,15 +320,16 @@ void runNetPolice() {
           cl.push_back(std::make_unique<Client>(*ts.back()));
           cl.back()->start("127.0.0.1:" + std::to_string(cfg.port), n, uint8_t(cfg.gameMode));
         }
-        Client &A = *cl[0], &B = *cl[1];
-        const bool online = pump([&] { return A.state() == Client::State::Online && B.state() == Client::State::Online; }, 3000);
-        const uint16_t sa = A.welcome().station, sb = B.welcome().station;
+        Client &ada = *cl[0], &bob = *cl[1];
+        const bool online =
+            pump([&] { return ada.state() == Client::State::Online && bob.state() == Client::State::Online; }, 3000);
+        const uint16_t adaStation = ada.welcome().station, bobStation = bob.welcome().station;
         auto sess = [&](uint16_t st) -> Server::Session& {
           static Server::Session none;
           const Server::Session* x = srv->station(st);
           return x ? *const_cast<Server::Session*>(x) : none;
         };
-        Server::Session &ada = sess(sa), &bob = sess(sb);
+        Server::Session &adaSession = sess(adaStation), &bobSession = sess(bobStation);
         // both near Passage (SEL_CITY 1): 30000 below its area
         int cx = 0, cz = 0, cw = 0, cd = 0;
         gd.cityArea(1, cx, cz, cw, cd);
@@ -176,14 +337,19 @@ void runNetPolice() {
         st.flags = SubState::Teleported;
         st.pos[0] = wrapWorld(float(cx + cw / 2));
         st.pos[2] = wrapWorld(float(cz - 30000));
-        A.setOwnState(st);
-        B.setOwnState(st);
-        pump([&] { return ada.hasState && bob.hasState && ada.state.pos[0] == st.pos[0] && bob.state.pos[0] == st.pos[0]; }, 3000);
+        ada.setOwnState(st);
+        bob.setOwnState(st);
+        pump(
+            [&] {
+              return adaSession.hasState && bobSession.hasState && adaSession.state.pos[0] == st.pos[0] &&
+                     bobSession.state.pos[0] == st.pos[0];
+            },
+            3000);
         const int rp0 = srv->refusedPolice();
         // Ada observes boats 0..7 of Passage: eight states (0x9B)
-        A.send(encode(PoliceRequest{1, 0xFF}), Delivery::Reliable);
+        ada.send(encode(PoliceRequest{1, 0xFF}), Delivery::Reliable);
         pump([&] { return states(0, 0).size() == 8; }, 2000);
-        const bool request = states(0, 0).size() == 8 && ada.policeObserved == 0xFFu;
+        const bool request = states(0, 0).size() == 8 && adaSession.policeObserved == 0xFFu;
         // forged: an attack from far away, an attack at another city, an end of a boat that does not attack Bob
         PoliceBoatState at;
         at.kind = 1; at.city = 1; at.boat = 3; at.state = 2; at.target = 0;
@@ -192,61 +358,47 @@ void runNetPolice() {
         far.pos[0] = wrapWorld(float(cx + cw / 2) + 900000.0f);
         PoliceBoatState stop = at;
         stop.kind = 2;
-        B.send(encode(far), Delivery::Reliable);
-        B.send(encode(stop), Delivery::Reliable);
+        bob.send(encode(far), Delivery::Reliable);
+        bob.send(encode(stop), Delivery::Reliable);
         pump([&] { return srv->refusedPolice() == rp0 + 2; }, 2000);
         const bool forged = srv->refusedPolice() == rp0 + 2 && srv->police().at(1, 3).state == 0;
         // Bob is attacked by boat 3: Ada (observer) gets 0x29 with Bob as target, Bob his own echo
         const size_t ma = inbox[0].size(), mb = inbox[1].size();
-        B.send(encode(at), Delivery::Reliable);
+        bob.send(encode(at), Delivery::Reliable);
         pump([&] { return !states(0, ma).empty() && !states(1, mb).empty(); }, 2000);
         const auto sa1 = states(0, ma);
-        const bool attack = !sa1.empty() && sa1[0].kind == 1 && sa1[0].target == sb && sa1[0].boat == 3 &&
-                            srv->police().at(1, 3).target == sb && srv->police().at(1, 3).state == 2;
+        const bool attack = !sa1.empty() && sa1[0].kind == 1 && sa1[0].target == bobStation && sa1[0].boat == 3 &&
+                            srv->police().at(1, 3).target == bobStation && srv->police().at(1, 3).state == 2;
         // escorts: boat 3 accepted, boat 4 (not attacking Bob) dropped
         SubState es2 = st;
         es2.flags = 0;
         es2.escorts.push_back({1, 3, {st.pos[0] + 200, 0, st.pos[2]}, {0, 0, 1024}, 0});  // within the escort slack
         es2.escorts.push_back({1, 4, {st.pos[0], 0, st.pos[2]}, {0, 0, 1024}, 0});
         const int ce0 = srv->correctedEscorts();
-        B.setOwnState(es2);
-        pump([&] { return srv->correctedEscorts() > ce0 && bob.state.escorts.size() == 1; }, 2000);
-        bool escorts = bob.state.escorts.size() == 1 && bob.state.escorts[0].boat == 3 &&
+        bob.setOwnState(es2);
+        pump([&] { return srv->correctedEscorts() > ce0 && bobSession.state.escorts.size() == 1; }, 2000);
+        bool escorts = bobSession.state.escorts.size() == 1 && bobSession.state.escorts[0].boat == 3 &&
                        srv->police().at(1, 3).pos[0] == st.pos[0] + 200;
-        // A289: a forged escort path - boat 3 jumps 20000 cm (and 8000 up): moved back onto the attack
-        // movement since its last place (500 cm/s, 1000 cm/s up + tolerances)
-        {
-          const int cp0 = srv->correctedEscortPaths();
-          const int64_t t0 = now;
-          SubState es3 = es2;
-          es3.escorts.resize(1);
-          es3.escorts[0].pos[0] = st.pos[0] + 20200;
-          es3.escorts[0].pos[1] = 8000;
-          B.setOwnState(es3);
-          const bool jumped = pump([&] { return srv->correctedEscortPaths() > cp0; }, 2000);
-          const double dt = double(now - t0 + 300) / 1000.0;
-          const PoliceRecord& r3 = srv->police().at(1, 3);
-          escorts = escorts && CK(jumped) && CK(r3.pos[0] - (st.pos[0] + 200) <= 500 * dt * 1.1 + 300) &&
-                    CK(r3.pos[1] <= 1000 * dt * 1.1 + 500) && CK(r3.pos[0] > st.pos[0] + 200);
-        }
-        B.setOwnState(st);
+        policeEscortPath(rig, bob, st, es2, escorts);
+        bob.setOwnState(st);
         // Ada cannot end Bob's attack; hits: no shot -> refused; 4 x 130 >= 500 -> destroyed, 0x3A to all, points
-        A.send(encode(stop), Delivery::Reliable);
-        bob.lastShotMs = now - 61000;
-        B.send(encode(PoliceDamage{1, 3, 100, false, 0, 0}), Delivery::Reliable);
-        B.send(encode(PoliceDamage{1, 3, 0, true, 0, 12345}), Delivery::Reliable);  // no such blast
+        ada.send(encode(stop), Delivery::Reliable);
+        bobSession.lastShotMs = now - 61000;
+        bob.send(encode(PoliceDamage{1, 3, 100, false, 0, 0}), Delivery::Reliable);
+        bob.send(encode(PoliceDamage{1, 3, 0, true, 0, 12345}), Delivery::Reliable);  // no such blast
         pump([&] { return srv->refusedPolice() == rp0 + 5; }, 2000);
         const bool hitRefused = srv->refusedPolice() == rp0 + 5 && srv->police().at(1, 3).damage == 0;
-        bob.lastShotMs = now;
-        const long long score0 = bob.player.score;
+        bobSession.lastShotMs = now;
+        const long long score0 = bobSession.player.score;
         const size_t ka = inbox[0].size();
-        for (int h = 0; h < 4; ++h) B.send(encode(PoliceDamage{1, 3, 130, false, 0, 0}), Delivery::Reliable);
+        for (int h = 0; h < 4; ++h) bob.send(encode(PoliceDamage{1, 3, 130, false, 0, 0}), Delivery::Reliable);
         pump([&] { return !kills(0, ka).empty(); }, 2000);
         const auto kv = kills(0, ka);
-        const bool destroyed = kv.size() == 1 && kv[0].shooter == sb && kv[0].boat == 3 && !kv[0].mine &&
-                               srv->police().at(1, 3).state == 4 && srv->policeKills() == 1 && bob.player.score != score0;
+        const bool destroyed = kv.size() == 1 && kv[0].shooter == bobStation && kv[0].boat == 3 && !kv[0].mine &&
+                               srv->police().at(1, 3).state == 4 && srv->policeKills() == 1 &&
+                               bobSession.player.score != score0;
         // immune: further hits count nothing for 15 s
-        B.send(encode(PoliceDamage{1, 3, 130, false, 0, 0}), Delivery::Reliable);
+        bob.send(encode(PoliceDamage{1, 3, 130, false, 0, 0}), Delivery::Reliable);
         pump([&] { return false; }, 100);
         const bool immuneNet = srv->police().at(1, 3).damage == 0;
         // a mine report (0x98) names a real blast of the server's mines: the damage is the server's, by the band of the
@@ -259,10 +411,10 @@ void runNetPolice() {
           const Vec3 at{float(st.pos[0] + 10000), 0, float(st.pos[2])};
           pm.pos = at;
           pm.damage = 40;
-          const uint32_t id = srv->mineField().lay(sb, 1, pm);
+          const uint32_t id = srv->mineField().lay(bobStation, 1, pm);
           pm.pos.x += 3000;
           pm.damage = 100;
-          const uint32_t big = srv->mineField().lay(sb, 1, pm);
+          const uint32_t big = srv->mineField().lay(bobStation, 1, pm);
           srv->mineField().triggerNear(at, 500);
           srv->mineField().triggerNear(at + Vec3{3000, 0, 0}, 500);
           const auto gone = [&](uint32_t m) {
@@ -272,8 +424,8 @@ void runNetPolice() {
           const bool blasted = pump([&] { return gone(id) && gone(big); }, 2000);
           pump([&] { return false; }, 60);
           for (int band = 0; band < 3; ++band)
-            B.send(encode(PoliceDamage{1, uint8_t(band), 0, true, uint8_t(band), id}), Delivery::Reliable);
-          B.send(encode(PoliceDamage{1, 4, 0, true, 0, big}), Delivery::Reliable);  // capped
+            bob.send(encode(PoliceDamage{1, uint8_t(band), 0, true, uint8_t(band), id}), Delivery::Reliable);
+          bob.send(encode(PoliceDamage{1, 4, 0, true, 0, big}), Delivery::Reliable);  // capped
           pump([&] { return srv->police().at(1, 2).damage > 0 && srv->police().at(1, 4).damage > 0; }, 2000);
           mineBands = CK(blasted) && CK(srv->police().at(1, 0).damage == 40) && CK(srv->police().at(1, 1).damage == 10) &&
                       CK(srv->police().at(1, 2).damage == 5) && CK(srv->police().at(1, 4).damage == 45);
@@ -281,128 +433,31 @@ void runNetPolice() {
         // FreeMaats: boat 5 attacks Bob, Bob is destroyed -> Ada (observer) gets the end (kind 2)
         PoliceBoatState at5 = at;
         at5.boat = 5;
-        B.send(encode(at5), Delivery::Reliable);
-        pump([&] { return srv->police().at(1, 5).target == sb; }, 2000);
+        bob.send(encode(at5), Delivery::Reliable);
+        pump([&] { return srv->police().at(1, 5).target == bobStation; }, 2000);
         const size_t mf = inbox[0].size();
-        B.send(encode(destroyedReport(0, 0x11)), Delivery::Reliable);
+        bob.send(encode(destroyedReport(0, DamageKind::Tower)), Delivery::Reliable);
         pump([&] {
           const auto v = states(0, mf);
           return std::any_of(v.begin(), v.end(), [](const PoliceBoatState& x) { return x.boat == 5 && x.kind == 2; });
         }, 2000);
         const bool freedNet = srv->police().at(1, 5).target == 0 && srv->police().at(1, 5).state == 3;
         // the damage is stored (another boat hit once)
-        B.setOwnState(st);
-        bob.lastShotMs = now;
-        B.send(encode(PoliceDamage{2, 0, 77, false, 0, 0}), Delivery::Reliable);  // Gabriel's boat, Bob is at Passage
-        A.send(encode(PoliceLeave{1, 2}), Delivery::Reliable);
-        ada.lastShotMs = now;
-        A.send(encode(PoliceDamage{1, 6, 77, false, 0, 0}), Delivery::Reliable);
-        pump([&] { return srv->police().at(1, 6).damage == 77 && !(ada.policeObserved & 4u); }, 2000);
+        bob.setOwnState(st);
+        bobSession.lastShotMs = now;
+        bob.send(encode(PoliceDamage{2, 0, 77, false, 0, 0}), Delivery::Reliable);  // Gabriel's boat, Bob is at Passage
+        ada.send(encode(PoliceLeave{1, 2}), Delivery::Reliable);
+        adaSession.lastShotMs = now;
+        ada.send(encode(PoliceDamage{1, 6, 77, false, 0, 0}), Delivery::Reliable);
+        pump([&] { return srv->police().at(1, 6).damage == 77 && !(adaSession.policeObserved & 4u); }, 2000);
         PoliceBoard back;
         const bool restart = loadPolice(*db, back) && back.at(1, 6).damage == 77 && back.at(2, 0).damage == 0;
-        // A293: the server runs the police. Ada hits a boat of Passage (attacker), stays in the sector of
-        // another one it observes and keeps quiet about the attack: the server starts it (state 2 at her); her stop is
-        // refused; the boat fires (PoliceFire), she keeps the hit to herself -> the server delivers it (Hits from 0,
-        // type 2, 100); forged reports refused; the next shot reported honestly -> matched
         bool serverPolice = false;
-        {
-          // a place deep in the sector of a free boat she observes (not 2 / 3 / 5 / 6 of the steps above)
-          int k = -1;
-          Vec3 aw;
-          for (int n = 0; n < 8 && k < 0; ++n) {
-            PoliceBoat g;
-            if (!gd.policeBoat(n, g) || n == 2 || n == 3 || n == 5 || n == 6 || !(ada.policeObserved >> n & 1)) continue;
-            for (int du = -2; du <= 2 && k < 0; ++du)
-              for (int dv = 1; dv <= 12 && k < 0; ++dv) {
-                const Vec3 c = g.toWorld(float(du) * 4000.0f, g.offset - float(dv) * 2000.0f);
-                if (g.inSector(c) && g.inSector(c + Vec3{3000, 0, 0}) && g.inSector(c - Vec3{3000, 0, 0}) &&
-                    g.inSector(c + Vec3{0, 0, 3000}) && g.inSector(c - Vec3{0, 0, 3000})) {
-                  k = n;
-                  aw = c;
-                }
-              }
-          }
-          const int32_t ay = int32_t(gd.groundHeight(aw.x, aw.z)) + 1500;
-          SubState sp = st;
-          sp.pos[0] = wrapWorld(aw.x);
-          sp.pos[1] = ay;
-          sp.pos[2] = wrapWorld(aw.z);
-          sp.flags = SubState::Teleported;
-          A.setOwnState(sp);
-          pump([&] { return ada.state.pos[1] == ay; }, 2000);
-          sp.flags = 0;
-          A.setOwnState(sp);
-          ada.lastShotMs = now;
-          A.send(encode(PoliceDamage{1, 7, 20, false, 0, 0}), Delivery::Reliable);  // she attacked Passage
-          pump([&] { return srv->police().at(1, 7).damage == 20; }, 2000);
-          const bool enemy = (ada.policeAttacker & 1) != 0;
-          // the forced start
-          const int fs0 = srv->policeForcedStarts();
-          const size_t m0 = inbox[0].size();
-          const bool started = k >= 0 && pump([&] { return srv->policeForcedStarts() == fs0 + 1; }, 3000);
-          pump([&] {
-            const auto v = states(0, m0);
-            return std::any_of(v.begin(), v.end(), [&](const PoliceBoatState& x) { return x.boat == k && x.state == 2; });
-          }, 1000);
-          const auto sv = states(0, m0);
-          const bool told = std::any_of(sv.begin(), sv.end(), [&](const PoliceBoatState& x) {
-            return x.kind == 0 && x.boat == k && x.state == 2 && x.target == sa;
-          });
-          // her stop refused (she is still an enemy in the sector)
-          const int sr0 = srv->policeStopsRefused();
-          PoliceBoatState stp2;
-          stp2.kind = 2; stp2.city = 1; stp2.boat = uint8_t(std::max(k, 0)); stp2.state = 3; stp2.target = sa;
-          for (int i = 0; i < 3; ++i) stp2.pos[i] = srv->police().at(1, std::max(k, 0)).pos[i];
-          stp2.dir[2] = 1024;
-          A.send(encode(stp2), Delivery::Reliable);
-          pump([&] { return srv->policeStopsRefused() == sr0 + 1; }, 2000);
-          const bool stopRefused = srv->policeStopsRefused() == sr0 + 1 && srv->police().at(1, std::max(k, 0)).state == 2;
-          // the shots
-          auto fires = [&](size_t from) {
-            std::vector<PoliceFire> v;
-            for (size_t i = from; i < inbox[0].size(); ++i)
-              if (peekType(inbox[0][i]) == MsgType::PoliceFire)
-                if (auto m = decodePoliceFire(inbox[0][i])) v.push_back(*m);
-            return v;
-          };
-          auto policeHitIn = [&](size_t from) {
-            for (size_t i = from; i < inbox[0].size(); ++i)
-              if (peekType(inbox[0][i]) == MsgType::HitsTaken)
-                if (auto h = decodeHits(inbox[0][i], true); h && h->station == 0 && h->entries.size() == 1 &&
-                                                            h->entries[0].kind == 2 && h->entries[0].amount == 100)
-                  return true;
-            return false;
-          };
-          const int forced0 = srv->policeHitsForced(), conf0 = srv->policeHitsConfirmed(), rh0 = srv->refusedEnvHits();
-          const size_t f0 = inbox[0].size();
-          const bool shot1 = pump([&] { return !fires(f0).empty(); }, 6000);
-          const auto fv = fires(f0);
-          const bool fireOk = shot1 && fv[0].city == 1 && fv[0].boat == k && fv[0].target == sa;
-          pump([&] { return srv->policeHitsForced() == forced0 + 1 && policeHitIn(f0); }, 6000);
-          const bool delivered = policeHitIn(f0);
-          // forged: a boat that did not shoot, the wrong damage, the wrong type
-          A.send(encode(EnvHit{5, uint8_t(k + 1), 2, 1, 100}), Delivery::Reliable);
-          A.send(encode(EnvHit{5, uint8_t(k), 2, 1, 99}), Delivery::Reliable);
-          A.send(encode(EnvHit{5, uint8_t(k), 0x11, 1, 100}), Delivery::Reliable);
-          pump([&] { return srv->refusedEnvHits() == rh0 + 3; }, 2000);
-          // shot 2: reported at once
-          const size_t f1 = inbox[0].size();
-          const bool shot2 = pump([&] { return !fires(f1).empty(); }, 8000);
-          A.send(encode(EnvHit{5, uint8_t(k), 2, 1, 100}), Delivery::Reliable);
-          pump([&] { return srv->policeHitsConfirmed() == conf0 + 1; }, 6000);
-          pump([&] { return false; }, 800);
-          std::printf("  police at the server: boat %d, enemy %d, start %d/%d, stop refused %d, shot %d/%d, "
-                      "delivered %d, refused %d, confirmed %d, forced %d\n", k, int(enemy), int(started),
-                      int(told), int(stopRefused), int(shot1), int(shot2), int(delivered),
-                      srv->refusedEnvHits() - rh0, srv->policeHitsConfirmed() - conf0, srv->policeHitsForced() - forced0);
-          serverPolice = CK(k >= 0) && CK(enemy) && CK(started) && CK(told) && CK(stopRefused) && CK(fireOk) &&
-                         CK(delivered) && CK(srv->refusedEnvHits() == rh0 + 3) && CK(shot2) &&
-                         CK(srv->policeHitsConfirmed() == conf0 + 1) && CK(srv->policeHitsForced() == forced0 + 1);
-        }
+        policeAtTheServer(rig, gd, ada, adaStation, adaSession, st, states, serverPolice);
         net = CK(online) && CK(request) && CK(forged) && CK(attack) && CK(escorts) && CK(hitRefused) && CK(destroyed) &&
               CK(immuneNet) && CK(mineBands) && CK(freedNet) && CK(restart) && CK(srv->refusedPolice() == rp0 + 7) && CK(serverPolice);
-        A.leave();
-        B.leave();
+        ada.leave();
+        bob.leave();
         pump([] { return false; }, 50);
       }
     }

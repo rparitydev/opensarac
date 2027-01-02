@@ -38,7 +38,7 @@ struct ClientKeys {
   Key clientKey{}, storedKey{}, serverKey{};
 };
 
-bool validPassword(std::string_view utf8);  // length (characters / bytes) and no control characters
+bool validPassword(std::string_view password);  // UTF-8: length (characters / bytes) and no control characters
 
 Key randomKey();   // cryptographic random numbers; throws std::runtime_error when there are none
 Salt randomSalt();

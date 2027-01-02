@@ -2,6 +2,129 @@
 #include "selftest/common.h"
 
 void runFrontEnd() {
+  // fingerprint of the front-end screens (--verbose): every screen as it opens (enter) and after a click on each of
+  // its widgets (onButton and the handlers behind it), the picture and the front end's state; compared before and
+  // after splitting FrontEnd::enter / onButton, it must not change
+  if (section({"frontEndTrack"})) {
+    using State = FrontEnd::State;
+    auto fnv = [](uint64_t hash, const void* data, size_t size) {
+      const auto* bytes = static_cast<const uint8_t*>(data);
+      for (size_t i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
+      return hash;
+    };
+    FrontEnd::RefineryInfo ownRefinery;
+    ownRefinery.index = 3;
+    ownRefinery.name = "K";
+    ownRefinery.own = true;
+    ownRefinery.unitLevels = {1};
+    FrontEnd::RefineryInfo foreignRefinery = ownRefinery;
+    foreignRefinery.index = 4;
+    foreignRefinery.own = false;
+    foreignRefinery.city = "Passage";
+    auto navigation = [](bool dormant, bool tooDeep, bool camera, bool teleport) {
+      FrontEnd::NavInfo nav;
+      nav.dormant = dormant;
+      nav.tooDeep = tooDeep;
+      nav.camera = camera;
+      nav.newCamera = camera;
+      nav.teleport = teleport;
+      nav.playerX = 300000;
+      nav.playerZ = 400000;
+      nav.ground = [](float, float) { return -5000.0f; };
+      return nav;
+    };
+    struct Case {
+      const char* name;
+      std::function<void(FrontEnd&)> open;
+    };
+    const std::vector<Case> cases = {
+        {"intro", [](FrontEnd& fe) { fe.jumpTo(State::Intro); }},
+        {"codeName", [](FrontEnd& fe) { fe.jumpTo(State::CodeName); }},
+        {"mainMenu", [](FrontEnd& fe) { fe.jumpTo(State::MainMenu); }},
+        {"credits", [](FrontEnd& fe) { fe.jumpTo(State::Credits); }},
+        {"titles", [](FrontEnd& fe) { fe.jumpTo(State::Titles); }},
+        {"selectCity", [](FrontEnd& fe) { fe.jumpTo(State::SelectCity); }},
+        {"briefing", [](FrontEnd& fe) { fe.jumpTo(State::Briefing); }},
+        {"city", [](FrontEnd& fe) { fe.enterCity(0); }},
+        {"askPay", [](FrontEnd& fe) { fe.enterCity(1); fe.jumpTo(State::AskPay); }},
+        {"askJoin", [](FrontEnd& fe) { fe.enterCity(2); fe.jumpTo(State::AskJoin); }},
+        {"netEnter", [](FrontEnd& fe) { fe.jumpTo(State::NetEnter); }},
+        {"netLost", [](FrontEnd& fe) { fe.jumpTo(State::NetLost); }},
+        {"combatSarac", [](FrontEnd& fe) { fe.jumpTo(State::CombatSarac); }},
+        {"scores", [](FrontEnd& fe) { fe.jumpTo(State::Scores); }},
+        {"shop", [](FrontEnd& fe) { fe.enterCity(0); fe.openDepartment(fe.shopDialog()); }},
+        {"repair", [](FrontEnd& fe) { fe.enterCity(0); fe.openDepartment(fe.repairDialog()); }},
+        {"shipyard", [](FrontEnd& fe) { fe.enterCity(0); fe.openDepartment("DLG\\BUYSELL\\SARAC.DLG"); }},
+        {"money", [](FrontEnd& fe) { fe.enterCity(0); fe.openDepartment("DLG\\BUYSELL\\BSMONEY.DLG"); }},
+        {"agents", [](FrontEnd& fe) { fe.enterCity(0); fe.openDepartment("DLG\\CHAT\\CHAT_CIT.DLG"); }},
+        {"warehouse", [](FrontEnd& fe) { fe.enterOutpost(-1, 1, 1); }},
+        {"dryDock", [](FrontEnd& fe) { fe.enterOutpost(-1, 0, 1); }},
+        {"cargoAtSea", [](FrontEnd& fe) { fe.jumpTo(State::World); fe.openCargoAtSea(); }},
+        {"moneyAtSea", [](FrontEnd& fe) { fe.jumpTo(State::World); fe.openMoneyAtSea(); }},
+        {"optionsAtSea", [](FrontEnd& fe) { fe.jumpTo(State::World); fe.openOptionsAtSea(); }},
+        {"refineryHub", [&](FrontEnd& fe) { fe.enterRefinery(ownRefinery); }},
+        {"refineryFactory",
+         [&](FrontEnd& fe) {
+           fe.enterRefinery(ownRefinery);
+           fe.openRefineryScreen(RefineryScreens::Screen::Factory);
+         }},
+        {"refineryMap",
+         [&](FrontEnd& fe) {
+           fe.enterRefinery(ownRefinery);
+           fe.openRefineryScreen(RefineryScreens::Screen::Map);
+         }},
+        {"refineryMessages",
+         [&](FrontEnd& fe) {
+           fe.enterRefinery(ownRefinery);
+           fe.openRefineryScreen(RefineryScreens::Screen::Messages);
+         }},
+        {"refineryCustomer", [&](FrontEnd& fe) { fe.enterRefinery(foreignRefinery); }},
+        {"refineryRemote", [](FrontEnd& fe) { fe.openRefineryRemote({3}); }},
+        {"dormant", [&](FrontEnd& fe) { fe.openNavigation(navigation(true, false, false, false)); }},
+        {"dormantDeep", [&](FrontEnd& fe) { fe.openNavigation(navigation(true, true, false, false)); }},
+        {"camera", [&](FrontEnd& fe) { fe.openNavigation(navigation(false, false, true, false)); }},
+        {"teleport", [&](FrontEnd& fe) { fe.openNavigation(navigation(false, false, false, true)); }},
+        {"autopilot", [&](FrontEnd& fe) { fe.openNavigation(navigation(false, false, false, false)); }},
+    };
+    uint64_t enterHash = 0xcbf29ce484222325ULL, clickHash = enterHash;
+    int clicks = 0, screens = 0;
+    Framebuffer fb;
+    auto fingerprint = [&](FrontEnd& fe, uint64_t hash) {
+      fe.draw(fb);
+      hash = fnv(hash, fb.px.data(), fb.px.size() * sizeof(uint16_t));
+      const int64_t state[] = {int64_t(fe.state()), fe.player.credits, fe.homeCity, fe.currentCity,
+                               int64_t(fe.refineryVisits.size()), int64_t(fe.stockRequests.size()),
+                               int64_t(fe.mailboxRequests.size()), fe.player.shipClass};
+      return fnv(hash, state, sizeof state);
+    };
+    for (const Case& screen : cases) {
+      FrontEnd fe(*vfs);
+      fe.newPlayer();
+      fe.installStartTanks();
+      fe.player.credits = 50000;
+      screen.open(fe);
+      enterHash = fnv(fingerprint(fe, enterHash), screen.name, std::strlen(screen.name));
+      ++screens;
+      // a point of every widget that takes clicks
+      std::map<int, std::pair<int, int>> points;
+      for (int y = 0; y < 480; y += 2)
+        for (int x = 0; x < 640; x += 2)
+          if (const int id = fe.debugHitAt(x, y); id >= 0 && !points.count(id)) points[id] = {x, y};
+      for (const auto& [id, point] : points) {
+        FrontEnd clicked(*vfs);
+        clicked.newPlayer();
+        clicked.installStartTanks();
+        clicked.player.credits = 50000;
+        screen.open(clicked);
+        clicked.click(point.first, point.second);
+        clickHash = fingerprint(clicked, fnv(clickHash, &id, sizeof id));
+        ++clicks;
+      }
+    }
+    frontEndTrackOk = CK(screens == int(cases.size())) && CK(clicks > 200);
+    std::printf("frontEndTrack: %d screens %016llx, %d clicks %016llx\n", screens, (unsigned long long)enterHash,
+                clicks, (unsigned long long)clickHash);
+  }
   if (section({"intro"})) {  // FN2 glyphs (FUN_0048ad20): dominant colour -> text colour, other colours unchanged, 0 transparent
     auto d = vfs->read("FONTS\\ARIAL13.FN2");
     auto f = d ? decodeFont("FONTS\\ARIAL13.FN2", *d) : std::nullopt;
@@ -97,24 +220,29 @@ void runFrontEnd() {
     FrontEnd fe(*vfs);
     fe.newPlayer();
     fe.installStartTanks();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
+    TestWorld helpWorld(*vfs);
+    helpWorld.setCargo(&fe.player.cargo);
+    helpWorld.setPlayer(&fe.player);
+    helpWorld.setShip(&fe.player.ship);
+    helpWorld.setPose(300.5f, 300.5f, 1500, 0, 0);
+    helpWorld.update(0.02f);
     std::string topics;
     auto add = [&](const std::string& t) { topics += t + " "; };
-    add(w.helpTopic());
-    w.setCockpitMode(2); add(w.helpTopic());
-    w.setCockpitMode(5); add(w.helpTopic());
-    w.setCockpitMode(1);
-    w.toggleBeam(); add(w.helpTopic());
-    w.toggleBeam();
-    w.setView(World::View::Seraphim); add(w.helpTopic());
-    w.setView(World::View::Photo);  // without a remote camera the view falls back to the cockpit
-    add(w.view() == World::View::Photo ? w.helpTopic() : "VCAMERA");
-    w.setView(World::View::External); add(w.helpTopic().empty() ? "-" : w.helpTopic());
+    add(helpWorld.helpTopic());
+    helpWorld.setCockpitMode(2);
+    add(helpWorld.helpTopic());
+    helpWorld.setCockpitMode(5);
+    add(helpWorld.helpTopic());
+    helpWorld.setCockpitMode(1);
+    helpWorld.toggleBeam();
+    add(helpWorld.helpTopic());
+    helpWorld.toggleBeam();
+    helpWorld.setView(World::View::Seraphim);
+    add(helpWorld.helpTopic());
+    helpWorld.setView(World::View::Photo);  // without a remote camera the view falls back to the cockpit
+    add(helpWorld.view() == World::View::Photo ? helpWorld.helpTopic() : "VCAMERA");
+    helpWorld.setView(World::View::External);
+    add(helpWorld.helpTopic().empty() ? "-" : helpWorld.helpTopic());
     const bool world = topics == "COCKPIT CMAP CHARVEST TRBEAM SERAPHIM VCAMERA - ";
     // every topic named in FUN_0047a500 has its dialog (the radio / lobby ones are network)
     int missing = 0;
@@ -708,7 +836,7 @@ void runFrontEnd() {
     }
     using namespace net;
     TransportInfo tinf;
-    tinf.kind = 5;
+    tinf.kind = TransportInfoKind::DestroyedByReceiver;
     tinf.id = 9;
     tinf.flags = 0x40;
     tinf.ageMs = 1234;
@@ -716,11 +844,11 @@ void runFrontEnd() {
     tinf.goods = {{30, 900}};
     const auto tinf2 = decodeTransportInfo(encode(tinf));
     TransportInfo tbad = tinf;
-    tbad.kind = 0;  // goods only with kind 5
-    const auto trep = decodeTransportReport(encode(TransportReport{3, 9, 0, 0, 0, 77}));
+    tbad.kind = TransportInfoKind::Started;  // goods only with DestroyedByReceiver
+    const auto trep = decodeTransportReport(encode(TransportReport{TransportReportKind::Mine, 9, 0, 0, 0, 77}));
     const bool transportCodec = tinf2 && tinf2->goods == tinf.goods && tinf2->name == "Bob" && tinf2->ageMs == 1234 &&
                                 !decodeTransportInfo(encode(tbad)) && trep && trep->mine == 77 && trep->id == 9 &&
-                                !decodeTransportReport(encode(TransportReport{6, 0, 0, 0, 0, 0}));
+                                !decodeTransportReport(encode(TransportReport{TransportReportKind(6), 0, 0, 0, 0, 0}));
     // tower fire / tower kill / refinery name / upgrade prices
     const auto tf = decodeTowerFire(encode(TowerFire{3, 7, 513, 0x24, 1}));
     const auto tkl = decodeTowerKill(encode(TowerKill{3, 9}));
@@ -826,25 +954,27 @@ void runFrontEnd() {
     bad.war[2][2] = 2;
     bool wars = wd && wd->war == wf.war && !decodeWarFlags(encode(bad));
     if (wars) {
-      World w(*vfs);
-      w.applyWarFlags(wf.war, false);
-      const bool silent = w.atWar(1, 2) && w.atWar(2, 1) && !w.atWar(1, 3) && w.popMessage().empty();
+      TestWorld world(*vfs);
+      world.applyWarFlags(wf.war, false);
+      const bool silent = world.atWar(1, 2) && world.atWar(2, 1) && !world.atWar(1, 3) && world.popMessage().empty();
       WarFlags wf2;  // 1-2 peace, 1-3 war
       wf2.war[0][2] = wf2.war[2][0] = 1;
       int newsCalls = 0;  // A252: Radio_RefreshNews after every 0x26 (asm 0x4a4c79)
-      w.radioMut().setNewsSource([&](int) {
+      world.radioMut().setNewsSource([&](int) {
         ++newsCalls;
         return Radio::News{};
       });
-      w.radioMut().setSlot(2, 993);
+      world.radioMut().setSlot(2, 993);
       const int newsBefore = newsCalls;
-      w.applyWarFlags(wf2.war, true);
+      world.applyWarFlags(wf2.war, true);
       const bool newsRefreshed = newsCalls > newsBefore;
-      const std::string msg = w.popMessage();
+      const std::string msg = world.popMessage();
       char e1[256], e2[256];
-      std::snprintf(e1, sizeof e1, w.text(98).c_str(), w.cityNameBySel(1).c_str(), w.cityNameBySel(2).c_str());
-      std::snprintf(e2, sizeof e2, w.text(97).c_str(), w.cityNameBySel(1).c_str(), w.cityNameBySel(3).c_str());
-      wars = CK(silent) && CK(msg == std::string(e1) + "\n" + e2) && CK(!w.atWar(1, 2)) && CK(w.atWar(3, 1)) &&
+      std::snprintf(e1, sizeof e1, world.text(98).c_str(), world.cityNameBySel(1).c_str(),
+                    world.cityNameBySel(2).c_str());
+      std::snprintf(e2, sizeof e2, world.text(97).c_str(), world.cityNameBySel(1).c_str(),
+                    world.cityNameBySel(3).c_str());
+      wars = CK(silent) && CK(msg == std::string(e1) + "\n" + e2) && CK(!world.atWar(1, 2)) && CK(world.atWar(3, 1)) &&
              CK(newsRefreshed);
       std::printf("  Krieg: %s\n", msg.c_str());
     }
@@ -1047,46 +1177,46 @@ void runFrontEnd() {
     // client: online the state comes from the server (own / other player / free) and hits are sent, not applied
     bool client = false;
     if (loaded && boxes.size() >= 2) {
-      World w(*vfs);
-      w.setNetRefineries(true);
+      TestWorld world(*vfs);
+      world.setNetRefineries(true);
       std::vector<World::NetPlace> pl(rd.refineries[0].places.size());
       pl[size_t(boxes[0])] = {1, 50000, 30};
-      w.applyRefinery(0, 2, 2, "Cid", pl);
-      const Refinery& r0 = w.refineries().refineries[0];
+      world.applyRefinery(0, 2, 2, "Cid", pl);
+      const Refinery& r0 = world.refineries().refineries[0];
       const bool other = r0.state == 2 && r0.ownerName == "Cid" && r0.places[size_t(boxes[0])].level == 1 &&
                          r0.places[size_t(boxes[0])].damage == 50000 &&
-                         std::llabs(r0.places[size_t(boxes[0])].placedS - (w.wallS() - 30)) <= 1;
+                         std::llabs(r0.places[size_t(boxes[0])].placedS - (world.wallS() - 30)) <= 1;
       // own with the server's account; the loss brings it to the credits (FUN_005148d0)
       Player pw;
       pw.credits = 100;
-      w.setPlayer(&pw);
-      w.applyRefinery(0, 1, 1, "", pl, 900);
+      world.setPlayer(&pw);
+      world.applyRefinery(0, 1, 1, "", pl, 900);
       const bool ownAcc = pw.refinery(0).account == 900;
-      w.applyRefinery(0, 0, 0, "", std::vector<World::NetPlace>(rd.refineries[0].places.size()));
+      world.applyRefinery(0, 0, 0, "", std::vector<World::NetPlace>(rd.refineries[0].places.size()));
       const bool freed = r0.state == 0 && r0.places[size_t(boxes[0])].level == 0 && ownAcc && pw.credits == 1000 &&
                          pw.refinery(0).account == 0;
       // online a repair goes to the server (0x64), the echo sets it; the alarm 0x8E gives news 391
       std::vector<World::NetPlace> pd(rd.refineries[0].places.size());
       pd[size_t(boxes[0])] = {1, 50000, 0};
-      w.applyRefinery(0, 1, 1, "", pd);
-      w.repairUnit(0, 1);
-      const auto rq = w.takeRefineryNet();
+      world.applyRefinery(0, 1, 1, "", pd);
+      world.repairUnit(0, 1);
+      const auto rq = world.takeRefineryNet();
       const bool repairSent = rq.size() == 1 && rq[0].kind == 3 && rq[0].place == boxes[0] &&
                               r0.places[size_t(boxes[0])].damage == 50000;
       pw.lastHome = 1;
-      const size_t newsBefore = w.cityNewsFor(1).lines.size();
-      w.refineryAttacked(0);
-      const auto news = w.cityNewsFor(1).lines;
+      const size_t newsBefore = world.cityNewsFor(1).lines.size();
+      world.refineryAttacked(0);
+      const auto news = world.cityNewsFor(1).lines;
       const std::string t391 = cat.text(391), n391 = t391.substr(0, t391.find('%'));
       const bool alarm = news.size() == newsBefore + 1 &&
                          std::any_of(news.begin(), news.end(), [&](const std::string& l) { return l.rfind(n391, 0) == 0; });
       // cameras online go to the server (0x9C / 0x9D)
-      w.setNetRefineries(true);
+      world.setNetRefineries(true);
       const size_t camsBefore = pw.cameras.size();
-      const bool camAdded = w.addCamera("Netz");
-      const auto camSet = w.takeCameraNet();
-      w.deleteCamera(int(pw.cameras.size()) - 1);
-      const auto camDel = w.takeCameraNet();
+      const bool camAdded = world.addCamera("Netz");
+      const auto camSet = world.takeCameraNet();
+      world.deleteCamera(int(pw.cameras.size()) - 1);
+      const auto camDel = world.takeCameraNet();
       const bool camNet = camAdded && camSet.size() == 1 && camSet[0].first && camSet[0].second.name == "Netz" &&
                           camDel.size() == 1 && !camDel[0].first && pw.cameras.size() == camsBefore;
       // the server's tower shot spawns torpedo.ob at the platform aimed at the own SARAC; the name from
@@ -1096,20 +1226,20 @@ void runFrontEnd() {
         if (rd.refineries[0].places[size_t(j)].torpedo) tk0 = j;
       std::vector<World::NetPlace> pt(rd.refineries[0].places.size());
       if (tk0 >= 0) pt[size_t(tk0)] = {1, 0, 0};
-      w.applyRefinery(0, 2, 2, "Cid", pt);
-      w.teleportSub(Vec3{float(rd.refineries[0].x), 0, float(rd.refineries[0].z + 5000)});
-      const int tt0 = w.towerTorpedoes();
-      const bool shot = tk0 >= 0 && w.towerFire(0, tk0, 0x14) && w.towerTorpedoes() == tt0 + 1 &&
-                        !w.towerFire(0, 9999, 0) && !w.towerFire(-1, 0, 0);
+      world.applyRefinery(0, 2, 2, "Cid", pt);
+      world.teleportSub(Vec3{float(rd.refineries[0].x), 0, float(rd.refineries[0].z + 5000)});
+      const int tt0 = world.towerTorpedoes();
+      const bool shot = tk0 >= 0 && world.towerFire(0, tk0, 0x14) && world.towerTorpedoes() == tt0 + 1 &&
+                        !world.towerFire(0, 9999, 0) && !world.towerFire(-1, 0, 0);
       int tr = -1;
-      const bool noKill = !w.takeTowerKill(tr);
+      const bool noKill = !world.takeTowerKill(tr);
       const std::string file0 = r0.name;
-      w.setRefineryName(0, "Sonne");
+      world.setRefineryName(0, "Sonne");
       const bool renamed = r0.name == "Sonne";
-      w.setRefineryName(0, "");
+      world.setRefineryName(0, "");
       const bool towerClient = CK(shot) && CK(noKill) && CK(renamed) && CK(r0.name == file0);
-      w.setPlayer(nullptr);
-      client = CK(other) && CK(freed) && CK(repairSent) && CK(alarm) && w.takeRefineryNet().empty() && CK(camNet) &&
+      world.setPlayer(nullptr);
+      client = CK(other) && CK(freed) && CK(repairSent) && CK(alarm) && world.takeRefineryNet().empty() && CK(camNet) &&
                CK(towerClient);
     }
     std::printf("  refineries server: %zu, rules %d, damage %d, stored %d, codec %d, client %d\n",
@@ -1183,15 +1313,15 @@ void runFrontEnd() {
     const bool offline = pts == 1000 + prize(pt, kPtMaatEnemy, 0);
     std::printf("  points: table %d, codec %d, online %d, offline %ld\n", table, codec, online, pts);
     // A276: FUN_004c3ce0 / FUN_004a6ab0 - the destroyer's event per owner city and home
-    const bool unitPts =
-        CK(refineryBoxPoints(-1, 1, false, false) == -1) && CK(refineryBoxPoints(0, 1, false, false) == 0xD) &&
-        CK(refineryBoxPoints(2, 2, false, false) == 0xE) && CK(refineryBoxPoints(2, 1, false, false) == 0xD) &&
-        CK(refineryBoxPoints(2, 1, true, false) == 0xC) && CK(refineryBoxPoints(2, 1, false, true) == 0xC) &&
-        CK(refineryBoxPoints(2, 5, false, false) == 0xC) && CK(refineryBoxPoints(2, 0, false, false) == 0xD) &&
-        CK(refineryBoxPoints(2, 0, false, true) == 0xC) && CK(refineryBoxPoints(0, 0, false, false) == 0xD) &&
-        CK(refineryLossExpels(true, false, 3, 3)) && CK(!refineryLossExpels(true, false, 3, 2)) &&
-        CK(refineryLossExpels(false, false, 2, 2)) && CK(!refineryLossExpels(false, false, 5, 5)) &&
-        CK(!refineryLossExpels(false, true, 2, 2));
+    const bool unitPts = CK(refineryBoxPoints(-1, 1, {}) == -1) && CK(refineryBoxPoints(0, 1, {}) == 0xD) &&
+                         CK(refineryBoxPoints(2, 2, {}) == 0xE) && CK(refineryBoxPoints(2, 1, {}) == 0xD) &&
+                         CK(refineryBoxPoints(2, 1, {.atWar = true}) == 0xC) &&
+                         CK(refineryBoxPoints(2, 1, {.banned = true}) == 0xC) &&
+                         CK(refineryBoxPoints(2, 5, {}) == 0xC) && CK(refineryBoxPoints(2, 0, {}) == 0xD) &&
+                         CK(refineryBoxPoints(2, 0, {.banned = true}) == 0xC) &&
+                         CK(refineryBoxPoints(0, 0, {}) == 0xD) && CK(refineryLossExpels(true, false, 3, 3)) &&
+                         CK(!refineryLossExpels(true, false, 3, 2)) && CK(refineryLossExpels(false, false, 2, 2)) &&
+                         CK(!refineryLossExpels(false, false, 5, 5)) && CK(!refineryLossExpels(false, true, 2, 2));
     scoresOk = CK(loaded) && CK(table) && CK(codec) && CK(online) && CK(offline) && unitPts;
   }
   if (section({"tradeScreen"})) {

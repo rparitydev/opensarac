@@ -32,6 +32,7 @@
 #include "game/flow.h"
 #include "game/moneylog.h"
 #include "game/world.h"
+#include "test_world.h"
 #include "game/save.h"
 #include "game/sub.h"
 #include "game/ship.h"
@@ -483,13 +484,14 @@ inline bool soakCheater(server::Server& srv, uint16_t port, uint8_t gameMode, in
   }
   {  // a ram hit on the honest agent 3000 cm away
     const int h0 = srv.refusedHits();
-    c.send(encode(Hits{nearStation, {{10, 0, 0, 60}}}, false), Delivery::Reliable);
+    c.send(encode(Hits{nearStation, {{DamageKind::Collision, 0, 0, 60}}}, false), Delivery::Reliable);
     ram = run([&] { return srv.refusedHits() > h0; }, 2000);
   }
   {  // a torpedo appearing 30000 cm away, an escort of a boat that does not attack her
     const int w0 = srv.refusedWeaponFlights(), e0 = srv.correctedEscorts();
     SubState w = st;
-    w.weapons = {{1, 9, {wrapWorld(float(st.pos[0]) + 30000.0f), st.pos[1], st.pos[2]}, 0, 0, 3000, 6000}};
+    const int32_t farX = wrapWorld(float(st.pos[0]) + 30000.0f);
+    w.weapons = {{WeaponType::LightTorpedo, 9, {farX, st.pos[1], st.pos[2]}, 0, 0, 3000, 6000}};
     w.escorts = {{1, 2, {st.pos[0], st.pos[1], st.pos[2]}, {0, 0, 1024}, 0}};
     c.setOwnState(w);
     weapon = run([&] { return srv.refusedWeaponFlights() > w0; }, 2000);
@@ -536,7 +538,7 @@ inline bool soakCrashTrip(const Vfs& vfs, const server::Server& srv, int shipTyp
     return r;
   };
   FrontEnd cfe(vfs);
-  World cw(vfs);
+  TestWorld cw(vfs);
   cw.setNetDepth(true);
   std::mt19937 crng(2700);
   bound = clientDmg = 0;
@@ -692,7 +694,7 @@ inline bool soakGodmode(const Vfs& vfs, server::Server& srv, uint16_t port, uint
       c.send(encode(PoliceRequest{uint8_t(city), 0xFF}), Delivery::Reliable);
       // a shot (a new weapon entry at her bow) and a hit on another boat of the city: she is its attacker
       SubState w = st;
-      w.weapons = {{1, 7, {st.pos[0], st.pos[1], st.pos[2]}, 0, 0, 0, 6000}};
+      w.weapons = {{WeaponType::LightTorpedo, 7, {st.pos[0], st.pos[1], st.pos[2]}, 0, 0, 0, 6000}};
       c.setOwnState(w);
       run([&] { return srv.station(me)->state.weapons.size() == 1; }, 2000);
       c.setOwnState(st);
@@ -805,7 +807,7 @@ inline bool forceFeedbackOk = false, winchOk = false, cheatsOk = false, seaTimer
             spriteTrackOk = false, spriteEffectsOk = false, ambientTrackOk = false,
             seaAmbientOk = false, harvestTrackOk = false, harvestListOk = false,
             beamTrackOk = false, harvestBeamOk = false, dockTrackOk = false,
-            dockRunOk = false, winchTowOk = false, policeTrackOk = false,
+            dockRunOk = false, fixmathHelpersOk = false, winchTowOk = false, policeTrackOk = false,
             policeNetOk = false, outpostLinksOk = false, refineryTrackOk = false,
             refineryLinksOk = false, carcassPiecesOk = false, animalTrackOk = false, weaponTrackOk = false, blastBandsOk = false, laserTrackOk = false, smokeTrackOk = false, bleedTrackOk = false,
             animalGridOk = false, blastRulesOk = false, torpedoStepsOk = false, outpostLasersOk = false, mineContactOk = false, serverMineReachOk = false, depthChargeReachOk = false, smokeTrailsOk = false, animalBleedsOk = false;
@@ -821,7 +823,7 @@ inline bool serverOk = false, authOk = false, addressOk = false, accountsOk = fa
 inline bool combatOk = false, netCombatOk = false, netMinesOk = false, netWeaponsOk = false, netSubsOk = false, netCargoOk = false;
 inline bool netOutpostsOk = false, netPoliceOk = false, netAnimalsOk = false, netTerrainOk = false, netCityGatesOk = false, netLauncherOk = false;
 inline bool receiverFxOk = false, saracInfoOk = false, netCatchOk = false, netTowOk = false, combatModeOk = false, radioOk = false;
-inline bool radioUiOk = false, combatStartOk = false, netMenuOk = false, onlineSessionOk = false, fuzzOk = false, soakOk = false;
+inline bool radioUiOk = false, combatStartOk = false, netMenuOk = false, onlineSessionOk = false, sessionTrackOk = false, frontEndTrackOk = false, fuzzOk = false, soakOk = false;
 inline bool soak2Ok = false, damageBookOk = false, moveHonestOk = false, moveCheatOk = false, animalHonestOk = false, animalCheatOk = false;
 inline bool chatFloodOk = false, lifeBookOk = false, throttleHonestOk = false, artifactTimeOk = false, noiseCheckOk = false, ramHonestOk = false;
 inline bool ramCheatOk = false, weaponHonestOk = false, weaponCheatOk = false, policeHonestOk = false, torpedoSimOk = false, towerHonestOk = false;

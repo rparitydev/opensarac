@@ -1,4 +1,5 @@
 // Self test: autopilot, teleporter, camera, lights, capsule, joystick, cheats, options
+#include "core/math_constants.h"
 #include "selftest/common.h"
 
 void runSeaFeatures() {
@@ -6,70 +7,71 @@ void runSeaFeatures() {
   // turns, travels and switches off with text 397 near the target; a manual key switches it off (167)
   if (section({"autopilot"})) {
     bool overObstacle = false;
-    World w(*vfs);
+    TestWorld world(*vfs);
     FrontEnd fa(*vfs);  // a SARAC with start tanks (without oxygen it would suffocate -> escape capsule)
     fa.newPlayer();
     fa.installStartTanks();
     Player& pl = fa.player;
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
     const Catalog cat = loadCatalog(*vfs);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
-    w.toggleAutopilot();
-    const std::string noNav = w.popMessage();
-    const Vec3 start = w.subPos();
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
+    world.toggleAutopilot();
+    const std::string noNav = world.popMessage();
+    const Vec3 start = world.subPos();
     const float tx = start.x + 40000 * std::sin(1.047f), tz = start.z + 40000 * std::cos(1.047f);
-    w.setNavPoint(tx, tz, 10);
+    world.setNavPoint(tx, tz, 10);
     std::string arrived;
     float t = 0;
-    for (; t < 400 && w.autopilotOn(); t += 0.02f) {
-      w.update(0.02f);
-      if (const std::string m = w.popMessage(); !m.empty()) arrived = m;
+    for (; t < 400 && world.autopilotOn(); t += 0.02f) {
+      world.update(0.02f);
+      if (const std::string m = world.popMessage(); !m.empty()) arrived = m;
     }
-    const Vec3 end = w.subPos();
+    const Vec3 end = world.subPos();
     const float miss = std::hypot(end.x - tx, end.z - tz);
-    const float aboveGround = (end.y - w.groundHeight(end.x, end.z)) / 100.0f;
+    const float aboveGround = (end.y - world.groundHeight(end.x, end.z)) / 100.0f;
     // FUN_004c3f20(2): the point is cleared (+0x308 = 0) -> on again without a point: 277; a new point turns it on
-    const float wantY = w.groundHeight(tx, tz) + 1000;
-    w.toggleAutopilot();
-    const std::string cleared = w.popMessage();
-    w.setNavPoint(tx + 20000, tz, 10);
-    w.toggleAutopilot();  // off (167)
-    w.popMessage();
-    w.toggleAutopilot();  // the new point is kept: on again (278)
-    const std::string again = w.popMessage();
-    const int againMs = w.messageMs();
-    w.subAction(SubAction::YawLeft, true);  // manual key -> off (167)
-    w.subAction(SubAction::YawLeft, false);
-    const std::string manual = w.popMessage();
-    const int manualMs = w.messageMs();  // FUN_004c3ec0: 5000 ms
+    const float wantY = world.groundHeight(tx, tz) + 1000;
+    world.toggleAutopilot();
+    const std::string cleared = world.popMessage();
+    world.setNavPoint(tx + 20000, tz, 10);
+    world.toggleAutopilot();  // off (167)
+    world.popMessage();
+    world.toggleAutopilot();  // the new point is kept: on again (278)
+    const std::string again = world.popMessage();
+    const int againMs = world.messageMs();
+    world.subAction(SubAction::YawLeft, true);  // manual key -> off (167)
+    world.subAction(SubAction::YawLeft, false);
+    const std::string manual = world.popMessage();
+    const int manualMs = world.messageMs();  // FUN_004c3ec0: 5000 ms
     // obstacles (FUN_0054b580 / FUN_004c2830): course straight across refinery 0 at 5 m above ground -> it climbs
     // over the building (top corners + 300 above the own lowest point) without touching it and arrives behind it
     {
-      const Refinery& r0 = w.refineries().refineries[0];
+      const Refinery& r0 = world.refineries().refineries[0];
       const float sx = float(r0.x), sz = float(r0.z) - 12000, ex = float(r0.x), ez = float(r0.z) + 12000;
-      w.setPose(w.worldToCellX(sx), w.worldToCellZ(sz), 500, 0, 0);
-      w.update(0.02f);
-      w.setNavPoint(ex, ez, 10);
+      world.setPose(world.worldToCellX(sx), world.worldToCellZ(sz), 500, 0, 0);
+      world.update(0.02f);
+      world.setNavPoint(ex, ez, 10);
       bool touched = false;
       float maxY = -1e9f;
       float t2 = 0;
-      for (; t2 < 400 && w.autopilotOn(); t2 += 0.02f) {
-        w.update(0.02f);
-        touched = touched || w.sub().blocked;
-        maxY = std::max(maxY, w.subPos().y);
+      for (; t2 < 400 && world.autopilotOn(); t2 += 0.02f) {
+        world.update(0.02f);
+        touched = touched || world.sub().blocked;
+        maxY = std::max(maxY, world.subPos().y);
       }
-      const Vec3 e2 = w.subPos();
-      const auto mob = loadObject(*vfs, w.refineries().mainObject);
-      const float topY = w.groundHeight(float(r0.x), float(r0.z)) + (mob ? float(mob->maxY - mob->minY) : 0.0f);
-      overObstacle = mob && !touched && !w.autopilotOn() && std::hypot(e2.x - ex, e2.z - ez) < 2500 && maxY > topY;
-      std::printf("autopilot over refinery 0 (top %.0f m above its ground): touched %d, highest %.0f m, end miss %.0f cm, "
-                  "%.0f s, on %d\n",
-                  (topY - w.groundHeight(float(r0.x), float(r0.z))) / 100.0f, touched,
-                  (maxY - w.groundHeight(float(r0.x), float(r0.z))) / 100.0f, std::hypot(e2.x - ex, e2.z - ez), t2,
-                  w.autopilotOn());
+      const Vec3 e2 = world.subPos();
+      const auto mob = loadObject(*vfs, world.refineries().mainObject);
+      const float topY = world.groundHeight(float(r0.x), float(r0.z)) + (mob ? float(mob->maxY - mob->minY) : 0.0f);
+      overObstacle = mob && !touched && !world.autopilotOn() && std::hypot(e2.x - ex, e2.z - ez) < 2500 && maxY > topY;
+      std::printf(
+          "autopilot over refinery 0 (top %.0f m above its ground): touched %d, highest %.0f m, end miss %.0f cm, "
+          "%.0f s, on %d\n",
+          (topY - world.groundHeight(float(r0.x), float(r0.z))) / 100.0f, touched,
+          (maxY - world.groundHeight(float(r0.x), float(r0.z))) / 100.0f, std::hypot(e2.x - ex, e2.z - ez), t2,
+          world.autopilotOn());
     }
     // FUN_004788b0: leaving a refinery without owner -> 249 / 255 for 7000 ms
     std::string refLeave, refSold;
@@ -79,28 +81,28 @@ void runSeaFeatures() {
     float refSpeed = 0;
     {
       int free = -1;
-      for (int k = 0; k < int(w.refineries().refineries.size()) && free < 0; ++k)
-        if (w.refineries().refineries[size_t(k)].state == 0) free = k;
+      for (int k = 0; k < int(world.refineries().refineries.size()) && free < 0; ++k)
+        if (world.refineries().refineries[size_t(k)].state == 0) free = k;
       if (free >= 0) {
-        w.setDockingDevice(true);
-        const Vec3 p0 = w.subPos();
-        w.debugSub().speed = 123;  // FUN_004788b0 keeps +0x154
-        w.undockRefinery(free);
-        refSpeed = w.sub().speed;
-        const Vec3 d = w.subPos() - p0;
+        world.setDockingDevice(true);
+        const Vec3 p0 = world.subPos();
+        world.debugSub().speed = 123;  // FUN_004788b0 keeps +0x154
+        world.undockRefinery(free);
+        refSpeed = world.sub().speed;
+        const Vec3 d = world.subPos() - p0;
         refBack = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-        refDevice = w.dockingDevice();
-        refLeave = w.popMessage();
-        refLeaveMs = w.messageMs();
-        w.sellRefineryToCity(free, 1);
-        refSold = w.popMessage();
-        refSoldMs = w.messageMs();
+        refDevice = world.dockingDevice();
+        refLeave = world.popMessage();
+        refLeaveMs = world.messageMs();
+        world.sellRefineryToCity(free, 1);
+        refSold = world.popMessage();
+        refSoldMs = world.messageMs();
       }
     }
     // FUN_00518d50: sale question at sea when the effective level rises from 3 to 4 (kind 4, 10 s, Y / N / timeout)
     bool askOk = false;
     {
-      auto& refs = w.refineries().refineries;
+      auto& refs = world.refineries().refineries;
       int k = -1, home = 0;
       for (int i = 0; i < int(refs.size()) && k < 0; ++i)
         if (refs[size_t(i)].state == 0 && refs[size_t(i)].ownerMask) k = i;
@@ -108,44 +110,46 @@ void runSeaFeatures() {
         Refinery& r = refs[size_t(k)];
         home = 1;
         while (!((r.ownerMask >> (home - 1)) & 1)) ++home;
-        w.setHomeCity("", home);
+        world.setHomeCity("", home);
         r.state = 1;
-        const long long now = w.wallS();
+        const long long now = world.wallS();
         int lv = 0;
         for (auto& pl : r.places)
           if (!pl.torpedo) {
             pl.level = ++lv <= 5 ? lv : 0;
             pl.placedS = lv <= 3 ? now - 100000 : lv == 4 ? now - 5400 + 2 : now;  // level 4 ready in 2 s
           }
-        w.noteRefineryLevel(k);
-        w.popMessage();
-        w.debugAdvanceWall(1);
-        w.update(0.02f);
-        const bool early = w.sellQuestionOpen();  // still level 3
-        w.debugAdvanceWall(2);
-        w.update(0.02f);
-        const std::string q = w.popMessage();
-        const int qMs = w.messageMs();
-        const bool open = w.sellQuestionOpen();
-        const int sold = w.answerSellQuestion(true);
-        const std::string done = w.popMessage();
-        const int doneMs = w.messageMs();
+        world.noteRefineryLevel(k);
+        world.popMessage();
+        world.debugAdvanceWall(1);
+        world.update(0.02f);
+        const bool early = world.sellQuestionOpen();  // still level 3
+        world.debugAdvanceWall(2);
+        world.update(0.02f);
+        const std::string q = world.popMessage();
+        const int qMs = world.messageMs();
+        const bool open = world.sellQuestionOpen();
+        const int sold = world.answerSellQuestion(true);
+        const std::string done = world.popMessage();
+        const int doneMs = world.messageMs();
         // again with "N" and with the 10-s timeout
-        for (auto& pl : r.places) if (!pl.torpedo && pl.level == 4) pl.placedS = w.wallS() - 5400 + 1;
-        w.noteRefineryLevel(k);
-        w.debugAdvanceWall(2);
-        w.update(0.02f);
-        w.popMessage();
-        const bool open2 = w.sellQuestionOpen();
-        const int no = w.answerSellQuestion(false);
-        for (auto& pl : r.places) if (!pl.torpedo && pl.level == 4) pl.placedS = w.wallS() - 5400 + 1;
-        w.noteRefineryLevel(k);
-        w.debugAdvanceWall(2);
-        w.update(0.02f);
-        w.popMessage();
-        const bool open3 = w.sellQuestionOpen();
-        for (int i = 0; i < 520; ++i) w.update(0.02f);
-        const bool expired = !w.sellQuestionOpen();
+        for (auto& pl : r.places)
+          if (!pl.torpedo && pl.level == 4) pl.placedS = world.wallS() - 5400 + 1;
+        world.noteRefineryLevel(k);
+        world.debugAdvanceWall(2);
+        world.update(0.02f);
+        world.popMessage();
+        const bool open2 = world.sellQuestionOpen();
+        const int no = world.answerSellQuestion(false);
+        for (auto& pl : r.places)
+          if (!pl.torpedo && pl.level == 4) pl.placedS = world.wallS() - 5400 + 1;
+        world.noteRefineryLevel(k);
+        world.debugAdvanceWall(2);
+        world.update(0.02f);
+        world.popMessage();
+        const bool open3 = world.sellQuestionOpen();
+        for (int i = 0; i < 520; ++i) world.update(0.02f);
+        const bool expired = !world.sellQuestionOpen();
         char a[192];
         std::snprintf(a, sizeof a, cat.text(346).c_str(), r.name.c_str(), "");
         askOk = CK(!early) && CK(open) && CK(q.find(std::string(a).substr(0, 12)) == 0) &&
@@ -161,10 +165,11 @@ void runSeaFeatures() {
                          CK(refBack > 99 && refBack < 106) && CK(!refDevice) &&
                          CK(refSpeed == 123);
     std::printf("refinery messages: '%s' %d ms / '%s' %d ms\n", refLeave.c_str(), refLeaveMs, refSold.c_str(), refSoldMs);
-    autopilotOk = CK(refMsgs) && CK(noNav == cat.text(277)) && CK(!w.autopilotOn()) && CK(arrived.find(cat.text(397)) != std::string::npos) &&
-                  CK(miss < 2500) && CK(again == cat.text(278)) && CK(manual == cat.text(167)) &&
-                  CK(againMs == 3000) && CK(manualMs == 5000) &&
-                  CK(cleared == cat.text(277)) && CK(std::fabs(end.y - wantY) <= 100) && CK(overObstacle);
+    autopilotOk = CK(refMsgs) && CK(noNav == cat.text(277)) && CK(!world.autopilotOn()) &&
+                  CK(arrived.find(cat.text(397)) != std::string::npos) && CK(miss < 2500) &&
+                  CK(again == cat.text(278)) && CK(manual == cat.text(167)) && CK(againMs == 3000) &&
+                  CK(manualMs == 5000) && CK(cleared == cat.text(277)) && CK(std::fabs(end.y - wantY) <= 100) &&
+                  CK(overObstacle);
     std::printf("autopilot: '%s', arrived after %.0f s, miss %.0f cm, %.1f m above ground (target height off by %.0f cm), "
                 "'%s', '%s'\n", noNav.c_str(), t, miss, aboveGround, end.y - wantY, again.c_str(), manual.c_str());
   }
@@ -172,17 +177,19 @@ void runSeaFeatures() {
   // view FUN_004daf70 (button 8), "Ok" checks (height 4..max, depth question 0x21, city question 0x25, unchanged
   // point, silent running)
   if (section({"autopilotScreen"})) {
-    World w(*vfs);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
+    TestWorld world(*vfs);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
     FrontEnd fe(*vfs);
     const Catalog& cat = fe.catalog();
     auto base = [&] {
       FrontEnd::NavInfo n;
-      n.playerX = w.subPos().x; n.playerY = w.subPos().y; n.playerZ = w.subPos().z;
-      n.sea = w.seaLevel();
-      n.ground = [&](float x, float z) { return w.groundHeight(x, z); };
-      n.vFull = int(w.sub().throttleSpeed(100));
+      n.playerX = world.subPos().x;
+      n.playerY = world.subPos().y;
+      n.playerZ = world.subPos().z;
+      n.sea = world.seaLevel();
+      n.ground = [&](float x, float z) { return world.groundHeight(x, z); };
+      n.vFull = int(world.sub().throttleSpeed(100));
       return n;
     };
     FrontEnd::NavInfo n = base();
@@ -333,26 +340,26 @@ void runSeaFeatures() {
   }
   // TELEPORT.DLG: height < 4 m corrected, cost = distance(m) / 10, teleport to ground + height
   if (section({"teleport"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pl;
     pl.ship.load(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
-    const auto& pads = w.teleportPads();
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
+    const auto& pads = world.teleportPads();
     int first = -2, second = -2;
     if (!pads.empty()) {
       const Vec3 p = pads[0];
-      w.setPose(w.worldToCellX(p.x), w.worldToCellZ(p.z), p.y - w.groundHeight(p.x, p.z), 0, 0);
-      first = w.teleportPadEntered();
-      second = w.teleportPadEntered();
+      world.setPose(world.worldToCellX(p.x), world.worldToCellZ(p.z), p.y - world.groundHeight(p.x, p.z), 0, 0);
+      first = world.teleportPadEntered();
+      second = world.teleportPadEntered();
     }
     FrontEnd fe(*vfs);
     fe.player.credits = 1000;
     FrontEnd::NavInfo n;
     n.teleport = true;
-    n.playerX = w.subPos().x;
-    n.playerZ = w.subPos().z;
+    n.playerX = world.subPos().x;
+    n.playerZ = world.subPos().z;
     fe.openNavigation(n);
     int mx, my;
     FrontEnd::worldToMap(n.playerX + 200000, n.playerZ, mx, my);  // ~2 km east
@@ -367,24 +374,25 @@ void runSeaFeatures() {
     fe.text("3");                 // field 26: "103"? -> start "10", focus needed: set directly below
     fe.click(567 + 5, 282 + 5);   // Ok
     const bool conf = fe.teleportConfirmed && fe.player.credits == 1000 - expect;
-    if (conf) w.teleportTo(fe.nav.navX, fe.nav.navZ, fe.nav.height);
-    const Vec3 end = w.subPos();
-    const bool moved = conf && std::abs(end.x - fe.nav.navX) < 1 && std::abs(end.y - (w.groundHeight(end.x, end.z) + fe.nav.height * 100.0f)) < 1;
+    if (conf) world.teleportTo(fe.nav.navX, fe.nav.navZ, fe.nav.height);
+    const Vec3 end = world.subPos();
+    const bool moved = conf && std::abs(end.x - fe.nav.navX) < 1 &&
+                       std::abs(end.y - (world.groundHeight(end.x, end.z) + fe.nav.height * 100.0f)) < 1;
     // with sea level (terrain +0x5C = 524288) and ground: height 999 m > maximum -> corrected to the maximum
     FrontEnd::NavInfo n2 = n;
-    n2.sea = w.seaLevel();
-    n2.playerY = w.subPos().y;
-    n2.ground = [&](float x, float z) { return w.groundHeight(x, z); };
+    n2.sea = world.seaLevel();
+    n2.playerY = world.subPos().y;
+    n2.ground = [&](float x, float z) { return world.groundHeight(x, z); };
     fe.openNavigation(n2);
     fe.click(mx, my + 15);
     fe.click(505, 103);  // height field 26
     fe.key(8); fe.key(8);
     fe.text("999");
     fe.click(567 + 5, 282 + 5);
-    const float gt = w.groundHeight(fe.nav.navX, fe.nav.navZ);
-    const int maxH = int(((w.seaLevel() - gt) + 0x733c) / 100);
+    const float gt = world.groundHeight(fe.nav.navX, fe.nav.navZ);
+    const int maxH = int(((world.seaLevel() - gt) + 0x733c) / 100);
     // 1174 m of water here: 999 m is below the maximum and the depth rule (5000..390000) holds -> allowed
-    const float d999 = w.seaLevel() + (300 - 999) * 100.0f - gt;
+    const float d999 = world.seaLevel() + (300 - 999) * 100.0f - gt;
     const bool capped = fe.teleportConfirmed == (999 <= maxH && d999 >= 5000 && d999 <= 390000);
     // FUN_004db770: non-digit + Return -> OK box 613; Ok with h < 4 -> var_dlg 0x17 "... als 4"; dangerous depth ->
     // question 0x29, Ok jumps without paying
@@ -417,9 +425,11 @@ void runSeaFeatures() {
     const bool freeJump = question && fe.teleportConfirmed && fe.player.credits == creditsBefore && fe.nav.height == hDeep;
     std::printf("teleport messages: bad input %d, low %d closed %d, depth question %d free %d\n", badInput, lowMsg,
                 closed, question, freeJump);
-    teleportOk = CK(pads.size() == 32) && CK(first == 0) && CK(second == -1) && CK(conf) && CK(moved) && CK(expect > 0) && CK(capped) && CK(linesOk) &&
-                 CK(w.seaLevel() == 524288.0f) && CK(badInput) && CK(lowMsg) && CK(closed) && CK(freeJump);
-    std::printf("teleport rules: sea %.0f, ground %.0f, max height %d m, rules ok %d\n", w.seaLevel(), gt, maxH, capped);
+    teleportOk = CK(pads.size() == 32) && CK(first == 0) && CK(second == -1) && CK(conf) && CK(moved) &&
+                 CK(expect > 0) && CK(capped) && CK(linesOk) && CK(world.seaLevel() == 524288.0f) && CK(badInput) &&
+                 CK(lowMsg) && CK(closed) && CK(freeJump);
+    std::printf("teleport rules: sea %.0f, ground %.0f, max height %d m, rules ok %d\n", world.seaLevel(), gt, maxH,
+                capped);
     std::printf("teleport: pads %zu, entered %d/%d, cost %d, credits %d, confirmed %d, moved %d, lines %d ('%s')\n",
                 pads.size(), first, second, expect, fe.player.credits, fe.teleportConfirmed, moved, linesOk,
                 fe.debugText(35).c_str());
@@ -428,13 +438,13 @@ void runSeaFeatures() {
   // refused; "Betrachte" views from it; savegame round trip; the photo list in the map screen sets the nav point
   if (section({"camera"})) {
     FrontEnd fe(*vfs);
-    World w(*vfs);
+    TestWorld world(*vfs);
     fe.player.ship.load(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
     FrontEnd::NavInfo n;
     n.camera = true;
     n.newCamera = true;
@@ -443,37 +453,54 @@ void runSeaFeatures() {
     fe.text("Riff");
     fe.key(13);
     bool added = false;
-    if (fe.cameraAddRequested) { fe.cameraAddRequested = false; added = w.addCamera(fe.cameraAddName); fe.setCameras(fe.player.cameras); }
-    const bool dup = !w.addCamera("Riff");
-    w.addCamera("Zweite");
+    if (fe.cameraAddRequested) {
+      fe.cameraAddRequested = false;
+      added = world.addCamera(fe.cameraAddName);
+      fe.setCameras(fe.player.cameras);
+    }
+    const bool dup = !world.addCamera("Riff");
+    world.addCamera("Zweite");
     const Player::Camera c0 = fe.player.cameras.empty() ? Player::Camera{} : fe.player.cameras[0];
-    const bool above = std::abs(c0.y - (w.subPos().y + 500)) < 1;
-    w.viewCamera(0);
-    bool viewing = w.view() == World::View::Photo;
+    const bool above = std::abs(c0.y - (world.subPos().y + 500)) < 1;
+    world.viewCamera(0);
+    bool viewing = world.view() == World::View::Photo;
     {  // controls (FUN_004b44b0 / FUN_004b4550): 50 right-arrow events 20 ms apart -> 49 steps of forward += side * 20
       // >> 10, renormalised (~0.957 rad); 10 up events -> 9 steps (~0.18 rad); 5 resets; stored camera unchanged
-      auto yawOf = [&] { return std::atan2(double(w.photoFwd()[0]), double(w.photoFwd()[2])); };
+      auto yawOf = [&] { return std::atan2(double(world.photoFwd()[0]), double(world.photoFwd()[2])); };
       const double y0 = yawOf();
-      for (int i = 0; i < 50; ++i) { w.photoKey(World::PhotoRight); w.update(0.02f); }
+      for (int i = 0; i < 50; ++i) {
+        world.photoKey(World::PhotoRight);
+        world.update(0.02f);
+      }
       double turned = yawOf() - y0;
       if (turned < -3.14159) turned += 6.28318;
-      w.photoKeyOther();
-      for (int i = 0; i < 10; ++i) { w.photoKey(World::PhotoUp); w.update(0.02f); }
-      const double tilted = std::asin(w.photoFwd()[1] / 1024.0);
+      world.photoKeyOther();
+      for (int i = 0; i < 10; ++i) {
+        world.photoKey(World::PhotoUp);
+        world.update(0.02f);
+      }
+      const double tilted = std::asin(world.photoFwd()[1] / 1024.0);
       // the other two directions (FUN_004b4410 / FUN_004b45f0) from the stored camera: about mirrored (the integer
       // steps and the renormalisation round differently, left 0.86 against right 0.89 rad)
-      w.resetPhotoView();
-      for (int i = 0; i < 50; ++i) { w.photoKey(World::PhotoLeft); w.update(0.02f); }
+      world.resetPhotoView();
+      for (int i = 0; i < 50; ++i) {
+        world.photoKey(World::PhotoLeft);
+        world.update(0.02f);
+      }
       double turnedLeft = yawOf() - y0;
       if (turnedLeft > 3.14159) turnedLeft -= 6.28318;
-      w.resetPhotoView();
-      for (int i = 0; i < 10; ++i) { w.photoKey(World::PhotoDown); w.update(0.02f); }
-      const double tiltedDown = std::asin(w.photoFwd()[1] / 1024.0);
+      world.resetPhotoView();
+      for (int i = 0; i < 10; ++i) {
+        world.photoKey(World::PhotoDown);
+        world.update(0.02f);
+      }
+      const double tiltedDown = std::asin(world.photoFwd()[1] / 1024.0);
       const bool mirrored = turnedLeft < -0.83 && turnedLeft > -0.96 && tiltedDown < -0.13 && tiltedDown > -0.18;
-      w.resetPhotoView();
-      const bool reset = w.photoFwd()[0] == fe.player.cameras[0].f[0] && w.photoFwd()[2] == fe.player.cameras[0].f[2];
-      const int* F = w.photoFwd();
-      const int* U = w.photoUp();
+      world.resetPhotoView();
+      const bool reset =
+          world.photoFwd()[0] == fe.player.cameras[0].f[0] && world.photoFwd()[2] == fe.player.cameras[0].f[2];
+      const int* F = world.photoFwd();
+      const int* U = world.photoUp();
       const int dotFU = F[0] * U[0] + F[1] * U[1] + F[2] * U[2];  // rows stay orthogonal (FUN_00553370 renormalises)
       // integer steps (>> 10, shiftDiv towards zero) give a bit less than 49 * atan(20 / 1024)
       viewing = viewing && turned > 0.85 && turned < 0.96 && tilted > 0.13 && tilted < 0.18 && reset && mirrored &&
@@ -494,7 +521,7 @@ void runSeaFeatures() {
     // map screen: line 1 of the photo list (35) -> nav point = camera 2
     FrontEnd::NavInfo m;
     m.cameras = fe.player.cameras;
-    m.ground = [&](float x, float z) { return w.groundHeight(x, z); };
+    m.ground = [&](float x, float z) { return world.groundHeight(x, z); };
     fe.openNavigation(m);
     fe.setCameras(fe.player.cameras);
     const bool listHidden = fe.debugHidden(35) && !fe.debugHidden(26);  // FUN_004daf70(0): input view first
@@ -503,7 +530,8 @@ void runSeaFeatures() {
     // click into list 35 (466, 215): first line height ~ font 11 -> second line at +14
     for (int y = 216; y < 250 && fe.selectedCamera != 1; ++y) fe.click(470, y);
     // FUN_004d97d0 event 0x26: height = (camera y - ground) / 100, shown in line 29; the hidden input keeps "20"
-    const int wantH = int((fe.player.cameras[1].y - w.groundHeight(fe.player.cameras[1].x, fe.player.cameras[1].z)) / 100.0f);
+    const int wantH =
+        int((fe.player.cameras[1].y - world.groundHeight(fe.player.cameras[1].x, fe.player.cameras[1].z)) / 100.0f);
     const bool nav = listHidden && listShown && fe.selectedCamera == 1 && fe.nav.navSet &&
                      fe.nav.navX == fe.player.cameras[1].x && fe.debugText(26) == "20" &&
                      fe.debugText(29) == fe.catalog().text(62) + " " + std::to_string(wantH) + " " + fe.catalog().text(60);
@@ -520,7 +548,7 @@ void runSeaFeatures() {
       const Player::Camera cm = fe.player.cameras[1];
       int cx, cy;
       at(cm.x, cm.z, cx, cy);
-      w.drawNavMap(nfb.data(), 0, 15, 0, 1, false, 0, 0);
+      world.drawNavMap(nfb.data(), 0, 15, 0, 1, false, 0, 0);
       const uint16_t yellow = 0xFFE0, red = 0xF800;
       const bool cross = nfb[size_t(15 + cy) * 640 + cx + 2] == yellow && nfb[size_t(15 + cy + 2) * 640 + cx + 1] == red;
       if (!cross) std::printf("nav map pixels at %d,%d: %04X %04X\n", cx, cy, nfb[size_t(15 + cy) * 640 + cx + 2], nfb[size_t(15 + cy + 2) * 640 + cx + 1]);
@@ -528,41 +556,41 @@ void runSeaFeatures() {
       const float tx = cm.x + 200000, tz = cm.z;
       int nx, ny;
       at(tx, tz, nx, ny);
-      w.drawNavMap(nfb.data(), 0, 15, 1, -1, true, tx, tz);
+      world.drawNavMap(nfb.data(), 0, 15, 1, -1, true, tx, tz);
       const uint16_t navC = uint16_t(((0x50 & 0xf8) << 8) | ((0xff & 0xfc) << 3) | (0xb4 >> 3));
       fe.player.cameras[1].x -= 100000;
       navMap = cross && nfb[size_t(15 + ny + 2) * 640 + nx - 2] == navC;
       std::printf("navigation map: camera cross %d, nav square %d\n", cross, nfb[size_t(15 + ny + 2) * 640 + nx - 2] == navC);
     }
-    w.deleteCamera(0);
-    cameraOk = CK(navMap) && CK(focus) && CK(added) && CK(dup) && CK(above) && CK(viewing) && CK(saved) && CK(nav) && CK(fe.player.cameras.size() == 1) &&
-               CK(w.view() == World::View::Cockpit);
+    world.deleteCamera(0);
+    cameraOk = CK(navMap) && CK(focus) && CK(added) && CK(dup) && CK(above) && CK(viewing) && CK(saved) && CK(nav) &&
+               CK(fe.player.cameras.size() == 1) && CK(world.view() == World::View::Cockpit);
     std::printf("cameras: focus %d, added %d, dup refused %d, above %d, view %d, saved %d, list->nav %d, left %zu\n", focus,
                 added, dup, above, viewing, saved, nav, fe.player.cameras.size());
   }
   // Lights (FUN_004beb10 / FUN_0043b4c0): L cycles 1 -> 2 -> 3 -> 1; cockpit darkness 0 / 64 / 192; energy per
   // minute: base 0.1 + light 0.1 (mode 1) / 0.05 (mode 2) / 0 (mode 3)
   if (section({"light"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     ShipSystems ship;
     ship.load(*vfs);
-    w.setShip(&ship);
+    world.setShip(&ship);
     // "Lichteffekte" (FUN_00457990 0x457c4d): with main lamps the cockpit darkness is 0x70 - 64 main - 32 side avg -
     // 16 marker (per 100) plus the LMASK0 mask; without the option 0xE0 - 128 - 64 - 32
     World::Graphics noLights;
     noLights.lights = false;
-    const int d1 = w.viewDarkness();
-    const bool mask1 = w.headlightMask();
-    w.cycleLights();
-    const int m2 = w.lightMode(), d2 = w.viewDarkness();
-    w.setGraphics(noLights);
-    const int d2off = w.viewDarkness();
-    const bool maskOff = w.headlightMask();
-    w.setGraphics({});
-    w.cycleLights();
-    const int m3 = w.lightMode(), d3 = w.viewDarkness();
-    const bool mask3 = w.headlightMask();
-    w.cycleLights();
+    const int d1 = world.viewDarkness();
+    const bool mask1 = world.headlightMask();
+    world.cycleLights();
+    const int m2 = world.lightMode(), d2 = world.viewDarkness();
+    world.setGraphics(noLights);
+    const int d2off = world.viewDarkness();
+    const bool maskOff = world.headlightMask();
+    world.setGraphics({});
+    world.cycleLights();
+    const int m3 = world.lightMode(), d3 = world.viewDarkness();
+    const bool mask3 = world.headlightMask();
+    world.cycleLights();
     // screen mask in the rasterizer: +128 of 256 on a white triangle -> half a fog level range darker
     bool maskRast = false;
     {
@@ -577,7 +605,7 @@ void runSeaFeatures() {
       r.triangle(a, b, d, nullptr, 0xFFFF);
       maskRast = (fb[32 * 64 + 32] >> 11) < 20 && (fb[32 * 64 + 32] >> 11) > 0;
     }
-    const ShipClass cls = w.shipClassData();
+    const ShipClass cls = world.shipClassData();
     LifeSupport::Input in;
     in.lightMode = 1;
     const double e1 = LifeSupport::energyPerMinute(cls, in);
@@ -606,11 +634,11 @@ void runSeaFeatures() {
     bool looks = true;
     {
       auto camFwd = [&]() {
-        const Camera& c = w.camera();
+        const Camera& c = world.camera();
         return Vec3{std::sin(c.yaw) * std::cos(c.pitch), std::sin(c.pitch), std::cos(c.yaw) * std::cos(c.pitch)};
       };
       auto row = [](const int* r, float s) { return Vec3{r[0] * s / 1024, r[1] * s / 1024, r[2] * s / 1024}; };
-      const Submarine& sb = w.sub();
+      const Submarine& sb = world.sub();
       struct L { World::View v; const int* r; float s; int ahead; int dark; int mask; };
       // lights mode 1, full efficiency: main = side = marker = 100
       const L ls[] = {{World::View::Cockpit, sb.fwdRow(), 1, 200, 0, 0},
@@ -620,39 +648,39 @@ void runSeaFeatures() {
                       {World::View::Up, sb.upRow(), 1, 0, 0xE0 - 32 - 8 - 48, -1},
                       {World::View::Down, sb.upRow(), -1, 0, 0xE0 - 32 - 32 - 48, -1}};
       for (const L& l : ls) {
-        w.setView(l.v);
+        world.setView(l.v);
         const Vec3 f = camFwd(), e = row(l.r, l.s);
         const Vec3 eye = sb.pos + row(sb.fwdRow(), float(l.ahead)) + row(sb.upRow(), 100);
-        const Vec3 d = w.camera().pos - eye;
+        const Vec3 d = world.camera().pos - eye;
         const bool ok = std::fabs(f.x - e.x) < 0.02f && std::fabs(f.y - e.y) < 0.02f && std::fabs(f.z - e.z) < 0.02f &&
-                        std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z) < 1.0f && w.viewDarkness() == l.dark &&
-                        w.headlightMaskImage() == l.mask;
+                        std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z) < 1.0f && world.viewDarkness() == l.dark &&
+                        world.headlightMaskImage() == l.mask;
         if (!ok)
-          std::printf("look %d: fwd %.2f %.2f %.2f vs %.2f %.2f %.2f, eye off %.1f, dark %d vs %d, mask %d\n", int(l.v), f.x, f.y,
-                      f.z, e.x, e.y, e.z, std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z), w.viewDarkness(), l.dark,
-                      w.headlightMaskImage());
+          std::printf("look %d: fwd %.2f %.2f %.2f vs %.2f %.2f %.2f, eye off %.1f, dark %d vs %d, mask %d\n", int(l.v),
+                      f.x, f.y, f.z, e.x, e.y, e.z, std::fabs(d.x) + std::fabs(d.y) + std::fabs(d.z),
+                      world.viewDarkness(), l.dark, world.headlightMaskImage());
         looks = looks && ok;
       }
-      w.setView(World::View::Cockpit);
+      world.setView(World::View::Cockpit);
     }
     // resolution 2 / 3 (FUN_00530370 / FUN_00530470): rows doubled / 2x2 blocks; the kept low-res pixel samples the
     // full position 2 Y + 1 (half-pixel shifted render): row 0 of res 2 differs from row 0 of res 1 somewhere
     bool lowRes = false;
     {
-      w.setView(World::View::Forward);
+      world.setView(World::View::Forward);
       std::vector<uint16_t> f1(640 * 480), f2(640 * 480), f3(640 * 480);
       World::Graphics g;
       g.visualEffects = false;  // no particles (FUN_005365c0 draws after the enlargement)
-      w.setGraphics(g);
-      w.draw(f1.data());
+      world.setGraphics(g);
+      world.draw(f1.data());
       g.resolution = 2;
-      w.setGraphics(g);
-      w.draw(f2.data());
+      world.setGraphics(g);
+      world.draw(f2.data());
       g.resolution = 3;
-      w.setGraphics(g);
-      w.draw(f3.data());
-      w.setGraphics({});
-      w.setView(World::View::Cockpit);
+      world.setGraphics(g);
+      world.draw(f3.data());
+      world.setGraphics({});
+      world.setView(World::View::Cockpit);
       bool rows = true, blocks = true;
       int diff = 0;
       for (int y = 0; y + 1 < 370; y += 2)  // above the mini sonar (drawn afterwards)
@@ -666,11 +694,11 @@ void runSeaFeatures() {
       std::vector<uint16_t> fs(640 * 480, 0x1234);
       World::Graphics gs;
       gs.screenSize = 3;
-      w.setGraphics(gs);
-      w.setView(World::View::Forward);
-      w.draw(fs.data());
-      w.setView(World::View::Cockpit);
-      w.setGraphics({});
+      world.setGraphics(gs);
+      world.setView(World::View::Forward);
+      world.draw(fs.data());
+      world.setView(World::View::Cockpit);
+      world.setGraphics({});
       const bool border = fs[0] == 0x1234 && fs[640 * 480 - 1] == 0x1234 && fs[240 * 640 + 320] != 0x1234;
       lowRes = CK(rows) && CK(blocks) && CK(diff > 0) && CK(border);
       std::printf("low resolution: rows %d, blocks %d, %d samples moved\n", rows, blocks, diff);
@@ -721,7 +749,7 @@ void runSeaFeatures() {
     // reaches a cell visited earlier is prepared there; in one cell the newer explosion comes first
     bool lightOrder = false;
     {
-      World w2(*vfs);
+      TestWorld w2(*vfs);
       w2.setPose(300.5f, 300.5f, 1500, 0, 0);
       World::Graphics gl;
       gl.lights = true;
@@ -735,13 +763,14 @@ void runSeaFeatures() {
       const Vec3 e1 = in(kx, kz + 2, 2048, 2048), e2 = in(kx + 1, kz + 2, 300, 2048), e3 = in(kx - 1, kz + 2, 3796, 2048),
                  e4 = in(kx + 1, kz + 1, 300, 2048), e5 = in(kx, kz + 1, 2048, 2048), e6 = in(kx - 1, kz + 1, 3796, 2048),
                  e7 = in(kx, kz + 2, 1500, 1500);
-      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e1, 1000, 100, true);
-      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e2, 1000, 100, true);
-      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e3, 1000, 100, true);
-      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e4, 1000, 100, true);
-      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e5, 1000, 2100, true);  // area reaches cell (kx + 1, kz + 2)
-      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e6, 1000, 100, true);
-      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e7, 1000, 100, true);
+      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e1, {.frameMs = 1000, .sizeCm = 100, .fixedFile = true});
+      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e2, {.frameMs = 1000, .sizeCm = 100, .fixedFile = true});
+      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e3, {.frameMs = 1000, .sizeCm = 100, .fixedFile = true});
+      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e4, {.frameMs = 1000, .sizeCm = 100, .fixedFile = true});
+      // area reaches cell (kx + 1, kz + 2)
+      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e5, {.frameMs = 1000, .sizeCm = 2100, .fixedFile = true});
+      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e6, {.frameMs = 1000, .sizeCm = 100, .fixedFile = true});
+      w2.spawnEffect("OBJECT\\EXPL\\EXPL.BI", e7, {.frameMs = 1000, .sizeCm = 100, .fixedFile = true});
       w2.draw(fb.data());
       const std::vector<Vec3> got = w2.debugLightHolders(), want{e5, e2, e3, e7, e1};
       bool same = got.size() == want.size();
@@ -753,8 +782,9 @@ void runSeaFeatures() {
         std::printf("\n");
       }
     }
-    lightOk = CK(cellOrder) && CK(lightOrder) && CK(lowRes) && CK(looks) && CK(d1 == 0) && CK(mask1) && CK(m2 == 2) && CK(d2 == 0x70 - 64 - 16) && CK(d2off == 64) && CK(!maskOff) &&
-              CK(m3 == 3) && CK(d3 == 192) && CK(!mask3) && CK(maskRast) && CK(w.lightMode() == 1) && CK(e1 > e3) && CK(lit >= 29) &&
+    lightOk = CK(cellOrder) && CK(lightOrder) && CK(lowRes) && CK(looks) && CK(d1 == 0) && CK(mask1) && CK(m2 == 2) &&
+              CK(d2 == 0x70 - 64 - 16) && CK(d2off == 64) && CK(!maskOff) && CK(m3 == 3) && CK(d3 == 192) &&
+              CK(!mask3) && CK(maskRast) && CK(world.lightMode() == 1) && CK(e1 > e3) && CK(lit >= 29) &&
               CK(darkR == 0) && CK(darkB >= 8) && CK(darkB <= 10) && CK(fogOk);
     std::printf("lights: darkness %d/%d/%d, modes %d/%d, energy/min %.3f vs %.3f, red %d -> %d, blue %d\n", d1, d2, d3, m2,
                 m3, e1, e3, lit, darkR, darkB);
@@ -765,27 +795,27 @@ void runSeaFeatures() {
     FrontEnd fe(*vfs);
     fe.homeCity = 2;  // Gabriel
     fe.newPlayer();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setHomeCity("Gabriel", 2);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setHomeCity("Gabriel", 2);
     // start mission on the Passage news (text 259 with item 40), Gabriel's news (memory 3) empty without wars
-    const auto passNews = w.cityNewsFor(1).lines;
+    const auto passNews = world.cityNewsFor(1).lines;
     const CatalogItem* mi = fe.catalog().find(40);
     const bool startMission = mi && passNews.size() == 1 && passNews[0].find("25000") != std::string::npos &&
-                              passNews[0].find(mi->name) != std::string::npos && w.radio().slotChannel(3) == 991 &&
-                              w.radio().messagesOf(991).empty();
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
-    for (int i = 0; i < 200 && !w.destroyed(); ++i) fe.player.ship.takeDamage(1000, 0);
+                              passNews[0].find(mi->name) != std::string::npos && world.radio().slotChannel(3) == 991 &&
+                              world.radio().messagesOf(991).empty();
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
+    for (int i = 0; i < 200 && !world.destroyed(); ++i) fe.player.ship.takeDamage(1000, 0);
     std::string msg;
     int capsuleTicks = 0;
-    for (int t = 0; t < 1200 && !w.capsuleReady(); ++t, ++capsuleTicks) {
-      w.update(0.02f);
-      if (const std::string m = w.popMessage(); m.find(fe.catalog().text(201)) != std::string::npos) msg = m;
+    for (int t = 0; t < 1200 && !world.capsuleReady(); ++t, ++capsuleTicks) {
+      world.update(0.02f);
+      if (const std::string m = world.popMessage(); m.find(fe.catalog().text(201)) != std::string::npos) msg = m;
     }
-    const bool ready = w.capsuleReady() && capsuleTicks >= 990 && capsuleTicks <= 1001;  // 20000 ms (FUN_004bb610)
+    const bool ready = world.capsuleReady() && capsuleTicks >= 990 && capsuleTicks <= 1001;  // 20000 ms (FUN_004bb610)
     fe.enterCapsuleHome();
     const bool inYard = fe.state() == FrontEnd::State::Department && fe.currentCity == 0 && fe.player.capsule;
     fe.leaveDepartment();
@@ -800,19 +830,19 @@ void runSeaFeatures() {
       return false;
     }();
     const bool newShip = bought && !fe.player.capsule && fe.player.shipClass == cls && !fe.player.ship.destroyed();
-    if (newShip) w.recoverFromCapsule();
+    if (newShip) world.recoverFromCapsule();
     // Alt+P (FUN_00460280): an intact SARAC is destroyed on purpose -> capsule; a second press does nothing
-    const bool released = w.releaseCapsule() && w.destroyed();
-    w.update(0.02f);
-    const bool releasedCapsule = w.inCapsule() && !w.releaseCapsule();
-    w.recoverFromCapsule();
+    const bool released = world.releaseCapsule() && world.destroyed();
+    world.update(0.02f);
+    const bool releasedCapsule = world.inCapsule() && !world.releaseCapsule();
+    world.recoverFromCapsule();
     // A225: demo revival FUN_00532b90 - homeless: ban bit of +0x3CE cleared, credits -10000, joined again,
     // start equipment; the SARAC comes back alive in front of a gate of the first world city (FUN_004c0ad0)
     bool demoRevive = false;
     {
-      w.releaseCapsule();
-      w.update(0.02f);
-      const bool caps = w.inCapsule();
+      world.releaseCapsule();
+      world.update(0.02f);
+      const bool caps = world.inCapsule();
       fe.mode = GameMode::Demo;
       fe.homeCity = 0;
       fe.player.lastHome = 3;
@@ -820,23 +850,24 @@ void runSeaFeatures() {
       fe.player.credits = 50000;
       fe.cityJoins.clear();
       fe.reviveDemo();
-      w.reviveDemo();
+      world.reviveDemo();
       float best = 1e9f;
-      for (const auto& [inst, g] : w.cityGates(0)) {
-        const Vec3 d = w.gateExitPoint(inst, g) - w.subPos();
+      for (const auto& [inst, g] : world.cityGates(0)) {
+        const Vec3 d = world.gateExitPoint(inst, g) - world.subPos();
         best = std::min(best, std::sqrt(d.x * d.x + d.z * d.z));
       }
-      demoRevive = CK(caps) && CK(!w.inCapsule()) && CK(!w.destroyed()) && CK(fe.homeCity == 3) &&
+      demoRevive = CK(caps) && CK(!world.inCapsule()) && CK(!world.destroyed()) && CK(fe.homeCity == 3) &&
                    CK(fe.player.banned == 0x1) && CK(fe.player.credits == 40000) && CK(fe.cityJoins.size() == 1) &&
-                   CK(!w.cityGates(0).empty()) && CK(best < 3000.0f) && CK(cargo::itemCount(fe.player) > 0);
+                   CK(!world.cityGates(0).empty()) && CK(best < 3000.0f) && CK(cargo::itemCount(fe.player) > 0);
       std::printf("demo revival: home %d, credits %ld, gate distance %.0f\n", fe.homeCity, long(fe.player.credits), best);
       fe.mode = GameMode::Full;
     }
-    capsuleOk = CK(demoRevive) && CK(startMission) && CK(msg.find("Gabriel") != std::string::npos) && CK(ready) && CK(inYard) && CK(stays) && CK(newShip) && CK(released) &&
-                CK(releasedCapsule) && CK(!w.destroyed()) && CK(!w.inCapsule());
+    capsuleOk = CK(demoRevive) && CK(startMission) && CK(msg.find("Gabriel") != std::string::npos) && CK(ready) &&
+                CK(inYard) && CK(stays) && CK(newShip) && CK(released) && CK(releasedCapsule) &&
+                CK(!world.destroyed()) && CK(!world.inCapsule());
     std::printf("capsule release key: destroyed %d, capsule %d\n", released, releasedCapsule);
-    std::printf("capsule: '%s', ready %d, yard %d, stays %d, bought same type %d, alive %d\n", msg.c_str(), ready, inYard,
-                stays, newShip, !w.destroyed());
+    std::printf("capsule: '%s', ready %d, yard %d, stays %d, bought same type %d, alive %d\n", msg.c_str(), ready,
+                inYard, stays, newShip, !world.destroyed());
   }
   // Dormant mode (GO_DORM.DLG / FUN_004d6e30 / FUN_004b66a0): question or depth warning, Ok -> 10 s countdown (text
   // 232), the session ends at sea (save "dormant"), the next start continues there
@@ -849,39 +880,42 @@ void runSeaFeatures() {
     fe.homeCity = 2;
     fe.newPlayer();
     fe.installStartTanks();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 45, 0);
-    w.update(0.02f);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 45, 0);
+    world.update(0.02f);
     FrontEnd::NavInfo n;
     n.dormant = true;
-    n.tooDeep = w.tooDeepForDormant();
+    n.tooDeep = world.tooDeepForDormant();
     fe.openNavigation(n);
     fe.click(567 + 5, 282 + 5);  // Ok (6)
     const bool conf = fe.dormantConfirmed;
-    if (conf) w.startDormant();
+    if (conf) world.startDormant();
     // FUN_004b66a0: state 1 sinks (half range) until ground contact, then the 10 s countdown (state 2)
     std::string msg;
     float t = 0, tGround = -1;
-    const float y0 = w.subPos().y;
+    const float y0 = world.subPos().y;
     float yGround = y0;
     bool countdownSilent = true;
-    for (; t < 60 && !w.dormantDone(); t += 0.02f) {
-      w.update(0.02f);
-      if (tGround < 0 && w.dormantCounting()) { tGround = t; yGround = w.subPos().y; }
-      if (const std::string m = w.popMessage(); !m.empty()) {
+    for (; t < 60 && !world.dormantDone(); t += 0.02f) {
+      world.update(0.02f);
+      if (tGround < 0 && world.dormantCounting()) {
+        tGround = t;
+        yGround = world.subPos().y;
+      }
+      if (const std::string m = world.popMessage(); !m.empty()) {
         if (msg.empty()) msg = m;
-        countdownSilent = countdownSilent && w.messageSilent();  // FUN_0043a880(..., 1, 1): no WARNING
+        countdownSilent = countdownSilent && world.messageSilent();  // FUN_0043a880(..., 1, 1): no WARNING
       }
     }
     const bool sank = tGround >= 0 && yGround < y0 - 100 &&
-                      std::abs(yGround - w.groundHeight(w.subPos().x, w.subPos().z)) < 2000;
+                      std::abs(yGround - world.groundHeight(world.subPos().x, world.subPos().z)) < 2000;
     std::printf("dormant sink: %.1f s, y %.0f -> %.0f (ground %.0f)\n", tGround, y0, yGround,
-                w.groundHeight(w.subPos().x, w.subPos().z));
-    const Vec3 p = w.subPos();
-    fe.endSessionDormant(p.x, p.y, p.z, w.subYaw(), w.tooDeepForDormant());
+                world.groundHeight(world.subPos().x, world.subPos().z));
+    const Vec3 p = world.subPos();
+    fe.endSessionDormant(p.x, p.y, p.z, world.subYaw(), world.tooDeepForDormant());
     auto rd = readSave(dir / saveFileName("Schlaefer"));
     const bool saved = rd && rd->player.dormant && std::abs(rd->player.seaX - p.x) < 1;
     FrontEnd fe2(*vfs);  // next start: main menu "Spiel" (4) -> straight into the world
@@ -905,33 +939,33 @@ void runSeaFeatures() {
   // HUD message window (FUN_0043a880): each text carries its duration (3000 ms default) and the silent flag to the
   // next popMessage; a text set without a duration keeps the one still pending; popping resets both
   if (section({"messageWindow"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pl;
     pl.ship.load(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
     const Catalog cat = loadCatalog(*vfs);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
-    while (!w.popMessage().empty()) {}
-    w.toggleAutopilot();  // no navigation point: text 277 without a duration
-    const std::string noNav = w.popMessage();
-    const int noNavMs = w.messageMs();
-    const bool noNavLoud = !w.messageSilent();
-    const Vec3 p = w.subPos();
-    w.teleportTo(p.x + 100000, p.z, 15);  // text 214, 5000 ms
-    const std::string tele = w.popMessage();
-    const int teleMs = w.messageMs();
-    w.teleportTo(p.x, p.z, 15);
-    w.toggleAutopilot();  // replaces the text, the pending 5000 ms stay
-    const std::string over = w.popMessage();
-    const int overMs = w.messageMs();
-    const std::string none = w.popMessage();  // nothing pending: empty, the duration is back to 3000
-    const int noneMs = w.messageMs();
-    w.showNetMessage("net");
-    const std::string net = w.popMessage();
-    const int netMs = w.messageMs();
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
+    while (!world.popMessage().empty()) {}
+    world.toggleAutopilot();  // no navigation point: text 277 without a duration
+    const std::string noNav = world.popMessage();
+    const int noNavMs = world.messageMs();
+    const bool noNavLoud = !world.messageSilent();
+    const Vec3 p = world.subPos();
+    world.teleportTo(p.x + 100000, p.z, 15);  // text 214, 5000 ms
+    const std::string tele = world.popMessage();
+    const int teleMs = world.messageMs();
+    world.teleportTo(p.x, p.z, 15);
+    world.toggleAutopilot();  // replaces the text, the pending 5000 ms stay
+    const std::string over = world.popMessage();
+    const int overMs = world.messageMs();
+    const std::string none = world.popMessage();  // nothing pending: empty, the duration is back to 3000
+    const int noneMs = world.messageMs();
+    world.showNetMessage("net");
+    const std::string net = world.popMessage();
+    const int netMs = world.messageMs();
     messageWindowOk = CK(noNav == cat.text(277)) && CK(noNavMs == 3000) && CK(noNavLoud) && CK(tele == cat.text(214)) &&
                       CK(teleMs == 5000) && CK(over == cat.text(277)) && CK(overMs == 5000) && CK(none.empty()) &&
                       CK(noneMs == 3000) && CK(net == "net") && CK(netMs == 3000);
@@ -941,74 +975,75 @@ void runSeaFeatures() {
   // the world context refers to the world's own clock, catalog, messages, SARAC, ship, player, terrain and objects;
   // members set later (ship, player, mixer) are seen through it
   if (section({"worldContext"})) {
-    World w(*vfs);
-    const WorldContext& c = w.context();
+    TestWorld world(*vfs);
+    const WorldContext& c = world.context();
     const bool before = c.ship == nullptr && c.player == nullptr && c.mixer == nullptr;
     Player pl;
     pl.ship.load(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
     const Catalog cat = loadCatalog(*vfs);
     const double t0 = c.clockMs;
-    w.debugAdvanceClock(250);
-    w.showNetMessage("ctx");
-    const bool msg = c.messages.text == "ctx" && w.popMessage() == "ctx" && c.messages.text.empty();
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.debugAdvanceClock(250);
+    world.showNetMessage("ctx");
+    const bool msg = c.messages.text == "ctx" && world.popMessage() == "ctx" && c.messages.text.empty();
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
     worldContextOk = CK(before) && CK(c.ship == &pl.ship) && CK(c.player == &pl) && CK(c.clockMs == t0 + 250) &&
-                     CK(msg) && CK(&c.sub == &w.sub()) && CK(c.sub.pos.x == w.subPos().x) && CK(c.terrain != nullptr) &&
-                     CK(c.terrain->width == w.terrainWidth()) && CK(!c.objects.empty()) &&
-                     CK(c.catalog.text(277) == cat.text(277));
+                     CK(msg) && CK(&c.sub == &world.sub()) && CK(c.sub.pos.x == world.subPos().x) &&
+                     CK(c.terrain != nullptr) && CK(c.terrain->width == world.terrainWidth()) &&
+                     CK(!c.objects.empty()) && CK(c.catalog.text(277) == cat.text(277));
   }
   if (section({"silent"})) {
     FrontEnd fe(*vfs);
     fe.newPlayer();
     fe.installStartTanks();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
-    w.subAction(SubAction::ThrottleUp, true);
-    for (int i = 0; i < 50; ++i) w.update(0.02f);
-    w.subAction(SubAction::ThrottleUp, false);
-    const bool driving = w.sub().engines && w.sub().throttlePercent() > 0;
-    w.popMessage();
-    w.silentKey();
-    const bool on = w.silentRunning() && !w.messageSilent() && !w.sub().engines && w.sub().throttlePercent() == 0 && w.lightMode() == 4 &&
-                    w.popMessage() == fe.catalog().text(126);
-    w.subAction(SubAction::ThrottleUp, true);
-    for (int i = 0; i < 10; ++i) w.update(0.02f);
-    w.subAction(SubAction::ThrottleUp, false);
-    const bool refused = w.sub().throttlePercent() == 0 &&
-                         w.popMessage() == fe.catalog().text(118) + "\n" + fe.catalog().text(125);
-    w.engineKey();  // ends silent running, engines on afterwards
-    const bool ending = w.silentEndMs() == 5000 && w.popMessage() == fe.catalog().text(127);
-    for (int i = 0; i < 240; ++i) w.update(0.02f);
-    const bool still = w.silentRunning() && !w.sub().engines;
-    for (int i = 0; i < 15; ++i) w.update(0.02f);
-    const bool off = !w.silentRunning() && w.lightMode() == 1 && w.sub().engines;
-    w.startDormant();
-    w.update(0.02f);
-    w.engineKey();
-    const bool wake = !w.dormantRunning() && w.silentRunning() && w.silentEndMs() == 5000;
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
+    world.subAction(SubAction::ThrottleUp, true);
+    for (int i = 0; i < 50; ++i) world.update(0.02f);
+    world.subAction(SubAction::ThrottleUp, false);
+    const bool driving = world.sub().engines && world.sub().throttlePercent() > 0;
+    world.popMessage();
+    world.silentKey();
+    const bool on = world.silentRunning() && !world.messageSilent() && !world.sub().engines &&
+                    world.sub().throttlePercent() == 0 && world.lightMode() == 4 &&
+                    world.popMessage() == fe.catalog().text(126);
+    world.subAction(SubAction::ThrottleUp, true);
+    for (int i = 0; i < 10; ++i) world.update(0.02f);
+    world.subAction(SubAction::ThrottleUp, false);
+    const bool refused = world.sub().throttlePercent() == 0 &&
+                         world.popMessage() == fe.catalog().text(118) + "\n" + fe.catalog().text(125);
+    world.engineKey();  // ends silent running, engines on afterwards
+    const bool ending = world.silentEndMs() == 5000 && world.popMessage() == fe.catalog().text(127);
+    for (int i = 0; i < 240; ++i) world.update(0.02f);
+    const bool still = world.silentRunning() && !world.sub().engines;
+    for (int i = 0; i < 15; ++i) world.update(0.02f);
+    const bool off = !world.silentRunning() && world.lightMode() == 1 && world.sub().engines;
+    world.startDormant();
+    world.update(0.02f);
+    world.engineKey();
+    const bool wake = !world.dormantRunning() && world.silentRunning() && world.silentEndMs() == 5000;
     // Strg Alt F3 (FUN_004608d0, DAT_005dc5c8): without quartering the height of a non-planar cell changes somewhere
     bool quarterDiff = false;
     for (float dx = 0; dx < 20000 && !quarterDiff; dx += 137) {
       const float x = 30000 + dx, z = 30000 + dx * 0.7f;
-      const float h1 = w.groundHeight(x, z);
+      const float h1 = world.groundHeight(x, z);
       Terrain::quartering = false;
-      const float h0 = w.groundHeight(x, z);
+      const float h0 = world.groundHeight(x, z);
       Terrain::quartering = true;
       quarterDiff = std::abs(h1 - h0) > 1;
     }
     // Strg Alt F2 (FUN_00460920): the movers' light cones off and on again
-    w.toggleMoverCones();
-    const bool cones = !w.moverCones();
-    w.toggleMoverCones();
-    silentOk = CK(driving) && CK(on) && CK(refused) && CK(ending) && CK(still) && CK(off) && CK(wake) && CK(quarterDiff) &&
-               CK(cones) && CK(w.moverCones());
+    world.toggleMoverCones();
+    const bool cones = !world.moverCones();
+    world.toggleMoverCones();
+    silentOk = CK(driving) && CK(on) && CK(refused) && CK(ending) && CK(still) && CK(off) && CK(wake) &&
+               CK(quarterDiff) && CK(cones) && CK(world.moverCones());
     std::printf("silent: on %d refused %d ending %d still %d off %d dormant->silent %d\n", on, refused, ending, still, off, wake);
   }
   // Energy failure (FUN_004b66a0 0x4b7205..): message 200 once, engines off, sinking with half range until the lowest
@@ -1018,25 +1053,27 @@ void runSeaFeatures() {
     fe.newPlayer();
     fe.installStartTanks();
     for (int sl = 0; sl < int(fe.player.ship.slots().size()); ++sl) fe.player.ship.removeTank(sl);
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    const float g = w.groundHeight(w.subPos().x, w.subPos().z);
-    w.debugEmptyEnergyReserve();
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    const float g = world.groundHeight(world.subPos().x, world.subPos().z);
+    world.debugEmptyEnergyReserve();
     std::string msg;
-    const float y0 = w.subPos().y;
+    const float y0 = world.subPos().y;
     float y1 = y0;  // after 10 s: later a passing animal may push the resting SARAC (FUN_004b66a0 object push)
     for (int i = 0; i < 1000; ++i) {
-      w.update(0.02f);
-      if (const std::string m = w.popMessage(); !m.empty() && msg.empty()) msg = m;
-      if (i == 499) y1 = w.subPos().y;
+      world.update(0.02f);
+      if (const std::string m = world.popMessage(); !m.empty() && msg.empty()) msg = m;
+      if (i == 499) y1 = world.subPos().y;
     }
-    const int gap = w.sub().groundGap(CollisionEnv{[&](float x, float z) { return w.groundHeight(x, z); }, {}, {}});
-    noEnergyOk = CK(msg == fe.catalog().text(200)) && CK(y1 < y0 - 100) && CK(gap >= -301) && CK(!w.sub().engines);
+    const int gap =
+        world.sub().groundGap(CollisionEnv{[&](float x, float z) { return world.groundHeight(x, z); }, {}, {}});
+    noEnergyOk = CK(msg == fe.catalog().text(200)) && CK(y1 < y0 - 100) && CK(gap >= -301) && CK(!world.sub().engines);
     std::printf("no energy gap %d\n", gap);
-    std::printf("no energy: '%s', y %.0f -> %.0f (ground %.0f), engines %d\n", msg.c_str(), y0, y1, g, int(w.sub().engines));
+    std::printf("no energy: '%s', y %.0f -> %.0f (ground %.0f), engines %d\n", msg.c_str(), y0, y1, g,
+                int(world.sub().engines));
   }
   // Options (FUN_004d0b10 / FUN_004ccd80): main menu 3 -> OPTIONS.DLG, 2 -> MUS_SOU.DLG; bar button 25 = sound level 8,
   // check box 34 switches the music off; Ok stores sarac.cfh (0x9B bytes like FUN_004274b0), Abbrechen restores
@@ -1046,58 +1083,58 @@ void runSeaFeatures() {
   // view change and a teleport (both scatter the particles), a police boat wreck in front; whole picture, bubble
   // kinds and places, drawn particles and debris count per frame; compared before and after moving code
   if (section({"ambientTrack"})) {
-    World w(*vfs);
-    w.setView(World::View::Forward);
-    w.setPose(300, 300, 400, 40, 0);
+    TestWorld world(*vfs);
+    world.setView(World::View::Forward);
+    world.setPose(300, 300, 400, 40, 0);
     std::vector<uint16_t> fb(640 * 480);
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
     int drawnMax = 0, bubblesMax = 0, debrisMax = 0;
     for (int t = 0; t < 600; ++t) {
-      if (t == 50) w.debugDebris("object\\maat\\police\\maat.ob", 3000);
-      if (t == 200) w.setView(World::View::Forward);
-      if (t == 400) w.teleportTo(w.subPos().x + 20000, w.subPos().z, 40);
-      w.update(0.02f);
-      w.draw(fb.data());
+      if (t == 50) world.debugDebris("object\\maat\\police\\maat.ob", 3000);
+      if (t == 200) world.setView(World::View::Forward);
+      if (t == 400) world.teleportTo(world.subPos().x + 20000, world.subPos().z, 40);
+      world.update(0.02f);
+      world.draw(fb.data());
       for (uint16_t c : fb) mix(c);
-      mix(w.particlesDrawn());
-      mix(w.debrisCount());
-      for (size_t i = 0; i < w.bubbleCount(); ++i) {
-        mix(w.bubbleKind(i));
-        mix(int64_t(w.bubblePos(i).x * 16));
-        mix(int64_t(w.bubblePos(i).z * 16));
+      mix(world.particlesDrawn());
+      mix(world.debrisCount());
+      for (size_t i = 0; i < world.bubbleCount(); ++i) {
+        mix(world.bubbleKind(i));
+        mix(int64_t(world.bubblePos(i).x * 16));
+        mix(int64_t(world.bubblePos(i).z * 16));
       }
-      drawnMax = std::max(drawnMax, w.particlesDrawn());
-      bubblesMax = std::max(bubblesMax, int(w.bubbleCount()));
-      debrisMax = std::max(debrisMax, w.debrisCount());
+      drawnMax = std::max(drawnMax, world.particlesDrawn());
+      bubblesMax = std::max(bubblesMax, int(world.bubbleCount()));
+      debrisMax = std::max(debrisMax, world.debrisCount());
     }
-    for (const auto& bs : w.bubbleStarts()) mix(int64_t(bs.start * 16));
-    std::printf("ambientTrack: particles %d, bubbles %d, debris %d, starts %zu, %016llx\n", drawnMax, bubblesMax, debrisMax,
-                w.bubbleStarts().size(), (unsigned long long)h);
+    for (const auto& bs : world.bubbleStarts()) mix(int64_t(bs.start * 16));
+    std::printf("ambientTrack: particles %d, bubbles %d, debris %d, starts %zu, %016llx\n", drawnMax, bubblesMax,
+                debrisMax, world.bubbleStarts().size(), (unsigned long long)h);
     ambientTrackOk = CK(drawnMax > 5) && CK(bubblesMax >= 1) && CK(debrisMax > 1);
   }
   if (section({"particles"})) {
-    World w(*vfs);
-    w.setView(World::View::Forward);
+    TestWorld world(*vfs);
+    world.setView(World::View::Forward);
     std::vector<uint16_t> fb(640 * 480);
-    w.draw(fb.data());
-    w.draw(fb.data());
-    const size_t n = w.particleCount();
-    const int drawn = w.particlesDrawn();
+    world.draw(fb.data());
+    world.draw(fb.data());
+    const size_t n = world.particleCount();
+    const int drawn = world.particlesDrawn();
     // a camera jump alone does not scatter them (DAT_00643c84 only from the view, teleport, return to the sea): far
     // away they wrap back by 2 * 0x1000 per frame and axis (FUN_00536050) - nothing drawn; the teleport scatters them
-    const Vec3 home = w.subPos();
-    w.teleportSub(home + Vec3{300000, 0, 0});
-    w.draw(fb.data());
-    const int drawnJump = w.particlesDrawn();
-    w.teleportTo(home.x + 300000, home.z, 40);
-    w.draw(fb.data());
-    w.draw(fb.data());
-    const int drawnTele = w.particlesDrawn();
-    w.teleportSub(home);
-    w.setView(World::View::Forward);
-    w.draw(fb.data());
-    w.draw(fb.data());
+    const Vec3 home = world.subPos();
+    world.teleportSub(home + Vec3{300000, 0, 0});
+    world.draw(fb.data());
+    const int drawnJump = world.particlesDrawn();
+    world.teleportTo(home.x + 300000, home.z, 40);
+    world.draw(fb.data());
+    world.draw(fb.data());
+    const int drawnTele = world.particlesDrawn();
+    world.teleportSub(home);
+    world.setView(World::View::Forward);
+    world.draw(fb.data());
+    world.draw(fb.data());
     std::printf("particles after a jump %d, after the teleport %d\n", drawnJump, drawnTele);
     // blue dominates green in the particle colour (b 31 of 31, g 37 of 63 unfogged) - count such pixels
     int bluish = 0;
@@ -1105,38 +1142,40 @@ void runSeaFeatures() {
     // ground bubbles (FUN_00535b20): up to 4, start (0) -> loop (1) once the 8 x 120 ms flick ran -> end (2)
     size_t maxBubbles = 0;
     bool kind1 = false, kind2 = false, grounded = true;
-    w.setPose(300, 300, 400, 40, 0);  // 4 m above the ground (bubbles farther than 5000 cm in 3D are removed)
+    world.setPose(300, 300, 400, 40, 0);  // 4 m above the ground (bubbles farther than 5000 cm in 3D are removed)
     for (int t = 0; t < 1500; ++t) {  // 30 s, turning slowly so that bubbles come into view
-      w.update(0.02f);
-      w.draw(fb.data());
-      maxBubbles = std::max(maxBubbles, w.bubbleCount());
-      for (size_t i = 0; i < w.bubbleCount(); ++i) {
-        if (w.bubbleKind(i) == 0) {  // vtable +0x28 = FUN_004b04e0: lowest point on the ground (not ground + 200)
-          const Vec3 bp = w.bubblePos(i);
-          grounded = grounded && std::fabs(bp.y + w.bubbleMinY(i) - w.groundHeight(bp.x, bp.z)) < 1.0f;
+      world.update(0.02f);
+      world.draw(fb.data());
+      maxBubbles = std::max(maxBubbles, world.bubbleCount());
+      for (size_t i = 0; i < world.bubbleCount(); ++i) {
+        if (world.bubbleKind(i) == 0) {  // vtable +0x28 = FUN_004b04e0: lowest point on the ground (not ground + 200)
+          const Vec3 bp = world.bubblePos(i);
+          grounded = grounded && std::fabs(bp.y + world.bubbleMinY(i) - world.groundHeight(bp.x, bp.z)) < 1.0f;
         }
-        kind1 = kind1 || w.bubbleKind(i) == 1;
-        kind2 = kind2 || w.bubbleKind(i) == 2;
+        kind1 = kind1 || world.bubbleKind(i) == 1;
+        kind2 = kind2 || world.bubbleKind(i) == 2;
       }
     }
     World::Graphics off;
     off.visualEffects = false;
-    w.setGraphics(off);
-    w.draw(fb.data());
-    const int drawnOff = w.particlesDrawn();
-    const size_t nOff = w.particleCount();
+    world.setGraphics(off);
+    world.draw(fb.data());
+    const int drawnOff = world.particlesDrawn();
+    const size_t nOff = world.particleCount();
     // A166: a successor starts with its predecessor's drawn distance (+0x24 is uninitialised in the original); with
     // the camera of the last draw that is its own distance within one frame of movement (the first ones still carry
     // the distance drawn before the jump of setPose, like +0x24 of any drawn object after a teleport)
     int inherited = 0, near = 0;
-    for (const auto& bs : w.bubbleStarts()) {
+    for (const auto& bs : world.bubbleStarts()) {
       inherited += bs.start == bs.pred;
       near += std::fabs(bs.start - bs.actual) < 50.0f;
     }
-    const int starts = int(w.bubbleStarts().size());
+    const int starts = int(world.bubbleStarts().size());
     std::printf("bubbles: max %zu, loop %d, end %d, off %zu, inherited %d/%d, near %d\n", maxBubbles, kind1, kind2,
-                w.bubbleCount(), inherited, starts, near);
-    const bool bubblesOk = CK(starts > 0) && CK(inherited == starts) && CK(near >= starts - 2) && CK(grounded) && CK(maxBubbles >= 1) && CK(maxBubbles <= 4) && CK(kind1) && CK(kind2) && CK(w.bubbleCount() == 0);
+                world.bubbleCount(), inherited, starts, near);
+    const bool bubblesOk = CK(starts > 0) && CK(inherited == starts) && CK(near >= starts - 2) && CK(grounded) &&
+                           CK(maxBubbles >= 1) && CK(maxBubbles <= 4) && CK(kind1) && CK(kind2) &&
+                           CK(world.bubbleCount() == 0);
     std::printf("particles: %zu groups, %d drawn, %d bluish pixels, off: %d / %zu\n", n, drawn, bluish, drawnOff, nOff);
     particlesOk = CK(drawnJump == 0) && CK(drawnTele > 5) && CK(bubblesOk) && CK(n == 2222) && CK(drawn > 5) && CK(bluish > 5) && CK(drawnOff == 0) && CK(nOff == 0);
   }
@@ -1180,16 +1219,16 @@ void runSeaFeatures() {
     const bool file = CK(joy::saveCalib(dir / "periph.cfh", sc)) && CK(std::filesystem::file_size(dir / "periph.cfh") == 0x2C) &&
                       CK(joy::loadCalib(dir / "periph.cfh", rd)) && CK(rd.xMin == 7 && rd.zMax == 1234);
     // the player: stick left -> yaw left (the keyboard handler state), autopilot off; throttle target 50
-    World w(*vfs);
+    TestWorld world(*vfs);
     FrontEnd fa(*vfs);
     fa.newPlayer();
     fa.installStartTanks();
-    w.setCargo(&fa.player.cargo);
-    w.setPlayer(&fa.player);
-    w.setShip(&fa.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
-    const float yaw0 = w.sub().yaw;
+    world.setCargo(&fa.player.cargo);
+    world.setPlayer(&fa.player);
+    world.setShip(&fa.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
+    const float yaw0 = world.sub().yaw;
     joy::Raw raw;
     raw.ok = true;
     raw.x = 0;
@@ -1197,34 +1236,37 @@ void runSeaFeatures() {
     raw.z = 30000;
     raw.r = c.rC;
     const World::JoyOptions on{true, true, true};
-    w.joystickFrame(raw, c, on, false);  // the first throttle call only stores the position
-    const bool firstNone = w.joyTick().throttle == Submarine::kNoThrottle && w.joyTick().x == -768;
-    for (int i = 0; i < 25; ++i) { w.joystickFrame(raw, c, on, false); w.update(0.02f); }
-    const float yaw1 = w.sub().yaw;
+    world.joystickFrame(raw, c, on, false);  // the first throttle call only stores the position
+    const bool firstNone = world.joyTick().throttle == Submarine::kNoThrottle && world.joyTick().x == -768;
+    for (int i = 0; i < 25; ++i) {
+      world.joystickFrame(raw, c, on, false);
+      world.update(0.02f);
+    }
+    const float yaw1 = world.sub().yaw;
     raw.x = c.xC;
     raw.z = 22937;
-    w.joystickFrame(raw, c, on, false);
-    w.update(0.02f);
-    const int thr = w.sub().throttlePercent();
-    const bool engines = w.sub().engines;
+    world.joystickFrame(raw, c, on, false);
+    world.update(0.02f);
+    const int thr = world.sub().throttlePercent();
+    const bool engines = world.sub().engines;
     // POV: 90 -> starboard view, centred -> the view before the first press
     raw.pov = 90;
-    w.joystickFrame(raw, c, on, false);
-    const bool starboard = w.view() == World::View::Starboard;
+    world.joystickFrame(raw, c, on, false);
+    const bool starboard = world.view() == World::View::Starboard;
     raw.pov = -1;
-    w.joystickFrame(raw, c, on, false);
-    const bool restored = w.view() == World::View::Cockpit;
+    world.joystickFrame(raw, c, on, false);
+    const bool restored = world.view() == World::View::Cockpit;
     // autopilot on + stick moved -> FUN_004c3ec0(1)
-    w.setNavPoint(w.subPos().x + 40000, w.subPos().z, 10);
-    const bool apOn = w.autopilotOn();
-    w.popMessage();
+    world.setNavPoint(world.subPos().x + 40000, world.subPos().z, 10);
+    const bool apOn = world.autopilotOn();
+    world.popMessage();
     raw.x = 65535;
-    w.joystickFrame(raw, c, on, false);
-    w.update(0.02f);
-    const bool apOff = apOn && !w.autopilotOn() && w.popMessage() == loadCatalog(*vfs).text(167);
+    world.joystickFrame(raw, c, on, false);
+    world.update(0.02f);
+    const bool apOff = apOn && !world.autopilotOn() && world.popMessage() == loadCatalog(*vfs).text(167);
     std::printf("joystick: yaw %.4f -> %.4f, throttle %d\n", yaw0, yaw1, thr);
-    const bool sub = CK(firstNone) && CK(std::remainder(yaw1 - yaw0, 6.2831853f) < -0.01f) && CK(thr == 50) && CK(engines) && CK(starboard) &&
-                     CK(restored) && CK(apOff);
+    const bool sub = CK(firstNone) && CK(std::remainder(yaw1 - yaw0, kTwoPiF) < -0.01f) && CK(thr == 50) &&
+                     CK(engines) && CK(starboard) && CK(restored) && CK(apOff);
     // PERIPH.DLG: without a device everything is off and grey; with one, rudder on switches the stick on (FUN_004cf3b0)
     FrontEnd fe(*vfs);
     fe.saveDir = dir;
@@ -1337,46 +1379,46 @@ void runSeaFeatures() {
   if (section({"winch"})) {
     // K (FUN_00534cc0) only in the cockpit view; display = winch camera with the green cross (FUN_0043b350); a click
     // fires the kingpin (FUN_005385e0 / FUN_00538930), which flies out, comes back and is removed (FUN_00525550)
-    World w(*vfs);
+    TestWorld world(*vfs);
     FrontEnd fa(*vfs);
     fa.newPlayer();
     fa.installStartTanks();
-    w.setCargo(&fa.player.cargo);
-    w.setPlayer(&fa.player);
-    w.setShip(&fa.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.setView(World::View::External);
-    w.update(0.02f);
-    w.toggleWinch();
-    const bool outside = CK(!w.winchOn());
-    w.setView(World::View::Cockpit);
-    w.toggleWinch();
-    const bool on = CK(w.winchOn()) && CK(w.helpTopic() == "TOWING");
+    world.setCargo(&fa.player.cargo);
+    world.setPlayer(&fa.player);
+    world.setShip(&fa.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.setView(World::View::External);
+    world.update(0.02f);
+    world.toggleWinch();
+    const bool outside = CK(!world.winchOn());
+    world.setView(World::View::Cockpit);
+    world.toggleWinch();
+    const bool on = CK(world.winchOn()) && CK(world.helpTopic() == "TOWING");
     std::vector<uint16_t> fb(640 * 480, 0);
-    w.setMouse(320, 240);
-    w.draw(fb.data());
+    world.setMouse(320, 240);
+    world.draw(fb.data());
     int ax = 0, ay = 0;
-    w.winchAim(ax, ay);
+    world.winchAim(ax, ay);
     int green = 0;
     for (uint16_t v : fb) green += v == 0x0640;
     const bool display = CK(ax == 1 && ay == -1) && CK(green > 40);
-    w.beamClick();
-    w.draw(fb.data());
-    const bool fired = CK(w.kingpinOut()) && CK(w.kingpinDistance() == 200);
-    w.toggleWinch();  // refused while the kingpin is out
-    const bool stays = CK(w.winchOn());
+    world.beamClick();
+    world.draw(fb.data());
+    const bool fired = CK(world.kingpinOut()) && CK(world.kingpinDistance() == 200);
+    world.toggleWinch();  // refused while the kingpin is out
+    const bool stays = CK(world.winchOn());
     int maxDist = 0;
-    for (int i = 0; i < 3000 && w.kingpinOut(); ++i) {
-      w.update(0.02f);
-      maxDist = std::max(maxDist, w.kingpinDistance());
+    for (int i = 0; i < 3000 && world.kingpinOut(); ++i) {
+      world.update(0.02f);
+      maxDist = std::max(maxDist, world.kingpinDistance());
     }
-    const bool flew = CK(maxDist > 1000 && maxDist <= 3020) && CK(!w.kingpinOut());
-    w.toggleWinch();
-    const bool off = CK(!w.winchOn());
+    const bool flew = CK(maxDist > 1000 && maxDist <= 3020) && CK(!world.kingpinOut());
+    world.toggleWinch();
+    const bool off = CK(!world.winchOn());
     // docking device out: docking camera with the same cross; the winch mode retracts it again (FUN_004bef40(1, 0))
-    const bool dev = w.toggleDockingDevice();
+    const bool dev = world.toggleDockingDevice();
     std::fill(fb.begin(), fb.end(), uint16_t(0));
-    w.draw(fb.data());
+    world.draw(fb.data());
     int green2 = 0;
     for (uint16_t v : fb) green2 += v == 0x0640;
     // A185: FUN_0043b350 renders the display with the frame stamp + 1, so the sprites set their point
@@ -1385,23 +1427,24 @@ void runSeaFeatures() {
     {
       World::Graphics gl;
       gl.lights = true;
-      w.setGraphics(gl);
-      const Vec3 ahead = w.subPos() + Vec3{std::sin(w.subYaw()), 0, std::cos(w.subYaw())} * 3000.0f;
-      w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", ahead, 200, 100, true);
-      w.draw(fb.data());
-      dispLights = w.displayLightCount();
-      mainLights = w.pointLightCount();
-      for (int i = 0; i < 1000 && w.effectsActive(); ++i) w.update(0.02f);
+      world.setGraphics(gl);
+      const Vec3 ahead = world.subPos() + Vec3{std::sin(world.subYaw()), 0, std::cos(world.subYaw())} * 3000.0f;
+      world.spawnEffect("OBJECT\\EXPL\\EXPL.BI", ahead, {.frameMs = 200, .sizeCm = 100, .fixedFile = true});
+      world.draw(fb.data());
+      dispLights = world.displayLightCount();
+      mainLights = world.pointLightCount();
+      for (int i = 0; i < 1000 && world.effectsActive(); ++i) world.update(0.02f);
     }
-    w.toggleWinch();
-    const bool dockCam = CK(dev) && CK(green2 > 40) && CK(dispLights == 1) && CK(mainLights == 1) && CK(w.winchOn() && !w.dockingDevice());
+    world.toggleWinch();
+    const bool dockCam = CK(dev) && CK(green2 > 40) && CK(dispLights == 1) && CK(mainLights == 1) &&
+                         CK(world.winchOn() && !world.dockingDevice());
     winchOk = CK(outside) && CK(on) && CK(display) && CK(fired) && CK(stays) && CK(flew) && CK(off) && CK(dockCam);
   }
   // FUN_005339c0: the screens opened from the sea keep Movers_Tick as a 200-ms timer - the SARAC moves on, the camera
   // stands (no sea frame), the inputs are reset (FUN_0043eb80); FUN_004ec240 0x16: views now, screens after the sea
   if (section({"seaTimer"})) {
-    World w(*vfs), w2(*vfs);
-    for (World* x : {&w, &w2}) {
+    TestWorld world(*vfs), w2(*vfs);
+    for (TestWorld* x : {&world, &w2}) {
       x->setPose(300.5f, 300.5f, 3000, 0, 0);
       x->subAction(SubAction::ThrottleUp, true);
       for (int i = 0; i < 100; ++i) x->update(0.02f);
@@ -1410,14 +1453,14 @@ void runSeaFeatures() {
     w2.backgroundTick(0.2f);
     w2.backgroundTick(1.0f);
     const Vec3 ref = w2.subPos();
-    const Vec3 p0 = w.subPos(), c0 = w.camera().pos;
-    w.releaseInputs();
-    w.backgroundTick(0.2f);
-    const Vec3 p1 = w.subPos(), c1 = w.camera().pos;
+    const Vec3 p0 = world.subPos(), c0 = world.camera().pos;
+    world.releaseInputs();
+    world.backgroundTick(0.2f);
+    const Vec3 p1 = world.subPos(), c1 = world.camera().pos;
     const float moved = std::hypot(p1.x - p0.x, p1.z - p0.z);
     const bool camStill = c1.x == c0.x && c1.y == c0.y && c1.z == c0.z;
-    w.backgroundTick(5.0f);  // at most 50 steps of 20 ms (FUN_00499bd0)
-    const Vec3 p2 = w.subPos();
+    world.backgroundTick(5.0f);  // at most 50 steps of 20 ms (FUN_00499bd0)
+    const Vec3 p2 = world.subPos();
     const float capped = std::hypot(p2.x - p1.x, p2.z - p1.z);
     const bool tables = seaDialogCommand(kCmdViewCabin) == SeaDialogCmd::Now &&
                         seaDialogCommand(kCmdSeraphim) == SeaDialogCmd::Now &&
@@ -1449,15 +1492,15 @@ void runSeaFeatures() {
                        CK(type("nvxpiyrw", ms) == std::vector<int>{0xB}) && CK(type("xxfffwwwxx", ms) == std::vector<int>{0x1A}) &&
                        CK(type("ffffwww", ms).empty()) &&      // a wrong 4th f restarts at the first f: no match
                        CK(type("fffwww", ms, 2001).empty());  // more than 2000 ms between the characters
-    World w(*vfs);
+    TestWorld world(*vfs);
     fa.newPlayer();
     fa.installStartTanks();
-    w.setCargo(&fa.player.cargo);
-    w.setPlayer(&fa.player);
-    w.setShip(&fa.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.setView(World::View::Cockpit);
-    w.update(0.02f);
+    world.setCargo(&fa.player.cargo);
+    world.setPlayer(&fa.player);
+    world.setShip(&fa.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.setView(World::View::Cockpit);
+    world.update(0.02f);
     auto damage = [&] {
       long sum = 0;
       for (int sl = 0; sl < int(fa.player.ship.defs().size()); ++sl)
@@ -1465,48 +1508,50 @@ void runSeaFeatures() {
       return sum;
     };
     const int c0 = fa.player.credits;
-    w.cheat(CheatWords::kCredits);  // without the debug flag: nothing
-    const bool locked = CK(fa.player.credits == c0) && CK(!w.debugFlag());
-    w.cheat(CheatWords::kDebug);
-    w.cheat(CheatWords::kCredits);
-    const bool credits = CK(w.debugFlag()) && CK(fa.player.credits == 50000000);
+    world.cheat(CheatWords::kCredits);  // without the debug flag: nothing
+    const bool locked = CK(fa.player.credits == c0) && CK(!world.debugFlag());
+    world.cheat(CheatWords::kDebug);
+    world.cheat(CheatWords::kCredits);
+    const bool credits = CK(world.debugFlag()) && CK(fa.player.credits == 50000000);
     const long d0 = damage();
-    w.cheat(CheatWords::kInvulnerable);
-    w.cheat(CheatWords::kHitFirst + 1);
-    const bool inv = CK(w.invulnerable()) && CK(damage() == d0);
-    w.cheat(CheatWords::kInvulnerable);
-    w.cheat(CheatWords::kHitFirst + 1);
-    const bool hit = CK(!w.invulnerable()) && CK(damage() > d0);
+    world.cheat(CheatWords::kInvulnerable);
+    world.cheat(CheatWords::kHitFirst + 1);
+    const bool inv = CK(world.invulnerable()) && CK(damage() == d0);
+    world.cheat(CheatWords::kInvulnerable);
+    world.cheat(CheatWords::kHitFirst + 1);
+    const bool hit = CK(!world.invulnerable()) && CK(damage() > d0);
     const int items0 = cargo::itemCount(fa.player);
-    w.cheat(CheatWords::kFillCargo);
+    world.cheat(CheatWords::kFillCargo);
     int bronnis = 0;
     for (int b = 0; b < int(fa.player.cargo.size()); ++b)
       if (cargo::anchorOf(fa.player, b) == b && fa.player.cargo[size_t(b)] == 0x28) ++bronnis;
     const bool fill = CK(bronnis > 0) && CK(cargo::itemCount(fa.player) == items0 + bronnis);
-    w.cheat(CheatWords::kRefineryFast);
+    world.cheat(CheatWords::kRefineryFast);
     const bool fast = kLevelDelayS[0] == 10 && kLevelDelayS[1] == 60 && kLevelDelayS[4] == 60;
-    w.cheat(CheatWords::kRefineryFast);
+    world.cheat(CheatWords::kRefineryFast);
     const bool slow = kLevelDelayS[1] == 10800 && kLevelDelayS[4] == 86400;
     const int startDelays[5] = {10, 1800, 3600, 5400, 7200};
     std::copy(startDelays, startDelays + 5, kLevelDelayS);  // (other sections)
     // debug keys: jumps to an outpost (ground + 1000), a refinery (100 m west, facing +x), a city side
-    w.debugNextOutpost();
-    const Outpost& o0 = w.outposts()[0];
-    const Vec3 po = w.subPos();
-    const bool outpost = CK(po.x == float(o0.x) && po.z == float(o0.z)) && CK(std::fabs(po.y - w.groundHeight(po.x, po.z) - 1000) < 1);
-    w.debugNextRefinery();
-    const Refinery& r0 = w.refineries().refineries[0];
-    const Vec3 pr = w.subPos();
-    const bool refinery = CK(pr.x == float(r0.x) - 10000 && pr.z == float(r0.z)) && CK(std::fabs(w.subYaw() - 1.5707963f) < 0.01f);
-    w.debugNextStartPlace();
-    const bool start = CK(w.debugStartPlace() == 1) && CK(!w.insideObject(w.subPos()));
+    world.debugNextOutpost();
+    const Outpost& o0 = world.outposts()[0];
+    const Vec3 po = world.subPos();
+    const bool outpost = CK(po.x == float(o0.x) && po.z == float(o0.z)) &&
+                         CK(std::fabs(po.y - world.groundHeight(po.x, po.z) - 1000) < 1);
+    world.debugNextRefinery();
+    const Refinery& r0 = world.refineries().refineries[0];
+    const Vec3 pr = world.subPos();
+    const bool refinery =
+        CK(pr.x == float(r0.x) - 10000 && pr.z == float(r0.z)) && CK(std::fabs(world.subYaw() - 1.5707963f) < 0.01f);
+    world.debugNextStartPlace();
+    const bool start = CK(world.debugStartPlace() == 1) && CK(!world.insideObject(world.subPos()));
     std::vector<uint16_t> fb(640 * 480, 0), fb2(640 * 480, 0);
-    w.debugNextOutpost();  // the next outpost: its building in view
-    w.update(0.02f);
-    w.setView(World::View::External);
-    w.draw(fb.data());
-    w.debugToggleBoxes();
-    w.draw(fb2.data());
+    world.debugNextOutpost();  // the next outpost: its building in view
+    world.update(0.02f);
+    world.setView(World::View::External);
+    world.draw(fb.data());
+    world.debugToggleBoxes();
+    world.draw(fb2.data());
     int boxPx = 0;
     int groundPx = 0;  // FUN_00539060: ground facet outlines in 0x000C (t257)
     for (size_t i = 0; i < fb.size(); ++i) {
@@ -1515,12 +1560,13 @@ void runSeaFeatures() {
     }
     std::printf("cheats: %d bronnis, %d box pixels, %d ground outline pixels\n", bronnis, boxPx, groundPx);
     // list box colours (FUN_004b2160 asm 0x4b2190): n = 1 -> RGB(95, 31, 31), n = 4 -> RGB(31, 31, 223)
-    const bool boxes = CK(w.debugBoxes()) && CK(boxPx > 100) && CK(groundPx > 100) && CK(w.debugLinesQueued() == 0) &&
-                       CK(World::debugBoxColour(1) == 22755) && CK(World::debugBoxColour(4) == 6395) &&
-                       CK(World::debugBoxColour(8) == ((31 >> 3) << 11 | (95 >> 2) << 5 | (31 >> 3)));
-    w.cheat(CheatWords::kDestroy);
-    for (int i = 0; i < 5; ++i) w.update(0.02f);
-    const bool destroyed = CK(w.destroyed()) && CK(w.inCapsule());
+    const bool boxes = CK(world.debugBoxes()) && CK(boxPx > 100) && CK(groundPx > 100) &&
+                       CK(world.debugLinesQueued() == 0) && CK(TestWorld::debugBoxColour(1) == 22755) &&
+                       CK(TestWorld::debugBoxColour(4) == 6395) &&
+                       CK(TestWorld::debugBoxColour(8) == ((31 >> 3) << 11 | (95 >> 2) << 5 | (31 >> 3)));
+    world.cheat(CheatWords::kDestroy);
+    for (int i = 0; i < 5; ++i) world.update(0.02f);
+    const bool destroyed = CK(world.destroyed()) && CK(world.inCapsule());
     // free with the flag (FUN_004db770 / FUN_0050c9c0 ...): a refinery purchase leaves the credits
     RefineryEconomy eco;
     eco.produced.push_back({0x28, 1, 0});
@@ -1545,47 +1591,47 @@ void runSeaFeatures() {
                           contact->periodUs == 142857 && contact->magnitude == 6000) &&
                        CK(!joy::ffEffect(0x80)->continuous && joy::ffEffect(0x80)->durationUs == 800000) &&
                        CK(joy::ffHitDirection(1) == 0 && joy::ffHitDirection(5) == 27000 && joy::ffHitDirection(9) == 4500);
-    World w(*vfs);
+    TestWorld world(*vfs);
     FrontEnd fa(*vfs);
     fa.newPlayer();
     fa.installStartTanks();
-    w.setCargo(&fa.player.cargo);
-    w.setPlayer(&fa.player);
-    w.setShip(&fa.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.setCargo(&fa.player.cargo);
+    world.setPlayer(&fa.player);
+    world.setShip(&fa.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
     auto has = [](const std::vector<World::FfCmd>& v, uint32_t bit, int mode, int dir = -2) {
       for (const World::FfCmd& c : v)
         if (c.bit == bit && c.mode == mode && (dir == -2 || c.dir == dir)) return true;
       return false;
     };
-    w.update(0.02f);  // option off: nothing
-    const bool off = CK(w.takeFfCmds().empty());
-    w.setForceFeedback(true, true);
-    w.update(0.02f);  // standing: FUN_004bbd50 starts 1 (v < 60) and stops it again (v == 0)
-    const std::vector<World::FfCmd> t1 = w.takeFfCmds();
-    const bool slow = CK(has(t1, 1, 1)) && CK(has(t1, 1, 2)) && CK(!(w.ffFlags() & 1));
-    w.debugDamageShip(30, 1);
-    w.debugDamageShip(60, 5);
-    const std::vector<World::FfCmd> t2 = w.takeFfCmds();
+    world.update(0.02f);  // option off: nothing
+    const bool off = CK(world.takeFfCmds().empty());
+    world.setForceFeedback(true, true);
+    world.update(0.02f);  // standing: FUN_004bbd50 starts 1 (v < 60) and stops it again (v == 0)
+    const std::vector<World::FfCmd> t1 = world.takeFfCmds();
+    const bool slow = CK(has(t1, 1, 1)) && CK(has(t1, 1, 2)) && CK(!(world.ffFlags() & 1));
+    world.debugDamageShip(30, 1);
+    world.debugDamageShip(60, 5);
+    const std::vector<World::FfCmd> t2 = world.takeFfCmds();
     const bool hit = CK(has(t2, 0x100, 1, 0)) && CK(has(t2, 0x200, 1, 27000));
-    w.teleportTo(310000, 310000, 10);
-    const std::vector<World::FfCmd> t3 = w.takeFfCmds();
-    const bool arrived = w.takeTeleportArrival();
-    w.teleportFadeDone();
+    world.teleportTo(310000, 310000, 10);
+    const std::vector<World::FfCmd> t3 = world.takeFfCmds();
+    const bool arrived = world.takeTeleportArrival();
+    world.teleportFadeDone();
     const bool tele = CK(t3.size() == 2 && t3[0].mode == 0 && has(t3, 0x20, 1)) && CK(arrived) &&
-                      CK(!w.takeTeleportArrival()) && CK(has(w.takeFfCmds(), 0x20, 2));
-    w.dockRefinery();
-    const std::vector<World::FfCmd> t4 = w.takeFfCmds();
-    const bool dock = CK(t4.size() == 2 && t4[0].mode == 0 && has(t4, 0x40, 1)) && CK(w.ffFlags() == 0);
+                      CK(!world.takeTeleportArrival()) && CK(has(world.takeFfCmds(), 0x20, 2));
+    world.dockRefinery();
+    const std::vector<World::FfCmd> t4 = world.takeFfCmds();
+    const bool dock = CK(t4.size() == 2 && t4[0].mode == 0 && has(t4, 0x40, 1)) && CK(world.ffFlags() == 0);
     // hull health 25..49 -> 4, below 25 -> 8 (FUN_004bfa90)
-    for (int i = 0; i < 400 && w.lifePercent() >= 50; ++i) w.debugDamageShip(8, 1 + i % 6);
-    w.takeFfCmds();
-    w.update(0.02f);
-    const int life = w.lifePercent();
+    for (int i = 0; i < 400 && world.lifePercent() >= 50; ++i) world.debugDamageShip(8, 1 + i % 6);
+    world.takeFfCmds();
+    world.update(0.02f);
+    const int life = world.lifePercent();
     // original order: at a depth below 4000 m the depth check stops effect 4 again in the same call
-    const std::vector<World::FfCmd> t5 = w.takeFfCmds();
-    const bool hull = CK(life < 50) && CK(life > 24 ? has(t5, 4, 1) && has(t5, 4, 2) && !(w.ffFlags() & 4)
-                                                  : (w.ffFlags() & 8) != 0);
+    const std::vector<World::FfCmd> t5 = world.takeFfCmds();
+    const bool hull = CK(life < 50) && CK(life > 24 ? has(t5, 4, 1) && has(t5, 4, 2) && !(world.ffFlags() & 4)
+                                                    : (world.ffFlags() & 8) != 0);
     forceFeedbackOk = CK(table) && CK(off) && CK(slow) && CK(hit) && CK(tele) && CK(dock) && CK(hull);
   }
   // A316: other screen sizes as further lines of the list "Bildschirmauflösung" (graphics options)
@@ -1921,14 +1967,14 @@ void runSeaFeatures() {
     // FUN_0056d140 / FUN_0056d09d: the scene enlarged without interpolation (rows doubled / 2x2 blocks)
     bool resScene = false;
     {
-      World w(*vfs);
+      TestWorld world(*vfs);
       std::vector<uint16_t> fb(640 * 480);
       World::Graphics g;
       g.visualEffects = false;  // (the floating particles are drawn afterwards at full resolution, FUN_005365c0)
       g.resolution = 3;
-      w.setGraphics(g);
-      w.setView(World::View::Forward);  // (the cabin picture of F2 is drawn afterwards at full resolution)
-      w.draw(fb.data());
+      world.setGraphics(g);
+      world.setView(World::View::Forward);  // (the cabin picture of F2 is drawn afterwards at full resolution)
+      world.draw(fb.data());
       bool blocks = true;
       int distinct = 0;
       for (int y = 0; y < 370; y += 2)  // (below: the mini sonar, drawn at full resolution)
@@ -1940,8 +1986,8 @@ void runSeaFeatures() {
           if (x > 0 && fb[size_t(y) * 640 + x - 2] != c) ++distinct;
         }
       g.resolution = 2;
-      w.setGraphics(g);
-      w.draw(fb.data());
+      world.setGraphics(g);
+      world.draw(fb.data());
       bool rows = true, colsDiffer = false;
       for (int y = 0; y < 370; y += 2)
         for (int x = 0; x < 640; ++x) {
@@ -1955,23 +2001,23 @@ void runSeaFeatures() {
     // RGB(60, 70, 65), every other bitmap facet stays textured
     bool objTex = false;
     {
-      World w(*vfs);
+      TestWorld world(*vfs);
       std::vector<uint16_t> fb(640 * 480);
       World::Graphics g;  // (decoration only with "visual effects", FUN_00542390)
-      w.setView(World::View::External);
+      world.setView(World::View::External);
       int bestPlain = 0, tOn = 0, tOff = 0, pOn = 0, pOff = 0;
       const float poses[][2] = {{300, 300}, {200, 200}, {400, 250}, {250, 420}, {150, 330}, {350, 150}};
       for (const auto& p : poses) {
-        w.setPose(p[0], p[1], 600, 30, -20);
+        world.setPose(p[0], p[1], 600, 30, -20);
         g.objectTextures = true;
-        w.setGraphics(g);
-        w.draw(fb.data());
+        world.setGraphics(g);
+        world.draw(fb.data());
         int t1, p1, t2, p2;
-        w.debugFacetCounts(t1, p1);
+        world.debugFacetCounts(t1, p1);
         g.objectTextures = false;
-        w.setGraphics(g);
-        w.draw(fb.data());
-        w.debugFacetCounts(t2, p2);
+        world.setGraphics(g);
+        world.draw(fb.data());
+        world.debugFacetCounts(t2, p2);
         if (p2 > bestPlain || (bestPlain == 0 && &p == &poses[0])) {
           bestPlain = p2; tOn = t1; pOn = p1; tOff = t2; pOff = p2;
         }
@@ -1986,45 +2032,45 @@ void runSeaFeatures() {
   // F4 orbit camera (FUN_0045fb70..FUN_0045fc60, FUN_00456d00): start yaw 0 / pitch 0x37 / distance 2000; key 1 held
   // 1 s -> yaw -250; key 4 -> distance +4000/s up to 20000; key 3 -> down to (r * 14) / 10; only in the F4 view
   if (section({"orbit"})) {
-    World w(*vfs);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    const bool start = w.orbitYaw() == 0 && w.orbitPitch() == 0x37 && w.orbitDist() == 2000;
-    w.setOrbitKey(0, true);
-    for (int i = 0; i < 50; ++i) w.update(0.02f);  // cockpit view: no effect
-    const bool cockpitNone = w.orbitYaw() == 0;
-    w.setView(World::View::External);
-    for (int i = 0; i < 50; ++i) w.update(0.02f);
-    const int yaw1 = w.orbitYaw();
-    w.setOrbitKey(0, false);
-    w.setOrbitKey(3, true);
-    for (int i = 0; i < 300; ++i) w.update(0.02f);
-    const int far = w.orbitDist();
-    w.setOrbitKey(3, false);
-    w.setOrbitKey(2, true);
-    for (int i = 0; i < 300; ++i) w.update(0.02f);
-    const int nearD = w.orbitDist();
-    w.setOrbitKey(2, false);
+    TestWorld world(*vfs);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    const bool start = world.orbitYaw() == 0 && world.orbitPitch() == 0x37 && world.orbitDist() == 2000;
+    world.setOrbitKey(0, true);
+    for (int i = 0; i < 50; ++i) world.update(0.02f);  // cockpit view: no effect
+    const bool cockpitNone = world.orbitYaw() == 0;
+    world.setView(World::View::External);
+    for (int i = 0; i < 50; ++i) world.update(0.02f);
+    const int yaw1 = world.orbitYaw();
+    world.setOrbitKey(0, false);
+    world.setOrbitKey(3, true);
+    for (int i = 0; i < 300; ++i) world.update(0.02f);
+    const int far = world.orbitDist();
+    world.setOrbitKey(3, false);
+    world.setOrbitKey(2, true);
+    for (int i = 0; i < 300; ++i) world.update(0.02f);
+    const int nearD = world.orbitDist();
+    world.setOrbitKey(2, false);
     // keys 5 / 6 (FUN_0045fc30 / FUN_0045fc60): pitch +/- ms/4; both angles wrap into [-0x400, 0x400) after each step
-    w.setOrbitKey(4, true);
-    for (int i = 0; i < 50; ++i) w.update(0.02f);
-    const int pitchUp = w.orbitPitch();  // 0x37 + 250
-    for (int i = 0; i < 150; ++i) w.update(0.02f);
-    const int pitchWrap = w.orbitPitch();  // 0x37 + 1000 = 1055 -> 31
-    w.setOrbitKey(4, false);
-    w.setOrbitKey(5, true);
-    for (int i = 0; i < 20; ++i) w.update(0.02f);
-    const int pitchDown = w.orbitPitch();  // 31 - 100
-    w.setOrbitKey(5, false);
-    w.setOrbitKey(0, true);
-    for (int i = 0; i < 160; ++i) w.update(0.02f);
-    const int yawWrap = w.orbitYaw();  // -250 - 800 = -1050 -> -26
-    w.setOrbitKey(0, false);
-    w.setOrbitKey(1, true);
-    for (int i = 0; i < 10; ++i) w.update(0.02f);
-    const int yawBack = w.orbitYaw();  // -26 + 50
-    w.setOrbitKey(1, false);
+    world.setOrbitKey(4, true);
+    for (int i = 0; i < 50; ++i) world.update(0.02f);
+    const int pitchUp = world.orbitPitch();  // 0x37 + 250
+    for (int i = 0; i < 150; ++i) world.update(0.02f);
+    const int pitchWrap = world.orbitPitch();  // 0x37 + 1000 = 1055 -> 31
+    world.setOrbitKey(4, false);
+    world.setOrbitKey(5, true);
+    for (int i = 0; i < 20; ++i) world.update(0.02f);
+    const int pitchDown = world.orbitPitch();  // 31 - 100
+    world.setOrbitKey(5, false);
+    world.setOrbitKey(0, true);
+    for (int i = 0; i < 160; ++i) world.update(0.02f);
+    const int yawWrap = world.orbitYaw();  // -250 - 800 = -1050 -> -26
+    world.setOrbitKey(0, false);
+    world.setOrbitKey(1, true);
+    for (int i = 0; i < 10; ++i) world.update(0.02f);
+    const int yawBack = world.orbitYaw();  // -26 + 50
+    world.setOrbitKey(1, false);
     // FUN_00456d00: minimum (r * 14) / 10, r = object +0x18 (max point distance via the table root FUN_00575e24)
-    const int rad = w.objectRadius();
+    const int rad = world.objectRadius();
     orbitOk = CK(start) && CK(cockpitNone) && CK(yaw1 == -250) && CK(far == 20000) && CK(nearD == rad * 14 / 10) && CK(rad > 0) &&
               CK(pitchUp == 0x37 + 250) && CK(pitchWrap == 0x37 + 1000 - 0x400) && CK(pitchDown == pitchWrap - 100) &&
               CK(yawWrap == -250 - 800 + 0x400) && CK(yawBack == yawWrap + 50);
@@ -2100,9 +2146,11 @@ void runSeaFeatures() {
     t.refinery = 0;
     t.city = "Dest";
     const bool planned = tr.planRoute(t, refs[0]);
-    // FUN_00550740 on flat ground 0: refinery top 2000, dock (0, 1803, -732), L = dock - (0, -413, 1109); the third gate
-    const bool route = planned && t.citySel == 1 && t.inst == 0 && t.gate == 2 && t.L == std::array<int, 3>{0, 2216, -1841} &&
-                       t.H0 == std::array<int, 3>{0, 2216, -3841} && t.G[0] == 42000 && t.gd == std::array<int, 3>{0, 0, -1024};
+    // FUN_00550740 on flat ground 0: refinery top 2000, dock (0, 1803, -732), dockPoint = dock - (0, -413, 1109); the third gate
+    const bool route = planned && t.citySel == 1 && t.gateObject == 0 && t.gateIndex == 2 &&
+                       t.dockPoint == std::array<int, 3>{0, 2216, -1841} &&
+                       t.holdPoint == std::array<int, 3>{0, 2216, -3841} && t.gateEnd[0] == 42000 &&
+                       t.gateDir == std::array<int, 3>{0, 0, -1024};
     t.id = 7;
     t.net = t.own = true;
     tr.ships.push_back(t);
@@ -2128,8 +2176,8 @@ void runSeaFeatures() {
       prev = s.pos;
       prevPh = s.phase;
     }
-    const bool ended = tr.ships.empty() && std::abs(ticks * 20 - way) <= 40 && tr.out.size() == 1 && tr.out[0].kind == 4 &&
-                       tr.out[0].id == 7;
+    const bool ended = tr.ships.empty() && std::abs(ticks * 20 - way) <= 40 && tr.out.size() == 1 &&
+                       tr.out[0].kind == TransportReportKind::Arrived && tr.out[0].id == 7;
     transportShipsOk = CK(noCity) && CK(route) && CK(way > 6666 + 2000 + 5000 + 2000 + 4000) && CK(ordered) && CK(last == 12) &&
                        CK(docked) && CK(cruise == 22000) && CK(speedOk) && CK(opened) && CK(ended) && CK(mineCalls > 0) &&
                        CK(minePhaseMin >= 4) && CK(tr.hitBy({0, 0, 0}, 0) == -1);
@@ -2176,11 +2224,11 @@ void runSeaFeatures() {
     hk.kingpinMoves = []() { return std::shared_ptr<MoveState>(); };
     hk.touches = [&](const WeaponCopy&) { return touch; };
     hk.bubble = [&](const Vec3&) { ++bubbles; };
-    hk.explosion = [&](int type, const Vec3&) { blasts.push_back(type); };
+    hk.explosion = [&](WeaponType type, const Vec3&) { blasts.push_back(toByte(type)); };
     hk.placeKingpin = [&](KingpinCopy&) { ++places; };
     WeaponCopies wc(ctx, hk);
-    RemoteWeapons r{7, 1000, 100, {{1, 4, {0, 0, 0}, {0, 0, 1}, 3000, 6000}}};
-    wc.launcherShotFrom(7, 2, 9, true, false);  // 0xAE before the copy exists
+    RemoteWeapons r{7, 1000, 100, {{WeaponType::LightTorpedo, 4, {0, 0, 0}, {0, 0, 1}, 3000, 6000}}};
+    wc.launcherShotFrom(7, WeaponType::HeavyTorpedo, 9, true, false);  // 0xAE before the copy exists
     const bool marked = wc.marks.size() == 1;
     wc.sync({r});
     // 5 catch-up ticks: speed 3010..3050, each tick 60 cm (mean speed * 20 / 1000)
@@ -2196,7 +2244,7 @@ void runSeaFeatures() {
     touch = false;
     r.netTime = 2000;
     r.ageMs = 0;
-    r.steps.push_back({2, 9, {0, 0, 0}, {1, 0, 0}, 1000, 9000});
+    r.steps.push_back({WeaponType::HeavyTorpedo, 9, {0, 0, 0}, {1, 0, 0}, 1000, 9000});
     KingpinStep ks;
     ks.id = 3;
     ks.speed = 200;
@@ -2210,7 +2258,7 @@ void runSeaFeatures() {
     // torpedo copies leave a bubble every 100 ms while shown: one in the catch-up (5 ticks), then one each
     for (int k = 0; k < 5; ++k) wc.update();
     const bool trail = bubbles == 3 && wc.bubbles == 3;
-    wc.ended(7, 1, 4, {0, 0, 0});
+    wc.ended(7, WeaponType::LightTorpedo, 4, {0, 0, 0});
     const bool end = wc.list.size() == 1 && blasts == std::vector<int>{1};
     clock += WeaponCopies::kLostMs + 1;
     wc.sync({});
@@ -2286,7 +2334,7 @@ void runSeaFeatures() {
   if (section({"spriteEffects"})) {
     auto none = Vfs::empty();
     SpriteEffects s(*none);
-    const bool missing = s.spawn("OBJECT\\EXPL\\EXPL.BI", {}, 100, 0, false, true) == nullptr && s.list.empty() &&
+    const bool missing = s.spawn("OBJECT\\EXPL\\EXPL.BI", {}, {.frameMs = 100}, true) == nullptr && s.list.empty() &&
                          s.anim("OBJECT\\EXPL\\EXPL.BI") == nullptr;
     BiAnim six;
     six.size = 100;
@@ -2572,6 +2620,69 @@ void runSeaFeatures() {
   // DockRun / PlayerDock (game/dock_run.h) without game data: the plan (integer steps towards zero), one step per
   // whole 20 ms, the turn towards minus the gate normal (the renormalisation shortens each step: 2500 ms reach
   // (-971, 0, 324), not (-1024, 0, 0)), no turn without a gate, the frame's angles; the 3000 ms wait
+  if (section({"fixmathHelpers"})) {
+    // the shared 1024 helpers of core/fixmath.h against the copies the game files carried (FUN_00553290(10),
+    // FUN_00553370, FUN_005536d0(10), signed >> 10), bit for bit over a grid of vectors
+    auto oldNorm3 = [](int v[3]) {
+      const int length = fx::length3(v[0], v[1], v[2]);
+      if (length != 0)
+        for (int k = 0; k < 3; ++k) v[k] = fx::shiftDiv(v[k], 10, length);
+    };
+    auto oldCross = [](const int a[3], const int b[3], int out[3]) {
+      const int c[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - b[0] * a[1]};
+      const int length = fx::length3(c[0], c[1], c[2]);
+      if (length == 0) {
+        out[0] = 0x400;
+        out[1] = 0;
+        out[2] = 0;
+        return false;
+      }
+      for (int k = 0; k < 3; ++k) out[k] = fx::shiftDiv(c[k], 10, length);
+      return true;
+    };
+    auto oldNorm2 = [](int& x, int& z) {
+      const int length = fx::length2(x, z);
+      if (length != 0) {
+        x = fx::shiftDiv(x, 10, length);
+        z = fx::shiftDiv(z, 10, length);
+      }
+    };
+    const int values[] = {-2000, -1500, -1025, -1024, -1023, -513, -100, -7,   -1,  0,  // around 0 and +-1024
+                          1,     3,     7,     100,   512,   1023, 1024, 1500, 2000};
+    std::vector<fx::Vec3i> vectors;
+    for (int x : values)
+      for (int y : values)
+        for (int z : values)
+          if ((x * 7 + y * 3 + z) % 5 == 0) vectors.push_back({x, y, z});
+    int mismatches = 0, comparisons = 0;
+    for (const fx::Vec3i& v : vectors) {
+      fx::Vec3i expected = v, shared = v, sharedArray = v;
+      oldNorm3(expected.data());
+      fx::norm1024(shared.data());
+      fx::norm1024(sharedArray);
+      mismatches += int(expected != shared) + int(expected != sharedArray);
+      int x = v[0], z = v[2], sharedX = v[0], sharedZ = v[2];
+      oldNorm2(x, z);
+      fx::norm1024(sharedX, sharedZ);
+      mismatches += int(x != sharedX || z != sharedZ);
+      const int product = v[0] * v[1] + v[2] * 500;
+      mismatches += int((product + ((product >> 31) & 0x3FF)) >> 10 != fx::div1024(product));
+      comparisons += 4;
+    }
+    for (size_t i = 0; i < vectors.size(); i += 3)
+      for (size_t j = 0; j < vectors.size(); j += 17) {
+        fx::Vec3i expected{}, shared{};
+        const bool expectedNonZero = oldCross(vectors[i].data(), vectors[j].data(), expected.data());
+        const bool sharedNonZero = fx::cross1024(vectors[i].data(), vectors[j].data(), shared.data());
+        mismatches += int(expected != shared || expectedNonZero != sharedNonZero);
+        mismatches += int(expected != fx::cross1024(vectors[i], vectors[j]));
+        comparisons += 2;
+      }
+    fixmathHelpersOk = CK(mismatches == 0) && CK(comparisons > 20000) && CK(fx::div1024(-1) == 0) &&
+                       CK(fx::div1024(-1024) == -1) && CK(fx::div1024(2047) == 1);
+    std::printf("fixmathHelpers: %d comparisons, %d mismatches\n", comparisons, mismatches);
+  }
+
   if (section({"dockRun"})) {
     DockRun d;
     d.to = {2500, 0, -5000};
@@ -2973,10 +3084,14 @@ void runSeaFeatures() {
                          CK(emitterShare(7500, 20, 5001) == 20) && CK(emitterShare(7500, 20, 7500) == 20) &&
                          CK(emitterShare(7500, 20, 7501) == 0) && CK(emitterShare(10, 3, 3) == 9) &&
                          CK(emitterShare(10, 3, 4) == 6);
-    const bool types = CK(torpedoDamageType(true, 1) == 0x11) && CK(torpedoDamageType(true, 3) == 0x11) &&
-                       CK(torpedoDamageType(false, 1) == 1) && CK(torpedoDamageType(false, 2) == 2) &&
-                       CK(torpedoDamageType(false, 0x13) == 0x13) && CK(torpedoDamageType(false, 3) == 3) &&
-                       CK(torpedoDamageType(false, 0) == 1) && CK(torpedoDamageType(false, 4) == 1);
+    const bool types = CK(torpedoDamageType(true, WeaponType::LightTorpedo) == DamageKind::Tower) &&
+                       CK(torpedoDamageType(true, WeaponType::Harpoon) == DamageKind::Tower) &&
+                       CK(torpedoDamageType(false, WeaponType::LightTorpedo) == DamageKind::LightTorpedo) &&
+                       CK(torpedoDamageType(false, WeaponType::HeavyTorpedo) == DamageKind::HeavyTorpedo) &&
+                       CK(torpedoDamageType(false, WeaponType::ShockTorpedo) == DamageKind::ShockTorpedo) &&
+                       CK(torpedoDamageType(false, WeaponType::Harpoon) == DamageKind::Harpoon) &&
+                       CK(torpedoDamageType(false, WeaponType::None) == DamageKind::LightTorpedo) &&
+                       CK(torpedoDamageType(false, WeaponType{4}) == DamageKind::LightTorpedo);
     blastRulesOk = bands && shares && third && emitter && types;
   }
   // a torpedo's steps around the shared flight (game/torpedoes.h): guided / harpoon, the hold at the launching ship
@@ -2985,7 +3100,7 @@ void runSeaFeatures() {
   if (section({"torpedoSteps"})) {
     Torpedo plain;
     Torpedo harpoon;
-    harpoon.netType = 3;
+    harpoon.netType = WeaponType::Harpoon;
     Torpedo towerHarpoon = harpoon;
     towerHarpoon.tower = 0;
     Torpedo lockedHarpoon = harpoon;
@@ -3226,32 +3341,32 @@ void runSeaFeatures() {
     FrontEnd fe(*vfs);
     fe.newPlayer();
     fe.installStartTanks();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setPose(300.5f, 300.5f, 300000, 0, 0);  // far above the water surface -> clamped
-    w.update(0.02f);
-    const bool clamped = std::abs(w.subPos().y - (w.seaLevel() + 29500)) < 1 && w.depth() == 500;
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setPose(300.5f, 300.5f, 300000, 0, 0);  // far above the water surface -> clamped
+    world.update(0.02f);
+    const bool clamped = std::abs(world.subPos().y - (world.seaLevel() + 29500)) < 1 && world.depth() == 500;
     const int hull0 = fe.player.ship.hullPercent();
     // FUN_00443170/FUN_00443280: a device crossing a 10000 damage step is highlighted until the next status redraw
     // (another change, a cargo change, the status mode)
     bool highlightOk = false;
     {
       fe.player.ship.takeDamage(300000, 1);
-      w.update(0.02f);
-      const int h1 = w.statusHighlights();
-      for (int i = 0; i < 100; ++i) w.update(0.02f);  // 2 s later: still highlighted (no redraw)
-      const int h2 = w.statusHighlights();
+      world.update(0.02f);
+      const int h1 = world.statusHighlights();
+      for (int i = 0; i < 100; ++i) world.update(0.02f);  // 2 s later: still highlighted (no redraw)
+      const int h2 = world.statusHighlights();
       const int freeBay = int(std::find(fe.player.cargo.begin(), fe.player.cargo.end(), -1) - fe.player.cargo.begin());
       if (freeBay < int(fe.player.cargo.size())) fe.player.cargo[size_t(freeBay)] = 30;  // cargo change -> redraw
-      w.update(0.02f);
-      const int h3 = w.statusHighlights();
+      world.update(0.02f);
+      const int h3 = world.statusHighlights();
       if (freeBay < int(fe.player.cargo.size())) fe.player.cargo[size_t(freeBay)] = -1;
       highlightOk = h1 > 0 && h2 == h1 && h3 == 0;
       std::printf("status highlight: after damage %d, 2 s later %d, after a cargo change %d\n", h1, h2, h3);
       fe.player.ship.repairAll();
-      w.update(0.02f);
+      world.update(0.02f);
     }
     int hits = 0;  // damage steps (FUN_004bf650: 6 points each; no text in the original)
     auto totalDamage = [&] {
@@ -3261,15 +3376,15 @@ void runSeaFeatures() {
     };
     long long dmgPrev = totalDamage();
     for (int i = 0; i < 300; ++i) {  // 6 s at the surface
-      w.update(0.02f);
+      world.update(0.02f);
       const long long dmgNow = totalDamage();
       if (dmgNow > dmgPrev) ++hits;
       dmgPrev = dmgNow;
     }
     const int hull1 = fe.player.ship.hullPercent();
-    w.setPose(300.5f, 300.5f, 1000, 0, 0);  // normal depth: no damage for an hour of rest
-    w.update(0.02f);
-    const int gapNormal = w.applySessionGapDamage(3600000);
+    world.setPose(300.5f, 300.5f, 1000, 0, 0);  // normal depth: no damage for an hour of rest
+    world.update(0.02f);
+    const int gapNormal = world.applySessionGapDamage(3600000);
     depthOk = CK(highlightOk) && CK(rates) && CK(clamped) && CK(hits >= 9) && CK(hits <= 11) && CK(hull1 > hull0) && CK(gapNormal == 0);
     std::printf("depth damage: rates %d, clamped at the surface %d, surface hits in 6 s %d, hull %d -> %d, rest damage %d\n",
                 rates, clamped, hits, hull0, hull1, gapNormal);
@@ -3292,19 +3407,19 @@ void runSeaFeatures() {
         if (it.keyword == "REPAIR_ARTIFACT") rep = &it;
         if (it.keyword == "ANTI_ARTIFACT_ARTIFACT") damp = &it;
       }
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setPose(300.5f, 300.5f, 1000, 0, 0);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setPose(300.5f, 300.5f, 1000, 0, 0);
     Player& p = fe.player;
     std::fill(p.cargo.begin(), p.cargo.end(), -1);
     p.cargoAnchor.clear(); p.cargoFill.clear(); p.cargoState.clear(); p.cargoAmmo.clear(); p.cargoPacked.clear();
     bool ok = deep && burn && rep && damp && cargo::place(p, *deep, -1, 2) && cargo::place(p, *burn, -1, 2) && cargo::place(p, *rep, -1, 2);
     p.ship.setDamage(1, 50000);  // a damaged main engine for the repair artifact
     const int dmg0 = p.ship.device(1) ? p.ship.device(1)->damage : -1;
-    for (int i = 0; i < 50; ++i) w.update(0.02f);  // 1 s
-    const auto f1 = w.artifactFlags();
+    for (int i = 0; i < 50; ++i) world.update(0.02f);  // 1 s
+    const auto f1 = world.artifactFlags();
     const int db = int(std::find(p.cargo.begin(), p.cargo.end(), deep ? deep->id : -2) - p.cargo.begin());
     const int used = db < int(p.cargoFill.size()) ? p.cargoFill[size_t(db)] : -1;
     const int dmg1 = p.ship.device(1) ? p.ship.device(1)->damage : -1;
@@ -3313,23 +3428,23 @@ void runSeaFeatures() {
                          dmg0 - dmg1 >= expectRep - 50 && dmg0 - dmg1 <= expectRep + 50 &&
                          World::depthDamageRate(460000, 20, f1.deepHull) == 0;
     ok = ok && cargo::place(p, *damp, -1, 2);  // own damper: all effects suppressed
-    for (int i = 0; i < 5; ++i) w.update(0.02f);
-    const auto f2 = w.artifactFlags();
+    for (int i = 0; i < 5; ++i) world.update(0.02f);
+    const auto f2 = world.artifactFlags();
     const bool damped = !f2.deepHull && !f2.afterburner && !f2.repair;
     cargo::setFill(p, db, deep ? deep->artifactLifeMs - 10 : 0);  // nearly used up -> gone after the next tick
-    for (int i = 0; i < 3; ++i) w.update(0.02f);
+    for (int i = 0; i < 3; ++i) world.update(0.02f);
     const bool gone = std::count(p.cargo.begin(), p.cargo.end(), deep ? deep->id : -2) == 0;
     // FUN_00418d20: every installed artifact uses 3.0 power units per minute (+0xC0)
     LifeSupport::Input li;
-    const ShipClass cls = w.shipClassData();
+    const ShipClass cls = world.shipClassData();
     const double e0 = LifeSupport::energyPerMinute(cls, li);
     li.artifacts = 2;
     const bool power = std::abs(LifeSupport::energyPerMinute(cls, li) - e0 - 6.0) < 1e-9;
     // ALIEN_DECODER in the cargo (FUN_00416cf0) switches font 1 from the alien font to plain text (FUN_004724d0)
-    const bool noDec = !w.hasAlienDecoder();
+    const bool noDec = !world.hasAlienDecoder();
     for (const auto& it : cat.items)
       if (it.keyword == "ALIEN_DECODER") cargo::place(p, it);
-    const bool dec = w.hasAlienDecoder();
+    const bool dec = world.hasAlienDecoder();
     // ANTI_ARTIFACT_WEAPON (FUN_00559f30): destroys the own installed artefacts (text 591), the SARAC sparks 3000 ms
     // (FUN_00535790): blexpl.bi every rand(20, 30) ms, 50 ms frames, size 100, lighten
     std::fill(p.cargo.begin(), p.cargo.end(), -1);
@@ -3347,14 +3462,14 @@ void runSeaFeatures() {
     if (slot) weapons::select(p, cat, slot);
     int artsBefore = 0, artsAfter = 0;
     for (int c : p.cargo) if (const CatalogItem* it = cat.find(c); it && it->artifact != CatalogItem::Artifact::None) ++artsBefore;
-    for (int i = 0; i < 110; ++i) w.update(0.02f);  // past the 2000 ms cool-down
-    w.fireKey();
-    const std::string antiMsg = w.popMessage();
+    for (int i = 0; i < 110; ++i) world.update(0.02f);  // past the 2000 ms cool-down
+    world.fireKey();
+    const std::string antiMsg = world.popMessage();
     for (int c : p.cargo) if (const CatalogItem* it = cat.find(c); it && it->artifact != CatalogItem::Artifact::None) ++artsAfter;
-    const int spark0 = w.debugSparkMs();
-    for (int i = 0; i < 25; ++i) w.update(0.02f);
+    const int spark0 = world.debugSparkMs();
+    for (int i = 0; i < 25; ++i) world.update(0.02f);
     int sparks = 0;
-    for (const auto& e : w.debugEffects()) sparks += e.op == 1 && e.size == 100 && e.frameMs == 50;
+    for (const auto& e : world.debugEffects()) sparks += e.op == 1 && e.size == 100 && e.frameMs == 50;
     const bool antiOk = CK(anti) && CK(slot > 0) && CK(artsBefore >= 2) && CK(artsAfter == 0) &&
                         CK(antiMsg == cat.text(591)) && CK(spark0 == 3000) && CK(sparks >= 8);
     std::printf("anti-artefact weapon: slot %d, artefacts %d -> %d, sparks %d (msg '%s')\n", slot, artsBefore, artsAfter,
@@ -3370,11 +3485,11 @@ void runSeaFeatures() {
     FrontEnd fe(*vfs);
     fe.newPlayer();
     Player& p = fe.player;
-    World w(*vfs);
-    w.setCargo(&p.cargo);
-    w.setPlayer(&p);
-    w.setShip(&p.ship);
-    w.setPose(300.5f, 300.5f, 1000, 0, 0);
+    TestWorld world(*vfs);
+    world.setCargo(&p.cargo);
+    world.setPlayer(&p);
+    world.setShip(&p.ship);
+    world.setPose(300.5f, 300.5f, 1000, 0, 0);
     bool placed = true;
     for (const auto& it : fe.catalog().items)
       if (it.keyword == "SONAR_ARTIFACT" || it.keyword == "SIGHT_ARTIFACT") placed = placed && cargo::place(p, it, -1, 2);
@@ -3385,13 +3500,16 @@ void runSeaFeatures() {
       if (aw && aw->launcher) break;
       weapons::selectNext(p, fe.catalog());
     }
-    for (int i = 0; i < 101; ++i) w.update(0.02f);  // past the 2000 ms cool-down of FUN_0042aed0
-    const bool at0 = w.debugCloaked();
-    w.fireKey();
-    w.update(0.02f);
-    const bool afterShot = !w.debugCloaked();
+    for (int i = 0; i < 101; ++i) world.update(0.02f);  // past the 2000 ms cool-down of FUN_0042aed0
+    const bool at0 = world.debugCloaked();
+    world.fireKey();
+    world.update(0.02f);
+    const bool afterShot = !world.debugCloaked();
     int ticks = 1;
-    while (!w.debugCloaked() && ticks < 4000) { w.update(0.02f); ++ticks; }
+    while (!world.debugCloaked() && ticks < 4000) {
+      world.update(0.02f);
+      ++ticks;
+    }
     cloakOk = CK(placed) && CK(at0) && CK(afterShot) && CK(ticks >= 3000) && CK(ticks <= 3003);
     std::printf("cloak: placed %d, at start %d, off after the shot %d, back after %d ticks\n", placed, at0, afterShot, ticks);
   }
@@ -3423,22 +3541,27 @@ void runSeaFeatures() {
   }
   // FUN_004b0b20: facets whose first three projected points wind clockwise on screen (y down) are not drawn (A198)
   if (section({"backface"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     std::vector<uint16_t> fb(640 * 480);
-    w.setView(World::View::External);
+    world.setView(World::View::External);
     int bestCull = 0, tOn = 0, tOff = 0, offCull = -1;
     const float poses[][2] = {{300, 300}, {200, 200}, {400, 250}, {250, 420}, {150, 330}, {350, 150}};
     for (const auto& p : poses) {
-      w.setPose(p[0], p[1], 600, 30, -20);
-      w.debugSetBackfaceCulling(true);
-      w.draw(fb.data());
+      world.setPose(p[0], p[1], 600, 30, -20);
+      world.debugSetBackfaceCulling(true);
+      world.draw(fb.data());
       int t1, p1, t2, p2;
-      w.debugFacetCounts(t1, p1);
-      const int c1 = w.debugCulledFacets();
-      w.debugSetBackfaceCulling(false);
-      w.draw(fb.data());
-      w.debugFacetCounts(t2, p2);
-      if (c1 > bestCull) { bestCull = c1; tOn = t1 + p1; tOff = t2 + p2; offCull = w.debugCulledFacets(); }
+      world.debugFacetCounts(t1, p1);
+      const int c1 = world.debugCulledFacets();
+      world.debugSetBackfaceCulling(false);
+      world.draw(fb.data());
+      world.debugFacetCounts(t2, p2);
+      if (c1 > bestCull) {
+        bestCull = c1;
+        tOn = t1 + p1;
+        tOff = t2 + p2;
+        offCull = world.debugCulledFacets();
+      }
     }
     std::printf("backface: %d facets culled, drawn %d with / %d without the test\n", bestCull, tOn, tOff);
     // A198: a facet with attached blocks and a point behind the camera - the side of its plane the camera

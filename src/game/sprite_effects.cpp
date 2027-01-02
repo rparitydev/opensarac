@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include "core/vfs.h"
+#include "game/tick.h"
 
 namespace sarac {
 
@@ -14,12 +15,12 @@ const BiAnim* SpriteEffects::anim(const std::string& path) {
   return slot.get();
 }
 
-SpriteEffect* SpriteEffects::spawn(const std::string& bi, const Vec3& pos, int frameMs, int size, bool fixedFile,
-                                   bool explosions) {
-  const std::string file = !fixedFile && !explosions && bi == "OBJECT\\EXPL\\EXPL.BI" ? "OBJECT\\EXPL\\LOWEXPL.BI" : bi;
+SpriteEffect* SpriteEffects::spawn(const std::string& bi, const Vec3& pos, const EffectSpec& spec, bool explosions) {
+  const bool lowExplosion = !spec.fixedFile && !explosions && bi == "OBJECT\\EXPL\\EXPL.BI";
+  const std::string file = lowExplosion ? "OBJECT\\EXPL\\LOWEXPL.BI" : bi;
   const BiAnim* a = anim(file);
   if (!a) return nullptr;
-  list.push_back({a, pos, std::max(1, frameMs), size, 0});
+  list.push_back({a, pos, std::max(1, spec.frameMs), spec.sizeCm, 0});
   SpriteEffect& e = list.back();
   e.light = file.find("EXPL.BI") != std::string::npos;  // EXPL / LOWEXPL / BLEXPL (FUN_0052b1f0 param_4 = 1)
   // bitmap operation (FUN_0052b1f0 param_6 at every call site): lighten for expl / blexpl, copy for lowexpl and
@@ -39,7 +40,7 @@ void SpriteEffects::tick(MsRand& rng, std::vector<Vec3>& chainAt, const std::fun
 std::vector<SpriteEffect> emitted;
   for (size_t i = 0; i < list.size();) {  // FUN_0052b350
     SpriteEffect& e = list[i];
-    if (e.emit != SpriteEffect::Emit::None && (e.emitMs -= 20) < 1) {  // vtable +0x34 (see Effect::emit)
+    if (e.emit != SpriteEffect::Emit::None && (e.emitMs -= kTickMs) < 1) {  // vtable +0x34 (see Effect::emit)
       const int s = e.size > 0 ? e.size : e.anim->size;
       const bool smoke = e.emit == SpriteEffect::Emit::Smoke;
       const int h = smoke ? s / 2 : 2 * s / 3;
@@ -61,7 +62,7 @@ std::vector<SpriteEffect> emitted;
       e.emitMs = smoke ? rng.range(140, 200) : rng.range(100, 160);
     }
     const int frameBefore = e.ageMs / e.frameMs;
-    e.ageMs += 20;  // integer ms like +0x8C (a float sum reaches 599.99 after 30 ticks)
+    e.ageMs += kTickMs;  // integer ms like +0x8C (a float sum reaches 599.99 after 30 ticks)
     // FUN_0052b350: on the frame change to n, vtable +0x38 (light +0x3C; clouds 0) and n * ms >= 400 > (n - 1) * ms
     // -> FUN_00549210(position, 5000): every lying mine within 5000 cm goes off (chain reaction)
     if (const int n = e.ageMs / e.frameMs;
@@ -71,7 +72,7 @@ std::vector<SpriteEffect> emitted;
     e.pos = e.pos + e.drift;
     if (e.maxSpeed > 0) {  // FUN_0052c370
       if (e.speed < e.maxSpeed) e.speed += e.inc;
-      e.pos.y = float(int(e.pos.y) + e.speed * 20 / 1000);
+      e.pos.y = float(int(e.pos.y) + perTick(e.speed));
     }
     bool end = e.ageMs / e.frameMs >= int(e.anim->frames.size());
     if (e.burst >= 0 && burst) end = burst(e, end);  // FUN_0052c590 (the world moves the burst object)

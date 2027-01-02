@@ -10,6 +10,14 @@
 
 namespace sarac {
 
+// Where the receiver of a private chat message is (the state FUN_0041ebb0 reads besides the message)
+struct ChatSituation {
+  bool dialogOpen = false;  // a dialog is open (FUN_00430ef0 != 0; here the radio screen)
+  bool jammed = false;      // the radio is jammed (DAT_00603b64)
+  bool atSea = false;       // the radio is used at sea
+  bool atOutpost = false;   // the radio is used at an outpost (+0x3CD: every invitation refused with kind 2)
+};
+
 class PrivateChat {
  public:
   // 0x17 (FUN_004ac2d0): station = receiver (the server puts the sender there), kind, room (u16 at +4); kind 3 carries
@@ -24,10 +32,9 @@ class PrivateChat {
   // Chat_OpenPrivate FUN_004e4b00 (station ECX): nothing when jammed (DAT_00603b64) or the person is in a private chat
   // (+0x38); else 0x17 kind 3 with the own room (DAT_00603724 +0x10, 0 none), 10-s timer, waiting dialog
   bool open(int station, int64_t nowMs, bool jammed);
-  // FUN_0041ebb0 (0x17 received from station). dialogOpen: a dialog is open (FUN_00430ef0 != 0; here the radio screen),
-  // else the cockpit shows the invitation / the "party left" message
-  void receive(int station, int kind, int room, const std::string& name, int64_t nowMs, bool dialogOpen, bool jammed,
-               bool atSea, bool atOutpost);
+  // FUN_0041ebb0 (0x17 received from station); without an open dialog the cockpit shows the invitation / the "party
+  // left" message
+  void receive(int station, int kind, int room, const std::string& name, int64_t nowMs, const ChatSituation& here);
   // FUN_0041e910: accept (1) -> kind 0 to the inviter with his room unless it is ours, enter the room; both: the pending
   // invitation and the timer end
   void answer(bool accept);

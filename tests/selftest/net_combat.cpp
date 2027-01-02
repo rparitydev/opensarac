@@ -1,4 +1,5 @@
 // Self test: combat between players and its online relay
+#include "core/math_constants.h"
 #include "selftest/common.h"
 
 void runNetCombat() {
@@ -7,10 +8,11 @@ void runNetCombat() {
   if (section({"combat"})) {
     using namespace sarac::net;
     using namespace sarac::server;
-    Hits h{5, {{1, 0, 3, 200}, {13, 2, 31, 255}}};
+    Hits h{5, {{DamageKind::LightTorpedo, 0, 3, 200}, {DamageKind::City, 2, 31, 255}}};
     auto hd = decodeHits(encode(h, false), false);
     auto ht = decodeHits(encode(h, true), true);
-    Hits badO{5, {{1, 4, 0, 1}}}, badV{5, {{1, 0, 32, 1}}}, none{5, {}};  // origin 3 = mine
+    // origin 3 = mine
+    Hits badO{5, {{DamageKind::LightTorpedo, 4, 0, 1}}}, badV{5, {{DamageKind::LightTorpedo, 0, 32, 1}}}, none{5, {}};
     auto dd = decodeDestroyed(encode(Destroyed{7, CauseKilled, 2}));
     KillNotice kn{CauseKilled, 3, 7, 2, "Opfer", "Schütze"};
     auto kd = decodeKillNotice(encode(kn));
@@ -92,31 +94,32 @@ void runNetCombat() {
           C.send(encode(Destroyed{0, CauseJoinCity, 3}), Delivery::Reliable);
           pump([&] { return A.others().count(sb) && B.others().count(sa); }, 3000);  // all reports accepted
           pump([&] { return srv->station(sa)->player.city == 1 && srv->station(sb)->player.city == 2; }, 1000);
-          Hits shot{sb, {{1, 1, 0, 120}}};
+          Hits shot{sb, {{DamageKind::LightTorpedo, 1, 0, 120}}};
           A.send(encode(shot, false), Delivery::Reliable);
           relay = pump([&] { return find(1, MsgType::HitsTaken).has_value(); }, 2000);
           if (relay) {
             auto got = decodeHits(*find(1, MsgType::HitsTaken), true);
             relay = got && got->station == sa && got->entries == shot.entries;
           }
-          Hits farShot{sc, {{1, 0, 0, 50}}};
+          Hits farShot{sc, {{DamageKind::LightTorpedo, 0, 0, 50}}};
           A.send(encode(farShot, false), Delivery::Reliable);
           farDrop = pump([&] { return srv->refusedHits() == 1; }, 2000) && !find(2, MsgType::HitsTaken);
           // stepInfo entries travel with the state (entries beyond the sight range dropped, A215); 0x0F relayed to the
           // stations within sight only
           SubState sw;
           sw.pos[0] = xs[0];
-          sw.weapons = {{1, 5, {2000, 0, 0}, 0, 0, 3000, 6000}, {3, 6, {200000, 0, 0}, 0, 0, 0, 0}};
+          sw.weapons = {{WeaponType::LightTorpedo, 5, {2000, 0, 0}, 0, 0, 3000, 6000},
+                        {WeaponType::Harpoon, 6, {200000, 0, 0}, 0, 0, 0, 0}};
           A.setOwnState(sw);
           weapons = pump([&] {
             auto o = B.others().find(sa);
             return o != B.others().end() && o->second.state.weapons.size() == 1;
           }, 3000) && B.others().at(sa).state.weapons[0].id == 5 && srv->droppedWeapons() >= 1;
-          A.send(encode(WeaponEnded{0, 1, 5, {2500, 0, 0}}), Delivery::Reliable);
+          A.send(encode(WeaponEnded{0, WeaponType::LightTorpedo, 5, {2500, 0, 0}}), Delivery::Reliable);
           ended = pump([&] { return find(1, MsgType::WeaponEnded).has_value(); }, 2000) && !find(2, MsgType::WeaponEnded);
           if (ended) {
             auto e = decodeWeaponEnded(*find(1, MsgType::WeaponEnded));
-            ended = e && e->station == sa && e->type == 1 && e->id == 5 && e->pos[0] == 2500;
+            ended = e && e->station == sa && e->type == WeaponType::LightTorpedo && e->id == 5 && e->pos[0] == 2500;
           }
           // A215: a forged end far from any reported weapon and the submarine is refused (no mines go off
           // there); a new shock torpedo entry without a shock launcher in the server's inventory is dropped, with it
@@ -124,12 +127,12 @@ void runNetCombat() {
           {
             for (auto& ib : inbox) ib.clear();
             const int we0 = srv->refusedWeaponEnds(), wr0 = srv->refusedWeapons();
-            A.send(encode(WeaponEnded{0, 1, 9, {60000, 0, 0}}), Delivery::Reliable);
+            A.send(encode(WeaponEnded{0, WeaponType::LightTorpedo, 9, {60000, 0, 0}}), Delivery::Reliable);
             const bool forged = pump([&] { return srv->refusedWeaponEnds() == we0 + 1; }, 2000);
             Server::Session& sA = *const_cast<Server::Session*>(srv->station(sa));
             sA.items.clear();
             SubState sh = sw;
-            sh.weapons = {{0x13, 11, {2000, 0, 0}, 0, 0, 3000, 6000}};
+            sh.weapons = {{WeaponType::ShockTorpedo, 11, {2000, 0, 0}, 0, 0, 3000, 6000}};
             A.setOwnState(sh);
             const bool noShock = pump([&] { return srv->refusedWeapons() == wr0 + 1; }, 3000);
             for (const CatalogItem& it : cat.items)
@@ -137,27 +140,29 @@ void runNetCombat() {
                 sA.items.push_back(inv::Item{0, it.id, 2, -1, -1, 0, 0, 0});
                 break;
               }
-            sh.weapons = {{0x13, 12, {2100, 0, 0}, 0, 0, 3000, 6000}};
+            sh.weapons = {{WeaponType::ShockTorpedo, 12, {2100, 0, 0}, 0, 0, 3000, 6000}};
             A.setOwnState(sh);
             const bool shock = pump([&] {
               auto o = B.others().find(sa);
-              return o != B.others().end() && !o->second.state.weapons.empty() && o->second.state.weapons[0].type == 0x13;
+              return o != B.others().end() && !o->second.state.weapons.empty() &&
+                     o->second.state.weapons[0].type == WeaponType::ShockTorpedo;
             }, 3000);
             // A289: the flight rules - a shock torpedo appearing 30000 cm away from the SARAC is dropped; a
             // type 1 far away only once per tower shot the server fired at this station (TowerFire)
             const int wf0 = srv->refusedWeaponFlights();
-            sh.weapons = {{0x13, 13, {31000, 0, 0}, 0, 0, 3000, 6000}};
+            sh.weapons = {{WeaponType::ShockTorpedo, 13, {31000, 0, 0}, 0, 0, 3000, 6000}};
             A.setOwnState(sh);
             const bool farLaunch = pump([&] { return srv->refusedWeaponFlights() == wf0 + 1; }, 3000) &&
                                    srv->weaponVerdicts(WeaponVerdict::Launch) >= 1;
             sA.towerShots.push_back({0, now});
-            sh.weapons = {{1, 14, {31000, 0, 0}, 0, 0, 3000, 6000}};
+            sh.weapons = {{WeaponType::LightTorpedo, 14, {31000, 0, 0}, 0, 0, 3000, 6000}};
             A.setOwnState(sh);
             const bool towerLaunch = pump([&] {
               auto o = B.others().find(sa);
               return o != B.others().end() && !o->second.state.weapons.empty() && o->second.state.weapons[0].id == 14;
             }, 3000) && srv->refusedWeaponFlights() == wf0 + 1;
-            sh.weapons = {{1, 14, {31100, 0, 0}, 0, 0, 3000, 9000}, {1, 15, {32000, 0, 0}, 0, 0, 3000, 6000}};
+            sh.weapons = {{WeaponType::LightTorpedo, 14, {31100, 0, 0}, 0, 0, 3000, 9000},
+                          {WeaponType::LightTorpedo, 15, {32000, 0, 0}, 0, 0, 3000, 6000}};
             A.setOwnState(sh);
             const bool secondTower = pump([&] { return srv->refusedWeaponFlights() == wf0 + 2; }, 3000);
             ended = ended && CK(forged) && CK(noShock) && CK(shock) && CK(farLaunch) && CK(towerLaunch) &&
@@ -166,21 +171,22 @@ void runNetCombat() {
             // not relayed); a leaving player's torpedo that has not ended sets off the mines where it flies (0x01)
             for (auto& ib : inbox) ib.clear();
             const int rh0 = srv->refusedHits();
-            A.send(encode(Hits{sb, {{2, 1, 0, 20}}}, false), Delivery::Reliable);
+            A.send(encode(Hits{sb, {{DamageKind::HeavyTorpedo, 1, 0, 20}}}, false), Delivery::Reliable);
             const bool noHeavy = pump([&] { return srv->refusedHits() == rh0 + 1; }, 2000) &&
                                  !find(1, MsgType::HitsTaken);
-            A.send(encode(Hits{sb, {{0x13, 1, 0, 20}}}, false), Delivery::Reliable);
+            A.send(encode(Hits{sb, {{DamageKind::ShockTorpedo, 1, 0, 20}}}, false), Delivery::Reliable);
             bool shockHit = pump([&] { return find(1, MsgType::HitsTaken).has_value(); }, 2000);
             if (shockHit) {
               auto h = decodeHits(*find(1, MsgType::HitsTaken), true);
-              shockHit = h && h->entries.size() == 1 && h->entries[0].kind == 0x13 && srv->refusedHits() == rh0 + 1;
+              shockHit = h && h->entries.size() == 1 && h->entries[0].kind == DamageKind::ShockTorpedo &&
+                         srv->refusedHits() == rh0 + 1;
             }
             // A215: the harpoon (type 3) hurts a SARAC only as the guided one (upgrade 4): forged without a
             // harpoon launcher and with a plain one refused, with the guided one relayed
             bool harpoonHit = false;
             {
               for (auto& ib : inbox) ib.clear();
-              A.send(encode(Hits{sb, {{3, 1, 0, 20}}}, false), Delivery::Reliable);
+              A.send(encode(Hits{sb, {{DamageKind::Harpoon, 1, 0, 20}}}, false), Delivery::Reliable);
               const bool noLauncher = pump([&] { return srv->refusedHits() == rh0 + 2; }, 2000);
               size_t hl = sA.items.size();
               for (const CatalogItem& it : cat.items)
@@ -188,14 +194,15 @@ void runNetCombat() {
                   sA.items.push_back(inv::Item{1, it.id, 2, -1, -1, 0, 0, 0});
                   break;
                 }
-              A.send(encode(Hits{sb, {{3, 1, 0, 20}}}, false), Delivery::Reliable);
+              A.send(encode(Hits{sb, {{DamageKind::Harpoon, 1, 0, 20}}}, false), Delivery::Reliable);
               const bool plain = hl < sA.items.size() && pump([&] { return srv->refusedHits() == rh0 + 3; }, 2000);
               if (hl < sA.items.size()) sA.items[hl].upgrades = 1 << 4;
-              A.send(encode(Hits{sb, {{3, 1, 0, 20}}}, false), Delivery::Reliable);
+              A.send(encode(Hits{sb, {{DamageKind::Harpoon, 1, 0, 20}}}, false), Delivery::Reliable);
               bool guided = pump([&] { return find(1, MsgType::HitsTaken).has_value(); }, 2000);
               if (guided) {
                 auto h = decodeHits(*find(1, MsgType::HitsTaken), true);
-                guided = h && h->entries.size() == 1 && h->entries[0].kind == 3 && srv->refusedHits() == rh0 + 3;
+                guided = h && h->entries.size() == 1 && h->entries[0].kind == DamageKind::Harpoon &&
+                         srv->refusedHits() == rh0 + 3;
               }
               harpoonHit = CK(noLauncher) && CK(plain) && CK(guided);
             }
@@ -205,7 +212,8 @@ void runNetCombat() {
             gm.damage = 10;
             const size_t nm0 = srv->mineField().mines().size();
             srv->mineField().lay(sa, 1, gm);
-            sA.state.weapons = {{1, 40, {1000, 0, -20000}, 0, 0, 0, 3000}, {3, 41, {1000, 0, -20000}, 0, 0, 0, 3000}};
+            sA.state.weapons = {{WeaponType::LightTorpedo, 40, {1000, 0, -20000}, 0, 0, 0, 3000},
+                                {WeaponType::Harpoon, 41, {1000, 0, -20000}, 0, 0, 0, 3000}};
             sA.weaponsSeen[uint16_t(1 << 8 | 40)] = {{1000, 0, -20000}, 3000, 0};
             sA.weaponsSeen[uint16_t(3 << 8 | 41)] = {{1000, 0, -20000}, 3000, 0};
             const int gb0 = srv->goneWeaponBlasts();
@@ -239,7 +247,7 @@ void runNetCombat() {
           }, 3000);
           if (mineHit) {
             auto h = decodeHits(*find(1, MsgType::HitsTaken), true);
-            mineHit = h && h->station == sa && h->entries.size() == 1 && h->entries[0].kind == 4 &&
+            mineHit = h && h->station == sa && h->entries.size() == 1 && h->entries[0].kind == DamageKind::LyingMine &&
                       h->entries[0].amount == 40 && !find(2, MsgType::MineGone);
           }
           // A220: the server checks with the client's rules - ramming limited by the reported speeds, the
@@ -247,7 +255,8 @@ void runNetCombat() {
           {
             for (auto& ib : inbox) ib.clear();
             const int refused0 = srv->refusedHits();
-            A.send(encode(Hits{sb, {{10, 0, 0, 30}}}, false), Delivery::Reliable);  // standing still: no damage
+            // standing still: no damage
+            A.send(encode(Hits{sb, {{DamageKind::Collision, 0, 0, 30}}}, false), Delivery::Reliable);
             pump([&] { return srv->refusedHits() == refused0 + 1; }, 2000);
             SubState fast;
             fast.pos[0] = xs[0];
@@ -275,24 +284,26 @@ void runNetCombat() {
                            CK(srv->correctedStates() >= 1) && CK(srv->correctedNoise() >= 1) &&
                            srv->refusedHits() == refused0 + 1 && !find(1, MsgType::HitsTaken);
             const int ownProven0 = srv->crashesProven(), ownConf0 = srv->crashesConfirmed();
-            A.send(encode(Hits{sb, {{10, 0, 0, 30}}}, false), Delivery::Reliable);
-            A.send(encode(Hits{sb, {{10, 0, 0, 30}}}, false), Delivery::Reliable);  // within 3000 ms: locked
+            A.send(encode(Hits{sb, {{DamageKind::Collision, 0, 0, 30}}}, false), Delivery::Reliable);
+            // within 3000 ms: locked
+            A.send(encode(Hits{sb, {{DamageKind::Collision, 0, 0, 30}}}, false), Delivery::Reliable);
             srvRam = pump([&] { return find(1, MsgType::HitsTaken).has_value() && srv->refusedHits() == refused0 + 2; },
                           2000);
             if (srvRam) {
               auto h = decodeHits(*find(1, MsgType::HitsTaken), true);
               const RamVerdict rv = ramVerdict(srv->station(sa)->state, *srv->mineField().ship(0),
                                                srv->station(sb)->state, *srv->mineField().ship(0));
-              srvRam = h && h->station == sa && h->entries.size() == 1 && h->entries[0].kind == 10 &&
+              srvRam = h && h->station == sa && h->entries.size() == 1 && h->entries[0].kind == DamageKind::Collision &&
                        h->entries[0].amount == 30 && h->entries[0].value == rv.face && rv.contact && rv.limit >= 30;
               // A292: the rammer's own damage from the same impact (front 30, else 30 / 4) is expected
               // from A (EnvHit 3 naming B) - a report at another station does not match, A's own report does
               const int own = rv.face == 1 ? 30 : 30 / 4;
               const bool expected = CK(srv->crashesProven() == ownProven0 + 1);
-              A.send(encode(EnvHit{3, uint8_t((sb + 1) & 0xFF), 10, 1, uint8_t(own)}), Delivery::Reliable);
+              A.send(encode(EnvHit{3, uint8_t((sb + 1) & 0xFF), DamageKind::Collision, 1, uint8_t(own)}),
+                     Delivery::Reliable);
               pump([&] { return false; }, 50);
               const bool other = CK(srv->crashesConfirmed() == ownConf0);
-              A.send(encode(EnvHit{3, uint8_t(sb & 0xFF), 10, 1, uint8_t(own)}), Delivery::Reliable);
+              A.send(encode(EnvHit{3, uint8_t(sb & 0xFF), DamageKind::Collision, 1, uint8_t(own)}), Delivery::Reliable);
               const bool matched = pump([&] { return srv->crashesConfirmed() == ownConf0 + 1; }, 2000);
               srvRam = srvRam && expected && other && CK(matched);
             }
@@ -490,64 +501,69 @@ void runNetCombat() {
   // combat in the game: own torpedo on a foreign SARAC (direct, face, fresh only), damage from another
   // player applied by the owner with message, destruction report with the shooter
   if (section({"netCombat"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     FrontEnd fa(*vfs);
     fa.newPlayer();
     fa.installStartTanks();
-    w.setCargo(&fa.player.cargo);
-    w.setPlayer(&fa.player);
-    w.setShip(&fa.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
-    const RemoteReport own = w.ownReport();
+    world.setCargo(&fa.player.cargo);
+    world.setPlayer(&fa.player);
+    world.setShip(&fa.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
+    const RemoteReport own = world.ownReport();
     int sd[3], up[3], fw[3];
     subAxesRad(own.yaw, own.pitch, own.roll, sd, up, fw);
     const Vec3 fwd{float(fw[0]) / 1024, float(fw[1]) / 1024, float(fw[2]) / 1024};
     RemoteSubs::View v;
     v.station = 7;
     v.pos = own.pos + fwd * 4000.0f;
-    v.yaw = own.yaw + 3.14159265f;  // facing the shooter: the torpedo hits its front
+    v.yaw = own.yaw + kPiF;  // facing the shooter: the torpedo hits its front
     v.fresh = true;
     std::vector<uint16_t> fb(640 * 480, 0);
     auto fire = [&](bool fresh) {
       RemoteSubs::View x = v;
       x.fresh = fresh;
-      w.setRemoteSubs({x});
-      w.draw(fb.data());  // loads the model of the ship class
-      w.takeRemoteHits();
-      w.debugFireTorpedo(own.pos + fwd * 600.0f, fwd, 100);
+      world.setRemoteSubs({x});
+      world.draw(fb.data());  // loads the model of the ship class
+      world.takeRemoteHits();
+      world.debugFireTorpedo(own.pos + fwd * 600.0f, fwd, 100);
       std::vector<World::RemoteHit> hits;
       for (int i = 0; i < 300 && hits.empty(); ++i) {
-        w.update(0.02f);
-        for (auto& h : w.takeRemoteHits()) hits.push_back(h);
+        world.update(0.02f);
+        for (auto& h : world.takeRemoteHits()) hits.push_back(h);
       }
       return hits;
     };
     const auto hits = fire(true);
     // torpedo of the player: damage type +0x20C = 1 (FUN_00524470(name, 1, ..))
-    const bool direct = hits.size() == 1 && hits[0].station == 7 && hits[0].amount == 100 && hits[0].kind == 1 &&
-                        hits[0].origin == 1 && hits[0].zone == 1;
+    const bool direct = hits.size() == 1 && hits[0].station == 7 && hits[0].amount == 100 &&
+                        hits[0].kind == DamageKind::LightTorpedo && hits[0].origin == 1 && hits[0].zone == 1;
     const auto stale = fire(false);
-    const int life0 = w.lifePercent();
-    w.applyRemoteHit(7, "Gegner", 10, 1, 40);
-    const int life1 = w.lifePercent();
-    const std::string msg = w.popMessage();
+    const int life0 = world.lifePercent();
+    world.applyRemoteHit(7, "Gegner", DamageKind::Collision, 1, 40);
+    const int life1 = world.lifePercent();
+    const std::string msg = world.popMessage();
     uint16_t shooter = 99;
-    const bool notYet = !w.takeDestroyedReport(shooter);
-    for (int i = 0; i < 200 && !w.destroyed(); ++i) w.applyRemoteHit(9, "Zweiter", 10, 1 + i % 6, 255);
-    int dtype = 0;
-    const bool report = w.destroyed() && w.takeDestroyedReport(shooter, dtype) && shooter == 9 && dtype == 10 &&
-                        !w.takeDestroyedReport(shooter);
-    const bool applied = life1 < life0 && msg.find("Gegner " + w.text(39)) != std::string::npos && notYet;
+    const bool notYet = !world.takeDestroyedReport(shooter);
+    for (int i = 0; i < 200 && !world.destroyed(); ++i)
+      world.applyRemoteHit(9, "Zweiter", DamageKind::Collision, 1 + i % 6, 255);
+    DamageKind dtype = DamageKind::Silent;
+    const bool report = world.destroyed() && world.takeDestroyedReport(shooter, dtype) && shooter == 9 &&
+                        dtype == DamageKind::Collision && !world.takeDestroyedReport(shooter);
+    const bool applied = life1 < life0 && msg.find("Gegner " + world.text(39)) != std::string::npos && notYet;
     // Net_SendDestroyed FUN_004ab7e0: exit code from shooter and damage type
     using sarac::net::destroyedReport;
-    const bool causes = destroyedReport(9, 10).cause == 0x0F && destroyedReport(9, 1).cause == 0x10 &&
-                        destroyedReport(9, 4).cause == 0x10 && destroyedReport(0, 4).cause == 0x13 &&
-                        destroyedReport(0, 0xC).cause == 0x12 && destroyedReport(0, 0xD, 3).cause == 0x11 &&
-                        destroyedReport(0, 0xD, 3).city == 3 && destroyedReport(0, 0x10).cause == 0x15 &&
-                        destroyedReport(0, 0x11).cause == 0x14 && destroyedReport(0, 0xB).cause == 0x0E &&
-                        destroyedReport(0, 10).cause == 0x0E && destroyedReport(0, 0x80).cause == 0x0E &&
-                        destroyedReport(0, 0x11).shooter == 0;
+    const bool causes =
+        destroyedReport(9, DamageKind::Collision).cause == 0x0F &&
+        destroyedReport(9, DamageKind::LightTorpedo).cause == 0x10 &&
+        destroyedReport(9, DamageKind::LyingMine).cause == 0x10 &&
+        destroyedReport(0, DamageKind::LyingMine).cause == 0x13 &&
+        destroyedReport(0, DamageKind::Animal).cause == 0x12 && destroyedReport(0, DamageKind::City, 3).cause == 0x11 &&
+        destroyedReport(0, DamageKind::City, 3).city == 3 &&
+        destroyedReport(0, DamageKind::EnergyDrain).cause == 0x15 &&
+        destroyedReport(0, DamageKind::Tower).cause == 0x14 && destroyedReport(0, DamageKind::Oxygen).cause == 0x0E &&
+        destroyedReport(0, DamageKind::Collision).cause == 0x0E &&
+        destroyedReport(0, DamageKind::DepthCharge).cause == 0x0E && destroyedReport(0, DamageKind::Tower).shooter == 0;
     netCombatOk = CK(direct) && CK(stale.empty()) && CK(applied) && CK(report) && CK(causes);
     std::printf("netCombat: hit %zu (zone %d, %d), life %d -> %d, shooter %u %s\n", hits.size(),
                 hits.empty() ? -1 : hits[0].zone, hits.empty() ? -1 : hits[0].amount, life0, life1, shooter,

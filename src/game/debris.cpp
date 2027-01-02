@@ -8,20 +8,7 @@
 
 namespace sarac {
 namespace {
-
-using P3 = std::array<int, 3>;
-
-P3 cross(const P3& a, const P3& b) {  // FUN_00553370: n(a x b), 1024
-  const int x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - b[0] * a[1];
-  const int l = fx::length3(x, y, z);
-  if (l == 0) return {0x400, 0, 0};
-  return {fx::shiftDiv(x, 10, l), fx::shiftDiv(y, 10, l), fx::shiftDiv(z, 10, l)};
-}
-void norm3(P3& v) {  // FUN_00553290(10)
-  const int l = fx::length3(v[0], v[1], v[2]);
-  if (l != 0) for (int& c : v) c = fx::shiftDiv(c, 10, l);
-}
-
+using P3 = fx::Vec3i;
 }  // namespace
 
 int MsRand::range(int lo, int hi) {
@@ -130,7 +117,7 @@ Debris makeDebris(const ObModel& m, const DebrisPiece& p, const P3& pos, const P
   P3 v{rnd.next() - 0x4000, rnd.next() - 0x4000, rnd.next() - 0x4000};  // base: replaced by FUN_0052c790
   (void)v;
   d.vel = {rnd.next() - 0x4000, rnd.next() - 0x4000, rnd.next() - 0x4000};
-  norm3(d.vel);
+  fx::norm1024(d.vel);
   d.end = now + uint32_t(life + 10000);
   d.size = std::max(p.size, 2000);
   return d;
@@ -150,18 +137,18 @@ bool tickDebris(Debris& d, uint32_t now, MsRand& rnd, bool& cloud) {
   switch (d.axis) {  // FUN_004b0820 .. FUN_004b0aa0, re-orthonormalised (FUN_00553370)
     case 0: case 1:
       add(d.dir, d.side, d.axis == 0 ? -1 : 1);
-      d.side = cross(d.up, d.dir);
-      d.dir = cross(d.side, d.up);
+      d.side = fx::cross1024(d.up, d.dir);
+      d.dir = fx::cross1024(d.side, d.up);
       break;
     case 2: case 3:
       add(d.dir, d.up, d.axis == 2 ? 1 : -1);
-      d.up = cross(d.dir, d.side);
-      d.dir = cross(d.side, d.up);
+      d.up = fx::cross1024(d.dir, d.side);
+      d.dir = fx::cross1024(d.side, d.up);
       break;
     case 4: case 5:
       add(d.up, d.side, d.axis == 5 ? 1 : -1);
-      d.side = cross(d.up, d.dir);
-      d.up = cross(d.dir, d.side);
+      d.side = fx::cross1024(d.up, d.dir);
+      d.up = fx::cross1024(d.dir, d.side);
       break;
     default: break;
   }

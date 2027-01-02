@@ -31,9 +31,9 @@ void runNetMines() {
     f1.step({near, far}, peace);
     auto h1 = f1.takeHits();
     auto g1 = f1.takeGone();
-    const bool lying = f1.mines().empty() && h1.size() == 2 && h1[0].victim == 7 && h1[0].owner == 3 && h1[0].type == 4 &&
-                       h1[0].amount == 30 && h1[0].origin == 0 && h1[1].victim == 8 && h1[1].amount == 10 &&
-                       g1.size() == 1 && g1[0].exploded;
+    const bool lying = f1.mines().empty() && h1.size() == 2 && h1[0].victim == 7 && h1[0].owner == 3 &&
+                       h1[0].kind == DamageKind::LyingMine && h1[0].amount == 30 && h1[0].origin == 0 &&
+                       h1[1].victim == 8 && h1[1].amount == 10 && g1.size() == 1 && g1[0].exploded;
     // Smart mine: tag 2 (laid by city 2) spares city 2, hits city 3 at war; peace -> nobody of a main city
     auto smartRun = [&](int tag, int city, const MineField::AtWar& w) {
       MineField f = field();
@@ -58,7 +58,8 @@ void runNetMines() {
     for (int k = 0; k < 400; ++k) f2.step({}, peace);
     f2.step({{7, f2.mines()[0].m.pos + Vec3{0, 0, 900}, 0, 0, 0, 0, 2}}, peace);
     auto h2 = f2.takeHits();
-    const bool depth = h2.size() == 1 && h2[0].type == 0x80 && h2[0].origin == 3 && h2[0].amount == 45;
+    const bool depth =
+        h2.size() == 1 && h2[0].kind == DamageKind::DepthCharge && h2[0].origin == 3 && h2[0].amount == 45;
     // chain (FUN_00549210, 5000), weapon end at 500 cm, manual ignition of the owner only
     MineField f3 = field();
     MineSim t = m;
@@ -128,32 +129,32 @@ void runNetMines() {
     const CatalogItem* mlaunch = nullptr;
     for (const auto& it : cat.items)
       if (it.keyword == "COMBAT_MINES_LAUNCHER") mlaunch = &it;
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pm;
     pm.ship.load(*vfs);
-    w.setCargo(&pm.cargo);
-    w.setPlayer(&pm);
-    w.setShip(&pm.ship);
-    w.setPose(300.5f, 300.5f, 3000, 0, 0);
+    world.setCargo(&pm.cargo);
+    world.setPlayer(&pm);
+    world.setShip(&pm.ship);
+    world.setPose(300.5f, 300.5f, 3000, 0, 0);
     bool client = mlaunch && cargo::place(pm, *mlaunch);
     weapons::applyUpgrade(pm, cat, 0, 1);  // launcher -> its loaded cartridge (manual detonation)
     weapons::select(pm, cat, 1);
-    w.setNetMines(true);
-    w.update(0.02f);
-    w.fireKey();
-    const auto laid = w.takeMinesLaid();
-    w.update(0.02f);
-    w.manualDetonate();
-    client = client && laid.size() == 1 && laid[0].kind == 0 && laid[0].manual && w.debugMineCount() == 0 &&
-             w.takeMineIgnite();
-    w.applyServerMines({{5, 3, 2, w.ownReport().pos + Vec3{0, -500, 2000}, false, false, false}});
-    const bool shown = w.serverMines().size() == 1;
-    w.serverMineGone(5, w.ownReport().pos, true);
-    client = client && shown && w.serverMines().empty();
+    world.setNetMines(true);
+    world.update(0.02f);
+    world.fireKey();
+    const auto laid = world.takeMinesLaid();
+    world.update(0.02f);
+    world.manualDetonate();
+    client = client && laid.size() == 1 && laid[0].kind == 0 && laid[0].manual && world.debugMineCount() == 0 &&
+             world.takeMineIgnite();
+    world.applyServerMines({{5, 3, 2, world.ownReport().pos + Vec3{0, -500, 2000}, false, false, false}});
+    const bool shown = world.serverMines().size() == 1;
+    world.serverMineGone(5, world.ownReport().pos, true);
+    client = client && shown && world.serverMines().empty();
     // friend test of the world (own map colours, offline rules): unchanged
-    const bool rules = w.debugMineHostile(-1, 1) && w.debugMineHostile(5, 5) && w.debugMineHostile(6, 1) &&
-                       !w.debugMineHostile(0, 3) && w.debugMineHostile(0, 5) && !w.debugMineHostile(2, 2) &&
-                       !w.debugMineHostile(2, 3) && w.debugMineHostile(2, 6);
+    const bool rules = world.debugMineHostile(-1, 1) && world.debugMineHostile(5, 5) && world.debugMineHostile(6, 1) &&
+                       !world.debugMineHostile(0, 3) && world.debugMineHostile(0, 5) && !world.debugMineHostile(2, 2) &&
+                       !world.debugMineHostile(2, 3) && world.debugMineHostile(2, 6);
     // A216: full game smart mines follow the city war table (before: always peace)
     const auto table = [](int a, int b) { return (a == 2 && b == 3) || (a == 3 && b == 2); };
     const bool fullWar = sarac::server::mineLayerAtWar(10, 2, 3, 2, table) && !sarac::server::mineLayerAtWar(10, 2, 4, 2, table) &&

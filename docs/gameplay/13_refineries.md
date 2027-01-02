@@ -91,10 +91,62 @@ Buttons: 207 exit, 211 raw materials, 210 messages (multiplayer), 214 factory, 2
   shoot in single player.
 
 ## 13.8 Transport ship
-Model `object\refinery\transpor\transp.ob`; takes a copy of the stock (the refinery is empty afterwards); route in
-phases: 1 down over H0 from +10000 (6666 ms), 2 H0 → docking point 1000 cm/s, 3 pause 5000 ms, 4 back, 5 turn (100
-units/s, 1024 = 360°) + height ground + 4500, 6 flight 1805 cm/s above the ground (obstacle heights of other cities),
-7 rise +20000, 8 turn, 9 flight at ground + 22000, 10 sink to gate height, 11 turn, 12 entry into the third gate of the
-city in 4000 ms (the gate opens 1000 ms before the end). **No credit** in single player.
+Model `object\refinery\transpor\transp.ob`; takes a copy of the stock (the refinery is empty afterwards) and flies
+it in twelve phases to the third gate of the destination city (drawing and table below; turns in units of 1024 per
+full turn). **No credit** in single player.
+
+Route points (positions in cm; directions are (x, 0, z) vectors of length 1024):
+
+```
+Top view (not to scale)
+
+   refinery                                                     destination city
+  +------------+                                  +--------------------------------------+
+  | dockPoint  |                                  |                                      |
+  |    o <-----o holdPoint                        |                                      |
+  +------------+  \                               |                                      |
+                   \ departDir     cityWaypoint   |                                      |
+                    `---------- 6 -------------> o ---------- 9 ----------> o gateStart  |
+                                                  |       approachDir       | 12         |
+                                                  |                         o gateEnd    |
+                                                  |                       [gate]         |
+                                                  +--------------------------------------+
+
+Side view (height over the ground along the route, not to scale)
+
+  22000 -                                  o============ 9 ============o
+                                           |                            \ 10
+                                         7 |                             \
+   4500 -         ,--------- 6 --------.   |                              o -- 12 --> gate
+   2000 -      1 | 5                    `--o cityWaypoint              gateStart
+                 |             (higher over other cities, up to 30000)
+   dockPoint o---o holdPoint      (2, 3, 4: to the dock, pause, back)
+```
+
+- `dockPoint`: where the ship hangs at the refinery's dock (phase 3).
+- `holdPoint`: 2000 in front of the dock along the refinery's direction `dockDir`. The ship arrives here from 10000
+  above (phase 1) and starts its departure from here.
+- `cityWaypoint`: the dock point clamped into the destination city's rectangle widened by 40000, at ground + 2000.
+  The ship flies towards its copy next to the refinery on the wrapping world (`cityWaypointWrapped`).
+- `gateStart` / `gateEnd`: the entry into the city's third gate, ending 1100 in front of the gate centre. `gateDir`
+  points into the gate.
+
+| Phase | Motion | Duration |
+|---|---|---|
+| 1 | down onto the hold point from 10000 above | 6666 ms (1500 cm/s) |
+| 2 | hold point → dock point | 2000 ms (1000 cm/s) |
+| 3 | pause at the dock | 5000 ms |
+| 4 | dock point → hold point | 2000 ms |
+| 5 | turn `dockDir` → `departDir`, climb to ground + 4500 | the longer of turn (100 units/s) and climb (1500 cm/s) |
+| 6 | hold point → city waypoint at 1805 cm/s; 4500 over the ground within 15000 of the refinery, falling to 2000 at 20000; over other cities up to 30000 | distance / 1805 cm/s |
+| 7 | climb by 20000 at the city waypoint | 13333 ms (1500 cm/s) |
+| 8 | turn `departDir` → `approachDir` | 100 units/s |
+| 9 | city waypoint → gate start at ground + 22000 | distance / 1805 cm/s |
+| 10 | down to the gate height | height / 1500 cm/s |
+| 11 | turn `approachDir` → `gateDir` | 100 units/s |
+| 12 | gate start → gate end; the gate opens 1000 ms before the end | 4000 ms |
+
+The way time reported to the server is the sum of all twelve durations.
+
 Attackable/targetable: hit points 600; destroyed → message 558 with the grid square, the cargo falls into the sea as
 salvage objects (at most 20 visible).

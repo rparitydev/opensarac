@@ -1,4 +1,5 @@
 // World (game/world.h), drawing the scene, the cabin sides and the overlays.
+#include "core/math_constants.h"
 #include "game/world.h"
 #include "game/world_internal.h"
 
@@ -205,7 +206,7 @@ void World::drawSceneObjects(bool secondary) {
   }
   if (net_) {
     const Model* nm = net_->phase < 0 ? packModel_ : netModel_;
-    const float ny = std::atan2(net_->dir.x, net_->dir.z) + (net_->phase < 0 ? 0.0f : 3.14159265f);
+    const float ny = std::atan2(net_->dir.x, net_->dir.z) + (net_->phase < 0 ? 0.0f : kPiF);
     if (nm) {
       Instance in{nm, net_->pos, std::cos(ny), std::sin(ny), -std::sin(ny), std::cos(ny)};
       in.moves = net_->phase < 0 ? packMoves_ : netMoves_;

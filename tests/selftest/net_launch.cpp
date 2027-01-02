@@ -14,17 +14,17 @@ void runNetLaunch() {
     const CatalogItem* launch = nullptr;
     for (const auto& it : cat.items) if (it.keyword == "NET_ARRAY_LAUNCHER") launch = &it;
     auto run = [&](bool online, int& school, int& points, int& fish, bool& netted, bool& drawn, std::string& msg,
-                   std::vector<int>& kinds) {
-      World w(*vfs);
+                   std::vector<AnimalNetKind>& kinds) {
+      TestWorld world(*vfs);
       Player pl;
       pl.ship.load(*vfs);
       if (launch) cargo::place(pl, *launch);
       weapons::select(pl, cat, 1);
-      w.setCargo(&pl.cargo);
-      w.setPlayer(&pl);
-      w.setShip(&pl.ship);
-      if (online) w.setNetRefineries(true);
-      const auto& d = w.animalData();
+      world.setCargo(&pl.cargo);
+      world.setPlayer(&pl);
+      world.setShip(&pl.ship);
+      if (online) world.setNetRefineries(true);
+      const auto& d = world.animalData();
       school = -1;
       for (int i = 0; i < int(d.animals().size()) && school < 0; ++i) {
         const AnimalType& ty = d.types()[size_t(d.animals()[size_t(i)].type)];
@@ -33,27 +33,31 @@ void runNetLaunch() {
       if (school < 0 || !launch) return;
       auto follow = [&]() {  // the net (5 m + 50 m ahead, north) stays on the school's centre
         Vec3 a;
-        w.animalPos(school, a);
-        w.setPose(w.worldToCellX(a.x), w.worldToCellZ(a.z - 5500), a.y - w.groundHeight(a.x, a.z - 5500), 0, 0);
+        world.animalPos(school, a);
+        world.setPose(world.worldToCellX(a.x), world.worldToCellZ(a.z - 5500),
+                      a.y - world.groundHeight(a.x, a.z - 5500), 0, 0);
       };
-      for (int k = 0; k < 10; ++k) { follow(); w.update(0.02f); }
+      for (int k = 0; k < 10; ++k) {
+        follow();
+        world.update(0.02f);
+      }
       const long p0 = pl.points;
-      w.fireKey();
+      world.fireKey();
       netted = false;
       drawn = false;
-      for (int k = 0; k < 2000 && (w.netOut() || w.nettedSchools() > 0 || k < 10); ++k) {
+      for (int k = 0; k < 2000 && (world.netOut() || world.nettedSchools() > 0 || k < 10); ++k) {
         if (!netted) follow();
-        w.update(0.02f);
-        if (!netted && w.nettedSchools() == 1) {
+        world.update(0.02f);
+        if (!netted && world.nettedSchools() == 1) {
           netted = true;
           std::vector<uint16_t> fb(640 * 480, 0);
-          w.setView(World::View::Forward);
-          w.draw(fb.data());
+          world.setView(World::View::Forward);
+          world.draw(fb.data());
           for (uint16_t c : fb) drawn = drawn || c != 0;
         }
-        for (const auto& a : w.takeAnimalNet())
-          if (a.kind == 9 || a.kind == 5) kinds.push_back(a.kind);
-        const std::string m = w.popMessage();
+        for (const auto& a : world.takeAnimalNet())
+          if (a.kind == AnimalNetKind::Net || a.kind == AnimalNetKind::Killed) kinds.push_back(a.kind);
+        const std::string m = world.popMessage();
         if (!m.empty()) msg = m;
       }
       points = int(pl.points - p0);
@@ -65,9 +69,9 @@ void runNetLaunch() {
     int school = -1, points = 0, fish = 0;
     bool netted = false, drawn = false;
     std::string msg;
-    std::vector<int> kinds;
+    std::vector<AnimalNetKind> kinds;
     run(false, school, points, fish, netted, drawn, msg, kinds);
-    World probe(*vfs);
+    TestWorld probe(*vfs);
     const int count = school >= 0 ? probe.animalData().animals()[size_t(school)].count : 0;
     const bool single = CK(school >= 0) && CK(netted) && CK(drawn) && CK(count > 0) && CK(points == 20 * count) &&
                         CK(fish >= 1) && CK(msg.find(cat.text(399)) != std::string::npos) && CK(kinds.empty()) &&
@@ -75,10 +79,11 @@ void runNetLaunch() {
     int school2 = -1, points2 = 0, fish2 = 0;
     bool netted2 = false, drawn2 = false;
     std::string msg2;
-    std::vector<int> kinds2;
+    std::vector<AnimalNetKind> kinds2;
     run(true, school2, points2, fish2, netted2, drawn2, msg2, kinds2);
-    const bool online = CK(netted2) && CK(points2 == 0) && CK(kinds2.size() == 2) && CK(!kinds2.empty() && kinds2[0] == 9) &&
-                        CK(kinds2.size() == 2 && kinds2[1] == 5);
+    const bool online = CK(netted2) && CK(points2 == 0) && CK(kinds2.size() == 2) &&
+                        CK(!kinds2.empty() && kinds2[0] == AnimalNetKind::Net) &&
+                        CK(kinds2.size() == 2 && kinds2[1] == AnimalNetKind::Killed);
     std::printf("netCatch: school %d count %d points %d fish %d\n", school, count, points, fish);
     netCatchOk = radius && single && online;
     std::printf("netCatch: %s\n", netCatchOk ? "ok" : "FAIL");
@@ -90,7 +95,7 @@ void runNetLaunch() {
   if (section({"netLauncher"})) {
     using namespace sarac::net;
     using namespace sarac::server;
-    LauncherShot ls{3, 7, 2, 9, true, {1, -2, 3}, {0, -5, 1024}};
+    LauncherShot ls{3, 7, WeaponType::HeavyTorpedo, 9, true, {1, -2, 3}, {0, -5, 1024}};
     auto lsBad = encode(ls);
     lsBad[8] = 2;  // stealth byte
     Deposit dp{1, 77, 60, {-4, 5, 6}};
@@ -108,50 +113,53 @@ void runNetLaunch() {
     for (const auto& it : cat.items) if (it.keyword == "LIGHT_TORPEDO_LAUNCHER") launch = &it;
     bool client = false;
     if (launch) {
-      World w(*vfs);
+      TestWorld world(*vfs);
       Player pl;
       pl.ship.load(*vfs);
       cargo::place(pl, *launch);
       weapons::applyUpgrade(pl, cat, 0, 4);
       weapons::select(pl, cat, 1);
-      w.setCargo(&pl.cargo);
-      w.setPlayer(&pl);
-      w.setShip(&pl.ship);
-      w.setPose(300.5f, 300.5f, 1500, 0, 0);
-      w.update(0.02f);
+      world.setCargo(&pl.cargo);
+      world.setPlayer(&pl);
+      world.setShip(&pl.ship);
+      world.setPose(300.5f, 300.5f, 1500, 0, 0);
+      world.update(0.02f);
       RemoteSubs::View v;
       v.station = 5;
       v.fresh = true;
       v.city = 5;  // a pirate: red bracket (bracket = sonar colour FUN_00526c50)
       for (int k = 0; k < 60; ++k) {  // 100 m ahead (north, yaw 0)
-        v.pos = w.subPos() + Vec3{0, 0, 10000};
-        w.setRemoteSubs({v});
-        w.update(0.02f);
+        v.pos = world.subPos() + Vec3{0, 0, 10000};
+        world.setRemoteSubs({v});
+        world.update(0.02f);
       }
-      const bool locked = w.lockedTarget() == World::kSaracTarget + 5;
+      const bool locked = world.lockedTarget() == World::kSaracTarget + 5;
       std::vector<uint16_t> fb(640 * 480, 0);
-      w.setView(World::View::Forward);
-      w.draw(fb.data());
+      world.setView(World::View::Forward);
+      world.draw(fb.data());
       int bracket = 0;
       for (uint16_t c : fb) bracket += c == 0xF800;
-      w.fireKey();
-      const auto shots = w.takeLauncherShots();
-      const bool reported = shots.size() == 1 && shots[0].target == 5 && shots[0].type == 1 && shots[0].id >= 1;
+      world.fireKey();
+      const auto shots = world.takeLauncherShots();
+      const bool reported =
+          shots.size() == 1 && shots[0].target == 5 && shots[0].type == WeaponType::LightTorpedo && shots[0].id >= 1;
       // warnings: a copy of station 8 marked before it exists (bit 1 only), station 7 aimed at us (bit 2), a stealthed
       // copy of station 9 (none)
-      World w2(*vfs);
+      TestWorld w2(*vfs);
       w2.setPose(300.5f, 300.5f, 1500, 0, 0);
       w2.update(0.02f);
       const Vec3 me = w2.subPos();
       const int quiet = w2.warningBits() & 3;
-      w2.launcherShotFrom(8, 1, 3, false, false);
-      w2.syncRemoteWeapons({World::RemoteWeapons{8, 1000, 0, {{1, 3, me + Vec3{3000, 0, 0}, {0, 0, 1}, 0, 0}}}});
+      w2.launcherShotFrom(8, WeaponType::LightTorpedo, 3, false, false);
+      w2.syncRemoteWeapons(
+          {World::RemoteWeapons{8, 1000, 0, {{WeaponType::LightTorpedo, 3, me + Vec3{3000, 0, 0}, {0, 0, 1}, 0, 0}}}});
       const int b1 = w2.warningBits() & 3;
-      w2.syncRemoteWeapons({World::RemoteWeapons{8, 2000, 0, {{1, 3, me + Vec3{3000, 0, 0}, {0, 0, 1}, 0, 0}}},
-                            World::RemoteWeapons{7, 1000, 0, {{1, 4, me + Vec3{-3000, 0, 0}, {0, 0, 1}, 0, 0}}},
-                            World::RemoteWeapons{9, 1000, 0, {{1, 5, me + Vec3{0, 0, 3000}, {0, 0, 1}, 0, 0}}}});
-      w2.launcherShotFrom(7, 1, 4, true, false);
-      w2.launcherShotFrom(9, 1, 5, true, true);
+      w2.syncRemoteWeapons(
+          {World::RemoteWeapons{8, 2000, 0, {{WeaponType::LightTorpedo, 3, me + Vec3{3000, 0, 0}, {0, 0, 1}, 0, 0}}},
+           World::RemoteWeapons{7, 1000, 0, {{WeaponType::LightTorpedo, 4, me + Vec3{-3000, 0, 0}, {0, 0, 1}, 0, 0}}},
+           World::RemoteWeapons{9, 1000, 0, {{WeaponType::LightTorpedo, 5, me + Vec3{0, 0, 3000}, {0, 0, 1}, 0, 0}}}});
+      w2.launcherShotFrom(7, WeaponType::LightTorpedo, 4, true, false);
+      w2.launcherShotFrom(9, WeaponType::LightTorpedo, 5, true, true);
       const int b2 = w2.warningBits() & 3;
       // deposits: a copy falls at the place, a repeat is ignored, "gone" removes it
       w2.applyDeposit(0, 11, 60, me + Vec3{2000, 0, 0});
@@ -216,7 +224,8 @@ void runNetLaunch() {
         pump([&] { return sess(sa).hasState && sess(sb).hasState; }, 3000);
         inv::Item gl{0, launch->id, 2, 12, -1, 0, 1 << 4, 0};
         sess(sa).items = {gl};
-        LauncherShot shot{0, sb, 1, 4, false, {st.pos[0], st.pos[1], st.pos[2] + 500}, {0, 0, 1024}};
+        const std::array<int32_t, 3> ahead{st.pos[0], st.pos[1], st.pos[2] + 500};
+        LauncherShot shot{0, sb, WeaponType::LightTorpedo, 4, false, ahead, {0, 0, 1024}};
         const int r0 = srv->refusedLauncherShots();
         A.send(encode(shot), Delivery::Reliable);
         pump([&] { return !shotsAt(1).empty(); }, 2000);
@@ -229,7 +238,7 @@ void runNetLaunch() {
         pump([&] { return srv->refusedLauncherShots() == r0 + 1; }, 2000);
         now += 2500;
         LauncherShot heavy = shot;
-        heavy.type = 2;
+        heavy.type = WeaponType::HeavyTorpedo;
         LauncherShot far = shot;
         far.pos[0] += 100000;
         LauncherShot self = shot;

@@ -246,12 +246,12 @@ bool Radio::maySend(int ch, int ownCity) {
   return cityOk && !(ch == kPirate && ownCity <= 4);
 }
 
-bool Radio::reaches(int ch, int senderCity, int receiverCity, bool knows, bool descrambler) {
+bool Radio::reaches(int ch, int senderCity, int receiverCity, bool receiverKnowsSender, bool descrambler) {
   if ((ch >= kNews0 && ch <= kNews0 + 9) || ch == kPirate) {
     if (senderCity != 0 && senderCity == receiverCity) return true;
     return descrambler;
   }
-  if (ch == 1) return knows;
+  if (ch == 1) return receiverKnowsSender;
   return true;
 }
 

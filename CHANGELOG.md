@@ -5,6 +5,32 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.5] – 2027-01-02
+
+The game and the server behave as in 1.0.4; clients and servers of 1.0.3, 1.0.4 and 1.0.5 work together (network
+protocol 56).
+
+### Added
+- Style tools for contributors: `.clang-format` close to the existing formatting, a curated `.clang-tidy`, and
+  `tools/tidy_report.py`, which measures the readability of all files or, with `--changed BASE`, checks only the lines
+  changed since `BASE`. The CI runs that check on every pull request; in 1.0.5 its findings are warnings, from 1.0.6
+  they fail the run (`CONTRIBUTING.md`, "Style").
+
+### Changed
+- Code readability (no change in behaviour; every step checked against the full self test output):
+  - Names say what a value means, with its unit, in the server's message handlers, the network protocol, the online
+    session, the transport ships and the network tests; header and definition use the same parameter names.
+  - Types instead of number codes: weapon types, damage kinds, animal events and transport messages are `enum class`
+    types (the values on the wire stay the same).
+  - Shared definitions instead of copies: the 20-ms tick (`game/tick.h`), the π constants (`core/math_constants.h`),
+    the fixed-point helpers for normalising and cross products (`core/fixmath.h`, with a bit-exact test), and named
+    option structures instead of rows of loose numbers and flags.
+  - Long functions split into named steps: no function is longer than 300 lines any more (before: 9), among them the
+    online session's frame, the 20-ms step of the world, the front end, the application's event loop and frame, the
+    sonar display and the world's construction.
+  - The self test's hooks into the world live in the self test (`TestWorld`, `tests/selftest/test_world.h`) instead of
+    `game/world.h`; the long network tests are split into named scenarios with a given / when / then comment.
+
 ## [1.0.4] – 2026-12-29
 
 ### Fixed

@@ -126,11 +126,11 @@ void MineField::triggerNear(const Vec3& p, float r) {
 void MineField::explode(size_t i, const std::vector<Ship>& ships) {
   const Entry e = mines_[i];
   mines_.erase(mines_.begin() + long(i));
-  const int type = mineDamageType(e.m);
+  const DamageKind kind = mineDamageType(e.m);
   for (const Ship& s : ships) {
     const Vec3 d = s.pos - e.m.pos;
     const int dmg = mineBlast(e.m.damage, std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z));
-    if (dmg > 0) hits_.push_back({s.station, e.owner, type, e.m.fixed ? 0 : 3, std::min(dmg, 255)});
+    if (dmg > 0) hits_.push_back({s.station, e.owner, kind, e.m.fixed ? 0 : 3, std::min(dmg, 255)});
   }
   for (Entry& o : mines_) {  // the blast picture reaches 400 ms -> lying mines within 5000 cm (World: chainAt)
     const Vec3 d = o.m.pos - e.m.pos;

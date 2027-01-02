@@ -26,7 +26,7 @@ struct WeaponTolerance {
 struct WeaponLimits { int maxSpeed = 0, range = 0; bool guided = false, harpoon = false, net = false; };
 
 struct WeaponTrack {
-  uint8_t type = 0;
+  WeaponType type = WeaponType::None;
   std::array<int32_t, 3> pos{};
   float dir[3] = {0, 0, 1};
   int speed = 0;
@@ -39,7 +39,7 @@ struct WeaponTrack {
 // the launch values of an entry from the inventory of the station (weapons::baseShot of the cartridge type, upgrade 2
 // of any installed launcher of it = range / max speed, upgrade 4 = guided); a type 1 started by a tower the server
 // fired (TowerFire): the tower's best values (FUN_00515a70: bit 4 -> 9000 / 40000, bit 0x10 guided)
-WeaponLimits weaponLimitsOf(const inv::Items& items, const Catalog& cat, uint8_t type, bool tower);
+WeaponLimits weaponLimitsOf(const inv::Items& items, const Catalog& cat, WeaponType type, bool tower);
 // the unit direction of an entry (packed yaw / pitch)
 void entryDir(const net::WeaponEntry& e, float out[3]);
 // a new entry: near the SARAC (sub = its reported place, radius of its class); nullopt-like false = impossible

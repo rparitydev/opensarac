@@ -19,8 +19,8 @@ struct DockRun {
   std::array<int, 3> pos{}, dpos{}, dir{}, up{}, ddir{};
 
   // FUN_00420630 (param_4 = player position): the integer frame of the pose and the steps towards `to` (set before):
-  // dpos = (to - pos) * 20 / 2500, ddir = -(dir + n) * 20 / 2500 (integers, towards zero); n = the gate normal
-  // (* 1024) or, without a gate, minus the forward row
+  // dpos = (to - pos) * 20 / 2500, ddir = -(dir + n) * 20 / 2500 (tick / glide duration; integers, towards zero);
+  // n = the gate normal (* 1024) or, without a gate, minus the forward row
   void plan(const Vec3& subPos, float yaw, float pitch, float roll, const Vec3* gateNormal);
   void advance(double elapsedMs);  // the steps up to elapsed / 20 ticks since the start
   // angles of the integer frame (forward dir, up): yaw = atan2(f.x, f.z), pitch = asin(f.y), roll from up

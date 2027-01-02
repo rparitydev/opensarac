@@ -14,12 +14,14 @@ void runNetAnimals() {
     k0.dir[2] = 1024; k0.up[1] = 1024; k0.shredded = true;
     AnimalSquareInfo q0;
     q0.first = 30; q0.time = 1234; q0.ages[3] = 17;
-    auto badKind = encode(AnimalAttack{1, 2, 3, 4});
+    auto badKind = encode(AnimalAttack{AnimalAttackKind::Granted, 2, 3, 4});
     badKind[2] = 6;
-    const bool codec = CK(decodeAnimalAttack(encode(AnimalAttack{4, 12, 3, -5})).value_or(AnimalAttack{}) == AnimalAttack{4, 12, 3, -5}) &&
+    const AnimalAttack secondary{AnimalAttackKind::Secondary, 12, 3, -5};
+    const AnimalEvent flee{AnimalEventKind::Flee, 9, 1, 0, 55};
+    const bool codec = CK(decodeAnimalAttack(encode(secondary)).value_or(AnimalAttack{}) == secondary) &&
                        CK(!decodeAnimalAttack(badKind)) &&
                        CK(decodeAnimalKilled(encode(k0)).value_or(AnimalKilled{}) == k0) &&
-                       CK(decodeAnimalEvent(encode(AnimalEvent{2, 9, 1, 0, 55})).value_or(AnimalEvent{}).time == 55) &&
+                       CK(decodeAnimalEvent(encode(flee)).value_or(AnimalEvent{}).time == 55) &&
                        CK(decodeAnimalSquare(encode(AnimalSquare{60})).value_or(AnimalSquare{}).first == 60) &&
                        CK(decodeAnimalSquareInfo(encode(q0)).value_or(AnimalSquareInfo{}) == q0);
     // the board
@@ -49,7 +51,7 @@ void runNetAnimals() {
     bool client = false;
     int target = -1;
     {
-      World w(*vfs);
+      TestWorld world(*vfs);
       Player pl;
       pl.ship.load(*vfs);
       {  // with oxygen and power (else the SARAC suffocates and the attack ends without the collision)
@@ -60,12 +62,12 @@ void runNetAnimals() {
             if (const int sl = pl.ship.freeTankSlot(tk.kind); sl >= 0) pl.ship.installTank(sl, tk);
           }
       }
-      w.setPlayer(&pl);
-      w.setShip(&pl.ship);
-      w.setNetRefineries(true);
-      w.setNetDepth(true);
-      w.setOwnStation(3);
-      const auto& d = w.animalData();
+      world.setPlayer(&pl);
+      world.setShip(&pl.ship);
+      world.setNetRefineries(true);
+      world.setNetDepth(true);
+      world.setOwnStation(3);
+      const auto& d = world.animalData();
       int simple = -1, group = -1;
       for (int i = 0; i < int(d.animals().size()); ++i) {
         const AnimalType& ty = d.types()[size_t(d.animals()[size_t(i)].type)];
@@ -75,25 +77,30 @@ void runNetAnimals() {
       }
       if (target >= 0 && simple >= 0 && group >= 0) {
         Vec3 a;
-        w.animalPos(target, a);
-        w.setPose(w.worldToCellX(a.x), w.worldToCellZ(a.z - 10000), a.y - w.groundHeight(a.x, a.z - 10000), 0, 0);
+        world.animalPos(target, a);
+        world.setPose(world.worldToCellX(a.x), world.worldToCellZ(a.z - 10000),
+                      a.y - world.groundHeight(a.x, a.z - 10000), 0, 0);
         std::vector<World::AnimalNet> out;
         int ticks = 0;
-        while (ticks < 500 && w.animalState(target) != 6) {
-          w.update(0.02f);
+        while (ticks < 500 && world.animalState(target) != 6) {
+          world.update(0.02f);
           ++ticks;
-          for (auto& n : w.takeAnimalNet()) out.push_back(n);
+          for (auto& n : world.takeAnimalNet()) out.push_back(n);
         }
-        auto has = [&](int kind, int animal) {
-          return std::any_of(out.begin(), out.end(), [&](const World::AnimalNet& n) { return n.kind == kind && n.animal == animal; });
+        auto has = [&](AnimalNetKind kind, int animal) {
+          return std::any_of(out.begin(), out.end(), [&](const World::AnimalNet& message) {
+            return message.kind == kind && message.animal == animal;
+          });
         };
-        const bool asked = w.animalState(target) == 6 && has(0, target) &&
-                           std::any_of(out.begin(), out.end(), [](const World::AnimalNet& n) { return n.kind == 8; });
-        for (int k = 0; k < 20; ++k) w.update(0.02f);
-        const bool waits = w.animalState(target) == 6;  // no attack before the answer
+        const bool asked = world.animalState(target) == 6 && has(AnimalNetKind::AttackAsk, target) &&
+                           std::any_of(out.begin(), out.end(), [](const World::AnimalNet& message) {
+                             return message.kind == AnimalNetKind::SquareAsk;
+                           });
+        for (int k = 0; k < 20; ++k) world.update(0.02f);
+        const bool waits = world.animalState(target) == 6;  // no attack before the answer
         // granted: the chase on the own player; the contact ends it -> 0x14
-        w.applyAnimalAttack(1, target, 3, 0);
-        const bool chase = w.animalState(target) == 1 && d.animals()[size_t(target)].target == 0;
+        world.applyAnimalAttack(AnimalAttackKind::Granted, target, 3, 0);
+        const bool chase = world.animalState(target) == 1 && d.animals()[size_t(target)].target == 0;
         auto shipDamage = [&] {
           long long sum = 0;
           for (int k = 0; k < int(pl.ship.slots().size()); ++k)
@@ -102,49 +109,52 @@ void runNetAnimals() {
         };
         const long long dmg0 = shipDamage();
         out.clear();
-        for (ticks = 0; ticks < 3000 && w.animalState(target) == 1; ++ticks) {
-          w.update(0.02f);
-          for (auto& n : w.takeAnimalNet()) out.push_back(n);
+        for (ticks = 0; ticks < 3000 && world.animalState(target) == 1; ++ticks) {
+          world.update(0.02f);
+          for (auto& n : world.takeAnimalNet()) out.push_back(n);
         }
         // A283: the end marks the collision; online the damage is the server's (none of its own)
-        const bool ended = CK(w.animalState(target) != 1) && CK(has(3, target)) &&
-                           std::any_of(out.begin(), out.end(), [&](const World::AnimalNet& n) {
-                             return n.kind == 3 && n.animal == target && n.value == 1;
-                           }) &&
-                           CK(shipDamage() == dmg0);
+        const bool ended =
+            CK(world.animalState(target) != 1) && CK(has(AnimalNetKind::AttackEnded, target)) &&
+            std::any_of(out.begin(), out.end(),
+                        [&](const World::AnimalNet& n) {
+                          return n.kind == AnimalNetKind::AttackEnded && n.animal == target && n.value == 1;
+                        }) &&
+            CK(shipDamage() == dmg0);
         // a foreign attack (station 7) and its end: no own 0x14
         RemoteSubs::View rv;
         rv.station = 7;
-        w.animalPos(target, rv.pos);
+        world.animalPos(target, rv.pos);
         rv.pos.x += 3000;
-        w.setRemoteSubs({rv});
-        w.applyAnimalAttack(1, target, 7, 0);
-        const bool foreign = w.animalState(target) == 1 && d.animals()[size_t(target)].target == 7;
-        (void)w.takeAnimalNet();
-        w.applyAnimalAttack(3, target, 5, 0);  // another station cannot end it
-        const bool kept = w.animalState(target) == 1;
-        w.applyAnimalAttack(3, target, 7, 0);
-        const bool foreignEnd = w.animalState(target) != 1 && w.takeAnimalNet().empty();
+        world.setRemoteSubs({rv});
+        world.applyAnimalAttack(AnimalAttackKind::Granted, target, 7, 0);
+        const bool foreign = world.animalState(target) == 1 && d.animals()[size_t(target)].target == 7;
+        (void)world.takeAnimalNet();
+        world.applyAnimalAttack(AnimalAttackKind::Ended, target, 5, 0);  // another station cannot end it
+        const bool kept = world.animalState(target) == 1;
+        world.applyAnimalAttack(AnimalAttackKind::Ended, target, 7, 0);
+        const bool foreignEnd = world.animalState(target) != 1 && world.takeAnimalNet().empty();
         // refused: state 0 and +0x9E
-        w.applyAnimalAttack(2, target, 3, 0);
-        const bool refused = w.animalState(target) == 0 && d.animals()[size_t(target)].noAttack;
+        world.applyAnimalAttack(AnimalAttackKind::Refused, target, 3, 0);
+        const bool refused = world.animalState(target) == 0 && d.animals()[size_t(target)].noAttack;
         // kill / flee / square from the server
-        w.applyAnimalEvent(2, simple, 7, 0, 0);
-        const bool flee = w.animalState(simple) == 8;
+        world.applyAnimalEvent(AnimalEventKind::Flee, simple, 7, 0, 0);
+        const bool flee = world.animalState(simple) == 8;
         // FUN_004a50a0: only with station 7's net copy (0x4E2B) - none: nothing
-        w.applyAnimalEvent(1, group, 7, 0, 0);
-        const bool noCopy = w.animalState(group) != 7;
+        world.applyAnimalEvent(AnimalEventKind::Net, group, 7, 0, 0);
+        const bool noCopy = world.animalState(group) != 7;
         Vec3 gp;
-        w.animalPos(group, gp);
-        w.syncRemoteWeapons({World::RemoteWeapons{7, 5000, 0, {{0x0F, 9, gp, {0, 0, 1}, 0, 0}}}});
-        w.applyAnimalEvent(1, group, 7, 0, 0);
+        world.animalPos(group, gp);
+        world.syncRemoteWeapons({World::RemoteWeapons{7, 5000, 0, {{WeaponType::Net, 9, gp, {0, 0, 1}, 0, 0}}}});
+        world.applyAnimalEvent(AnimalEventKind::Net, group, 7, 0, 0);
         // FUN_00405810: the members' real places relative to the copy, cut to its radius (600)
-        const auto nl = w.debugNetted(group);
-        const bool caught = CK(noCopy) && w.animalState(group) == 7 && !nl.empty() &&
-                            std::all_of(nl.begin(), nl.end(), [](const auto& l) { return std::hypot(l[0], l[1]) <= 600.5f; });
-        w.applyAnimalKilled(simple, false, 0);
+        const auto nl = world.debugNetted(group);
+        const bool caught =
+            CK(noCopy) && world.animalState(group) == 7 && !nl.empty() &&
+            std::all_of(nl.begin(), nl.end(), [](const auto& l) { return std::hypot(l[0], l[1]) <= 600.5f; });
+        world.applyAnimalKilled(simple, false, 0);
         const uint16_t ages[2] = {30, 0};
-        w.applyAnimalSquare(group, ages, 2);
+        world.applyAnimalSquare(group, ages, 2);
         const bool dead = d.animals()[size_t(simple)].dead && d.animals()[size_t(group)].dead &&
                           (size_t(group + 1) >= d.animals().size() || !d.animals()[size_t(group + 1)].dead);
         client = CK(asked) && CK(waits) && CK(chase) && CK(ended) && CK(foreign) && CK(kept) && CK(foreignEnd) &&
@@ -224,7 +234,7 @@ void runNetAnimals() {
         const int r0 = srv->refusedAnimals();
         const uint16_t id = uint16_t(target);
         // A283: an ask carries the animal's pose near the asker (30 m away here)
-        auto ask = [&](uint8_t kind, uint16_t station, int64_t time) {
+        auto ask = [&](AnimalAttackKind kind, uint16_t station, int64_t time) {
           AnimalAttack m{kind, id, station, time};
           m.pos[0] = st.pos[0] + 3000;
           m.pos[1] = st.pos[1];
@@ -234,35 +244,35 @@ void runNetAnimals() {
         };
         // forged: Bob asks in Ada's name -> refused (0x22 to him)
         size_t mb = inbox[1].size();
-        B.send(ask(0, sa, 0), Delivery::Reliable);
+        B.send(ask(AnimalAttackKind::Ask, sa, 0), Delivery::Reliable);
         pump([&] { return !attacks(1, mb).empty(); }, 2000);
-        const bool forged = attacks(1, mb).size() == 1 && attacks(1, mb)[0].kind == 2 && srv->refusedAnimals() == r0 + 1 &&
-                            srv->animals().at(target).station == 0;
+        const bool forged = attacks(1, mb).size() == 1 && attacks(1, mb)[0].kind == AnimalAttackKind::Refused &&
+                            srv->refusedAnimals() == r0 + 1 && srv->animals().at(target).station == 0;
         // granted to both
         size_t ma = inbox[0].size();
         mb = inbox[1].size();
-        B.send(ask(0, sb, 0), Delivery::Reliable);
+        B.send(ask(AnimalAttackKind::Ask, sb, 0), Delivery::Reliable);
         pump([&] { return !attacks(0, ma).empty() && !attacks(1, mb).empty(); }, 2000);
-        const bool granted = !attacks(0, ma).empty() && attacks(0, ma)[0].kind == 1 && attacks(0, ma)[0].station == sb &&
-                             srv->animals().at(target).station == sb;
+        const bool granted = !attacks(0, ma).empty() && attacks(0, ma)[0].kind == AnimalAttackKind::Granted &&
+                             attacks(0, ma)[0].station == sb && srv->animals().at(target).station == sb;
         // busy for Ada (no refusal count); Ada cannot end it; a secondary attack from the future is refused
         ma = inbox[0].size();
-        A.send(ask(0, sa, 0), Delivery::Reliable);
-        A.send(encode(AnimalAttack{3, id, sa, 0}), Delivery::Reliable);
-        B.send(ask(4, sb, now + 100000), Delivery::Reliable);
+        A.send(ask(AnimalAttackKind::Ask, sa, 0), Delivery::Reliable);
+        A.send(encode(AnimalAttack{AnimalAttackKind::Ended, id, sa, 0}), Delivery::Reliable);
+        B.send(ask(AnimalAttackKind::Secondary, sb, now + 100000), Delivery::Reliable);
         pump([&] { return !attacks(0, ma).empty() && srv->refusedAnimals() == r0 + 3; }, 2000);
-        const bool busy = !attacks(0, ma).empty() && attacks(0, ma)[0].kind == 2 && srv->refusedAnimals() == r0 + 3 &&
-                          srv->animals().at(target).station == sb;
+        const bool busy = !attacks(0, ma).empty() && attacks(0, ma)[0].kind == AnimalAttackKind::Refused &&
+                          srv->refusedAnimals() == r0 + 3 && srv->animals().at(target).station == sb;
         // secondary (to all), then the end by Bob
         ma = inbox[0].size();
-        B.send(ask(4, sb, now - 1000), Delivery::Reliable);
+        B.send(ask(AnimalAttackKind::Secondary, sb, now - 1000), Delivery::Reliable);
         pump([&] { return !attacks(0, ma).empty(); }, 2000);
         bob.lastShotMs = now;  // the end with a reason the server sees (an own shot during the attack)
-        B.send(encode(AnimalAttack{3, id, sb, 0}), Delivery::Reliable);
+        B.send(encode(AnimalAttack{AnimalAttackKind::Ended, id, sb, 0}), Delivery::Reliable);
         pump([&] { return attacks(0, ma).size() >= 2; }, 2000);
         const auto am = attacks(0, ma);
-        const bool second = CK(am.size() == 2) && CK(am[0].kind == 4) && CK(am[1].kind == 3) &&
-                            CK(srv->animals().at(target).station == 0);
+        const bool second = CK(am.size() == 2) && CK(am[0].kind == AnimalAttackKind::Secondary) &&
+                            CK(am[1].kind == AnimalAttackKind::Ended) && CK(srv->animals().at(target).station == 0);
         // kills: no shot -> refused; with a shot -> to all with points; again -> refused; a school -> refused
         AnimalKilled kk;
         kk.animal = id;
@@ -300,18 +310,20 @@ void runNetAnimals() {
         bool events = true;
         if (simple >= 0 && group >= 0) {
           ma = inbox[0].size();
-          B.send(encode(AnimalEvent{0, uint16_t(simple), sb, 4, 0}), Delivery::Reliable);
-          B.send(encode(AnimalEvent{1, uint16_t(group), sb, 0, 0}), Delivery::Reliable);
-          B.send(encode(AnimalEvent{2, id, sb, 0, 0}), Delivery::Reliable);           // dead (and an attacker)
-          B.send(encode(AnimalEvent{1, uint16_t(simple), sb, 0, 0}), Delivery::Reliable);  // no school
-          B.send(encode(AnimalEvent{0, uint16_t(simple), sa, 0, 0}), Delivery::Reliable);  // forged station
-          B.send(encode(AnimalEvent{0, uint16_t(simple), sb, 60000, 0}), Delivery::Reliable);  // A322: no such point
+          const uint16_t simpleId = uint16_t(simple);
+          B.send(encode(AnimalEvent{AnimalEventKind::Bleed, simpleId, sb, 4, 0}), Delivery::Reliable);
+          B.send(encode(AnimalEvent{AnimalEventKind::Net, uint16_t(group), sb, 0, 0}), Delivery::Reliable);
+          B.send(encode(AnimalEvent{AnimalEventKind::Flee, id, sb, 0, 0}), Delivery::Reliable);  // dead, an attacker
+          B.send(encode(AnimalEvent{AnimalEventKind::Net, simpleId, sb, 0, 0}), Delivery::Reliable);  // no school
+          B.send(encode(AnimalEvent{AnimalEventKind::Bleed, simpleId, sa, 0, 0}), Delivery::Reliable);  // forged
+          B.send(encode(AnimalEvent{AnimalEventKind::Bleed, simpleId, sb, 60000, 0}),  // A322: no such point
+                 Delivery::Reliable);
           // A268: the school in the net only with Bob's net out (stepInfo 0x0F): refused first
           pump([&] { return count(0, ma, MsgType::AnimalEvent) == 1 && srv->refusedAnimals() == r1 + 5; }, 2000);
           events = CK(count(0, ma, MsgType::AnimalEvent) == 1) && CK(srv->refusedAnimals() == r1 + 5);
           SubState bn = bob.state;
           bn.netTime = 0;
-          bn.weapons = {{0x0F, 7, {bn.pos[0], bn.pos[1], bn.pos[2]}, 0, 0, 0, 0}};
+          bn.weapons = {{WeaponType::Net, 7, {bn.pos[0], bn.pos[1], bn.pos[2]}, 0, 0, 0, 0}};
           for (const CatalogItem& it : cat.items)  // the net entry needs an installed net launcher
             if (it.launcher && it.ammoType == 14) {
               bob.items.push_back(inv::Item{0, it.id, 2, -1, -1, 0, 0, 0});
@@ -320,8 +332,8 @@ void runNetAnimals() {
           B.setOwnState(bn);
           pump([&] { return !bob.state.weapons.empty(); }, 2000);
           ma = inbox[0].size();
-          B.send(encode(AnimalEvent{1, uint16_t(group), sb, 0, 0}), Delivery::Reliable);
-          B.send(encode(AnimalEvent{1, uint16_t(group), sb, 0, 0}), Delivery::Reliable);  // once
+          B.send(encode(AnimalEvent{AnimalEventKind::Net, uint16_t(group), sb, 0, 0}), Delivery::Reliable);
+          B.send(encode(AnimalEvent{AnimalEventKind::Net, uint16_t(group), sb, 0, 0}), Delivery::Reliable);  // once
           pump([&] { return count(0, ma, MsgType::AnimalEvent) == 1 && srv->refusedAnimals() == r1 + 6; }, 2000);
           const bool netted = CK(count(0, ma, MsgType::AnimalEvent) == 1) && CK(bob.netted.count(group) == 1);
           // caught: the school dies on the server, its count x TrupIndex is granted to Bob

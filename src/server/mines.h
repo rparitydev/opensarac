@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "game/damage_kind.h"
 #include "game/mine_sim.h"
 
 namespace sarac {
@@ -51,7 +52,11 @@ public:
     int shipClass = 0;
     int city = 0;
   };
-  struct Hit { uint16_t victim = 0, owner = 0; int type = 4, origin = 0, amount = 0; };
+  struct Hit {
+    uint16_t victim = 0, owner = 0;
+    DamageKind kind = DamageKind::LyingMine;
+    int origin = 0, amount = 0;
+  };
   struct Gone { uint32_t id = 0; Vec3 pos; bool exploded = true; int damage = 0; };  // damage: of the blast
   struct Entry {
     uint32_t id = 0;

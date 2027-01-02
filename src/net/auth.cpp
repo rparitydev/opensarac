@@ -54,10 +54,10 @@ Key sign(const Key& key, const Exchange& x) {
 
 }  // namespace
 
-bool validPassword(std::string_view p) {
-  if (p.size() > kMaxPasswordBytes) return false;
+bool validPassword(std::string_view password) {
+  if (password.size() > kMaxPasswordBytes) return false;
   size_t chars = 0;
-  for (char ch : p) {
+  for (char ch : password) {
     const auto c = static_cast<unsigned char>(ch);
     if (c < 0x20 || c == 0x7F) return false;
     if ((c & 0xC0) != 0x80) ++chars;

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include "game/sub.h"
+#include "game/tick.h"
 
 namespace sarac {
 
@@ -54,11 +55,11 @@ void WeaponCopies::sync(const std::vector<RemoteWeapons>& reports) {
         w.type = s.type;
         w.id = s.id;
         // FUN_00534fa0: torpedo.ob (1, 0x13), heavy.ob (2), harpoon.ob (3), packnet.ob (0x0E), net.ob (0x0F)
-        w.model = hooks_.model(s.type == 2 ? "object\\weapon\\heavtorp\\heavy.ob"
-                        : s.type == 3 ? "object\\weapon\\harpoon\\harpoon.ob"
-                        : s.type == 0x0E ? "object\\weapon\\net\\packnet.ob"
-                        : s.type == 0x0F ? "object\\weapon\\net\\net.ob"
-                                         : "object\\weapon\\torpedo\\torpedo.ob");
+        w.model = hooks_.model(s.type == WeaponType::HeavyTorpedo ? "object\\weapon\\heavtorp\\heavy.ob"
+                               : s.type == WeaponType::Harpoon    ? "object\\weapon\\harpoon\\harpoon.ob"
+                               : s.type == WeaponType::NetPackage ? "object\\weapon\\net\\packnet.ob"
+                               : s.type == WeaponType::Net        ? "object\\weapon\\net\\net.ob"
+                                                                  : "object\\weapon\\torpedo\\torpedo.ob");
         for (const LaunchMark& lm : marks)
           if (lm.station == w.station && lm.type == w.type && lm.id == w.id) {
             w.launched = true;
@@ -67,7 +68,7 @@ void WeaponCopies::sync(const std::vector<RemoteWeapons>& reports) {
           }
         // A215: the package copy FUN_0052a0e0 starts with +0x154 = 0 (FUN_00525b40) and +0x158 = 2000;
         // FUN_004a28a0 never sets its speed, so the reported values do not reach it
-        if (w.type == 0x0E) {
+        if (w.type == WeaponType::NetPackage) {
           w.speed = 0;
           w.maxSpeed = kPackageMaxSpeed;
         }
@@ -77,14 +78,14 @@ void WeaponCopies::sync(const std::vector<RemoteWeapons>& reports) {
       c->pos = s.pos;
       c->dir = s.dir;
       c->roll = s.roll;  // the side row +0x98 of the entry (FUN_004a28a0)
-      if (c->type != 0x0E) {
+      if (c->type != WeaponType::NetPackage) {
         c->speed = s.speed;
         c->maxSpeed = s.maxSpeed;
       }
       c->hidden = false;
       c->seenMs = ctx_.clockMs;
       bool alive = true;
-      for (int ms = std::min(r.ageMs, 3000); alive && ms >= 20; ms -= 20) alive = tick(*c);
+      for (int ms = std::min(r.ageMs, 3000); alive && ms >= kTickMs; ms -= kTickMs) alive = tick(*c);
       if (!alive) list.erase(c);
     }
     // entry 0xFF (FUN_004a28a0 at 0x4a2a28): the copy of the owner's kingpin found (FUN_00533b60(0x4E29)) or made
@@ -114,7 +115,7 @@ void WeaponCopies::sync(const std::vector<RemoteWeapons>& reports) {
       kc->side[i] = ks.side[i];
     }
     crossNormalized(kc->fwd, kc->side, kc->up);
-    for (int ms = std::min(r.ageMs, 3000); ms >= 20; ms -= 20) kingpinTick(*kc);
+    for (int ms = std::min(r.ageMs, 3000); ms >= kTickMs; ms -= kTickMs) kingpinTick(*kc);
     hooks_.placeKingpin(*kc);
   }
 }
@@ -134,7 +135,7 @@ void WeaponCopies::kingpinTick(KingpinCopy& k) {
   const int v = k.speed;
   if (v > 0 && v < 1000) k.speed = std::min(1000, v + 5);
   else if (v < 0 && v > -1000) k.speed = std::max(-1000, v - 5);
-  k.dist += ((k.speed + v) / 2) * 20 / 1000;
+  k.dist += perTick(((k.speed + v) / 2));
 }
 
 // FUN_0052a550 (20 ms, asm checked with the decompile): without the owner's proxy (DAT_00641808[station - 1]) nothing;
@@ -162,16 +163,16 @@ void WeaponCopies::netPhase(WeaponCopy& c) const {
         c.netT = 0;
         c.netPhase = 1;
       } else {
-        c.netT += 20;
+        c.netT += kTickMs;
       }
       break;
     case 1:
-      c.netT += 20;
+      c.netT += kTickMs;
       if (c.netT > 4000) c.netPhase = 2;
       break;
     case 2:
       if (c.netSpeed < 1000) c.netSpeed += 40;  // +0x158 = 1000 (FUN_0052a4a0)
-      c.netDist += -c.netSpeed * 20 / 1000;
+      c.netDist += perTick(-c.netSpeed);
       if (c.netDist < 301) {
         c.netDist = 300;
         c.netT = 0;
@@ -180,7 +181,7 @@ void WeaponCopies::netPhase(WeaponCopy& c) const {
       break;
     case 3:
       if (c.netT == 3500) c.netPhase = 4;
-      c.netT += 20;
+      c.netT += kTickMs;
       break;
     default:
       break;
@@ -198,13 +199,13 @@ void WeaponCopies::netPhase(WeaponCopy& c) const {
 // +0x22C += speed * 20 / 1000 and its place = the owner's front point (pos + forward * 500 >> 10 - up * 100 >> 10) +
 // its direction * +0x22C >> 10 - every tick overwrites the reported place (FUN_004a28a0 sets only +0x74 / the rows).
 bool WeaponCopies::tick(WeaponCopy& c) {
-  if (c.type == 0x0E) {
+  if (c.type == WeaponType::NetPackage) {
     const RemoteSubs::View* o = nullptr;
     for (const RemoteSubs::View& v : ctx_.remote)
       if (v.station == c.station) o = &v;
     if (!o) return false;
     if (c.speed < c.maxSpeed) c.speed += 40;
-    c.pkgDist += c.speed * 20 / 1000;
+    c.pkgDist += perTick(c.speed);
     int sd[3], up[3], fw[3];
     subAxesRad(o->yaw, o->pitch, o->roll, sd, up, fw);
     const int d[3] = {int(std::lround(c.dir.x * 1024)), int(std::lround(c.dir.y * 1024)),
@@ -216,15 +217,15 @@ bool WeaponCopies::tick(WeaponCopy& c) {
     c.pos = {q[0], q[1], q[2]};
     return true;
   }
-  if (c.type == 0x0F) netPhase(c);
+  if (c.type == WeaponType::Net) netPhase(c);
   int v = c.speed;
   if (c.speed < c.maxSpeed) {
-    c.speed = std::min(c.maxSpeed, c.speed + (c.type == 3 ? 40 : 10));
+    c.speed = std::min(c.maxSpeed, c.speed + (c.type == WeaponType::Harpoon ? 40 : 10));
     v = (c.speed + v) / 2;
   }
-  c.pos = c.pos + c.dir * float(v * 20 / 1000);
+  c.pos = c.pos + c.dir * float(perTick(v));
   if (!c.hidden && hooks_.touches(c)) c.hidden = true;
-  if ((c.type == 1 || c.type == 2 || c.type == 0x13) && (c.bubbleMs += 20) > 99) {
+  if (isTorpedo(c.type) && (c.bubbleMs += kTickMs) > 99) {
     if (!c.hidden) {
       const int back = (c.model ? c.model->ob.minZ : 0) - 100;
       const int d[3] = {int(std::lround(c.dir.x * 1024)), int(std::lround(c.dir.y * 1024)),
@@ -242,18 +243,18 @@ bool WeaponCopies::tick(WeaponCopy& c) {
 // FUN_00529840 with +0x146 = 0 (0x0F FUN_004a3290 or the owner's 0x01 FUN_004a33c0): expl.bi, blexpl.bi for the shock
 // torpedo (+0x230); harpoon, package and net copies end without one
 void WeaponCopies::explode(const WeaponCopy& c, const Vec3& at) {
-  if (c.type == 1 || c.type == 2 || c.type == 0x13) {
-    hooks_.explosion(c.type, at);  // blexpl.bi for 0x13, else expl.bi
+  if (isTorpedo(c.type)) {
+    hooks_.explosion(c.type, at);  // blexpl.bi for the shock torpedo, else expl.bi
     ++explosions;
   }
 }
 
-uint8_t WeaponCopies::launcherNetType(int ammoType) {
+WeaponType WeaponCopies::launcherNetType(int ammoType) {
   switch (ammoType) {
-    case 2: return 0x13;
-    case 4: return 2;
-    case 6: return 3;
-    default: return 1;
+    case 2: return WeaponType::ShockTorpedo;
+    case 4: return WeaponType::HeavyTorpedo;
+    case 6: return WeaponType::Harpoon;
+    default: return WeaponType::LightTorpedo;
   }
 }
 
@@ -272,7 +273,7 @@ void WeaponCopies::update() {
 // vtable 0x595564 +0x14 FUN_00529de0 holds it at the shooter's proxy for DAT_005dadd0 = 1000 ms (+0x24C), then
 // FUN_00529840 runs it straight on (+10 per tick up to +0x158, FUN_004b07d0) - new places only from the shooter's
 // stepInfo entries, as weaponCopyTick. Own: the copy itself comes from SubState.weapons; a mark waits up to 3000 ms.
-void WeaponCopies::launcherShotFrom(uint16_t station, uint8_t type, uint8_t id, bool atMe, bool stealth) {
+void WeaponCopies::launcherShotFrom(uint16_t station, WeaponType type, uint8_t id, bool atMe, bool stealth) {
   std::erase_if(marks, [&](const LaunchMark& m) { return ctx_.clockMs - m.ms > 3000.0; });
   bool found = false;
   for (WeaponCopy& c : list)
@@ -288,7 +289,7 @@ void WeaponCopies::launcherShotFrom(uint16_t station, uint8_t type, uint8_t id, 
 // only the torpedo copies (FUN_00529840: +0x146 = 0 -> FUN_00549140(this, 1), explosion) explode; harpoon
 // (FUN_00528e70), package (FUN_0052a140) and net copies end silently (return 0). The mines near the end point are the
 // server's (A216): it triggers them once when it accepts the end.
-void WeaponCopies::ended(uint16_t station, uint8_t type, uint8_t id, const Vec3& pos) {
+void WeaponCopies::ended(uint16_t station, WeaponType type, uint8_t id, const Vec3& pos) {
   std::erase_if(list, [&](const WeaponCopy& c) { return c.station == station && c.type == type && c.id == id; });
   WeaponCopy c;
   c.type = type;

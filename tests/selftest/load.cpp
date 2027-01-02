@@ -50,15 +50,15 @@ void runLoad() {
       ss.pos[0] = ss.pos[2] = kWorldSize / 2;
       ss.pos[1] = 50000;
       ss.flags = SubState::kKnownFlags;
-      ss.weapons.push_back({1, 1, {ss.pos[0], ss.pos[1], ss.pos[2]}, 0, 0, 100, 6000});
-      ss.weapons.push_back({0x0F, 2, {ss.pos[0], ss.pos[1], ss.pos[2]}, 0, 0, 0, 0});
+      ss.weapons.push_back({WeaponType::LightTorpedo, 1, {ss.pos[0], ss.pos[1], ss.pos[2]}, 0, 0, 100, 6000});
+      ss.weapons.push_back({WeaponType::Net, 2, {ss.pos[0], ss.pos[1], ss.pos[2]}, 0, 0, 0, 0});
       ss.kingpin = KingpinEntry{3, 2, 100, 500, {0, 0, 1024}, {1024, 0, 0}};
       ss.escorts.push_back({1, 0, {ss.pos[0], ss.pos[1], ss.pos[2]}, {0, 0, 1024}, 1});
       seeds.push_back(encode(SubState{}));
       seeds.push_back(encode(ss));
       Hits hi;
       hi.station = 2;
-      for (int i = 0; i < 4; ++i) hi.entries.push_back({uint8_t(i), uint8_t(i % 3), 31, 200});
+      for (int i = 0; i < 4; ++i) hi.entries.push_back({DamageKind(i), uint8_t(i % 3), 31, 200});
       seeds.push_back(encode(Hits{}, false));
       seeds.push_back(encode(hi, false));
     }
@@ -680,10 +680,10 @@ void runLoad() {
         towed = paired && into && sess(B)->towing == 0 && sess(C)->towedBy == 0;
         // Dan fires at Cid: the hits reach Cid, Cid is destroyed by Dan (exit code like Net_SendDestroyed)
         const auto h0 = countOf(C, MsgType::HitsTaken);
-        D.c->send(encode(Hits{C.station, {{1, 1, 1, 200}}}, false), Delivery::Reliable);
+        D.c->send(encode(Hits{C.station, {{DamageKind::LightTorpedo, 1, 1, 200}}}, false), Delivery::Reliable);
         pump([&] { return countOf(C, MsgType::HitsTaken) > h0; }, 2000);
         const auto killsBefore = sess(D) ? sess(D)->player.kills : 0;
-        const auto dr = destroyedReport(D.station, 1);
+        const auto dr = destroyedReport(D.station, DamageKind::LightTorpedo);
         C.c->send(encode(dr), Delivery::Reliable);
         pump([&] { return sess(D) && sess(D)->player.kills == killsBefore + 1; }, 2000);
         fought = countOf(C, MsgType::HitsTaken) > h0 && sess(D) && sess(D)->player.kills == killsBefore + 1;
@@ -1171,7 +1171,7 @@ void runLoad() {
       };
       // a shot: a new weapon entry in the own report (a launch for the server), gone again with a later report
       uint8_t shotId = 0;
-      auto shoot = [&](Agent& a, uint8_t type) {
+      auto shoot = [&](Agent& a, WeaponType type) {
         const int64_t v0 = sess(a) ? sess(a)->stateVersion : 0;
         WeaponEntry w;
         w.type = type;
@@ -1340,11 +1340,11 @@ void runLoad() {
           // transport: Ada sends the stock to her city (transportPrice), reports the way time, the city pays on arrival
           const size_t t0 = A.inbox.size();
           const int price = sarac::transportPrice(A.city, A.city);
-          sendMe(A, encode(TransportReport{0, 0, uint8_t(r), uint8_t(A.city), 0, 0}));
+          sendMe(A, encode(TransportReport{TransportReportKind::Call, 0, uint8_t(r), uint8_t(A.city), 0, 0}));
           auto asked = [&] {
             uint16_t id = 0;
             for (const auto& m : since(A, MsgType::TransportInfo, t0))
-              if (auto ti = decodeTransportInfo(m); ti && ti->kind == 2) id = ti->id;
+              if (auto ti = decodeTransportInfo(m); ti && ti->kind == TransportInfoKind::WayTimeWanted) id = ti->id;
             return id;
           };
           pump([&] { return asked() != 0; }, 8000);
@@ -1352,7 +1352,7 @@ void runLoad() {
           transport = tid != 0 && srv->transports().all().size() == 1;
           A.book -= price;
           const int32_t way = transport ? srv->transports().all()[0].wayMs : 0;  // the client's own route estimate
-          sendMe(A, encode(TransportReport{1, tid, 0, 0, way, 0}));
+          sendMe(A, encode(TransportReport{TransportReportKind::WayTime, tid, 0, 0, way, 0}));
           pump([&] { return transport && srv->transports().all()[0].wayReported; }, 8000);
           transport = note("call", transport && synced(A));
           const size_t m0 = A.inbox.size();
@@ -1385,7 +1385,7 @@ void runLoad() {
           outpost = note("jumpC", teleport(C, p0.x, p0.z));
           const size_t m0 = A.inbox.size();
           for (int hit = 0; hit < 2 && outpost; ++hit) {
-            outpost = shoot(C, 1);
+            outpost = shoot(C, WeaponType::LightTorpedo);
             sendMe(C, encode(OutpostDamage{uint8_t(op), 0, 130}));
             C.attacked |= 1 << (4 - 1);
             push(C);
@@ -1427,10 +1427,10 @@ void runLoad() {
         fish = note("jumpFish", fish);
         if (fish) {
           const Animal& sa = an->animals()[size_t(school)];
-          fish = shoot(B, 0x0F);
+          fish = shoot(B, WeaponType::Net);
           const size_t g0 = sess(B)->granted.size();
           const int64_t t = B.c->clock().serverTime(now);
-          sendMe(B, encode(AnimalEvent{1, uint16_t(school), B.station, 0, t}));
+          sendMe(B, encode(AnimalEvent{AnimalEventKind::Net, uint16_t(school), B.station, 0, t}));
           AnimalKilled kq;
           kq.animal = uint16_t(school);
           kq.station = B.station;
@@ -1457,7 +1457,7 @@ void runLoad() {
         hunt = note("jumpHunt", hunt);
         if (hunt) {
           const Animal& ba = an->animals()[size_t(beast)];
-          hunt = shoot(A, 1);
+          hunt = shoot(A, WeaponType::LightTorpedo);
           AnimalKilled kq;
           kq.animal = uint16_t(beast);
           kq.station = A.station;
@@ -1494,7 +1494,7 @@ void runLoad() {
         dock = note("jumpDock", teleport(A, x3, z3) && teleport(B, x3 + 2000, z3) && teleport(C, x3 - 2000, z3));
         if (dock) {
           const size_t h0 = countOf(A, MsgType::HitsTaken);
-          sendMe(B, encode(Hits{A.station, {{1, 1, 1, 200}}}, false));
+          sendMe(B, encode(Hits{A.station, {{DamageKind::LightTorpedo, 1, 1, 200}}}, false));
           dock = pump([&] { return countOf(A, MsgType::HitsTaken) > h0; }, 8000);
           Player p = playerOf(A);
           for (const auto& m : since(A, MsgType::HitsTaken, h0))
@@ -1545,9 +1545,9 @@ void runLoad() {
           rank = srv->scoreTable().rankOf(uint32_t(std::max(sess(C)->player.score, 0)));
           const size_t d0 = countOf(A, MsgType::Deposit);
           const size_t h0 = countOf(C, MsgType::HitsTaken);
-          sendMe(A, encode(Hits{C.station, {{1, 1, 1, 200}}}, false));
+          sendMe(A, encode(Hits{C.station, {{DamageKind::LightTorpedo, 1, 1, 200}}}, false));
           pump([&] { return countOf(C, MsgType::HitsTaken) > h0; }, 8000);
-          sendMe(C, encode(destroyedReport(A.station, 1)));
+          sendMe(C, encode(destroyedReport(A.station, DamageKind::LightTorpedo)));
           beacon = pump([&] { return srv->beaconsDropped() == drop0 + 1 && countOf(A, MsgType::Deposit) > d0; }, 8000);
           // Cid's escape capsule at the place (the capsule bit after a destruction); his cargo is the server's now
           C.st.flags = SubState::Engine | SubState::Capsule;

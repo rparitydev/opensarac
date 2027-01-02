@@ -203,12 +203,13 @@ bool launcherInstalled(const Items& items, const Catalog& cat, int ammoType, int
   return false;
 }
 
-int launcherAmmoFor(int netType) {
+int launcherAmmoFor(WeaponType netType) {
   switch (netType) {
-    case 0x13: return 2;   // FUN_00555ee0 -> FUN_00524470 / FUN_005251f0(.., 0x13, ..)
-    case 2: return 4;      // FUN_00556670 heavy.ob
-    case 3: return 6;      // FUN_00556c00 harpoon.ob
-    case 0x0E: case 0x0F: return 14;  // FUN_00557eb0 package, then the net
+    case WeaponType::ShockTorpedo: return 2;  // FUN_00555ee0 -> FUN_00524470 / FUN_005251f0(.., 0x13, ..)
+    case WeaponType::HeavyTorpedo: return 4;  // FUN_00556670 heavy.ob
+    case WeaponType::Harpoon: return 6;       // FUN_00556c00 harpoon.ob
+    case WeaponType::NetPackage:
+    case WeaponType::Net: return 14;  // FUN_00557eb0 package, then the net
     default: return -1;
   }
 }
@@ -372,7 +373,7 @@ bool beaconsKept(const Catalog& cat, const Items& known, const Items& granted, c
   return true;
 }
 
-void applyDamage(Player& p, const Catalog& cat, int amount, int zone, int type, int klpPad) {
+void applyDamage(Player& p, const Catalog& cat, int amount, int zone, DamageKind kind, int klpPad) {
   std::vector<ShipSystems::KlpRef> extra;
   std::vector<int> pad(size_t(std::max(klpPad, 0)), 0);
   for (int& d : pad) extra.push_back({&d, 0x3fffffff});
@@ -383,7 +384,7 @@ void applyDamage(Player& p, const Catalog& cat, int amount, int zone, int type, 
     const int max = it && it->numbers.size() > 1 && !it->artifactLifeMs ? it->numbers[1] * 10000 : 0;
     if (max > 0) extra.push_back({&p.cargoDamage[size_t(b)], max});
   }
-  p.ship.takeDamage(amount, zone, type, &extra);
+  p.ship.takeDamage(amount, zone, kind, &extra);
   for (int b = 0; b < int(p.cargo.size()); ++b)  // multi-cell items: copy the anchor value to all cells
     if (const int a = cargo::anchorOf(p, b); a >= 0 && a != b) p.cargoDamage[size_t(b)] = p.cargoDamage[size_t(a)];
 }

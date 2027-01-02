@@ -417,18 +417,19 @@ void FrontEnd::refinerySold(int r) {
   save();
 }
 
-void FrontEnd::stockReceived(int r, const std::array<int, 4>& regs, const std::vector<std::pair<int, int>>& goods) {
+void FrontEnd::stockReceived(int r, const std::array<int, 4>& regulators,
+                             const std::vector<std::pair<int, int>>& goods) {
   // 0x4D / 0x48: the server's stock replaces the own copy; the regulators of the shown refinery go to the hub
   // (DAT_00643534, A256)
   player.refinery(r).eco.goods = goods;
   if (state_ != State::Refinery || !view_ || refinery.index != r || !refinery.own) return;
-  for (int i = 0; i < 4; ++i) priceRegs_[i] = regs[size_t(i)];
+  for (int i = 0; i < 4; ++i) priceRegs_[i] = regulators[size_t(i)];
   if (refScreen_ == RefineryScreens::Screen::Hub) refreshRefinery();
   else refUi_.redraw(*view_);
 }
 
-void FrontEnd::sellInfoReceived(int r, bool cityOwned, long account, int total, const std::array<int, 4>& regs) {
-  sellInfo_ = {r, cityOwned, account, total, regs};  // 0x5E: refinery +0x84 / +0x88.. of the visited refinery
+void FrontEnd::sellInfoReceived(int r, bool cityOwned, long account, int total, const std::array<int, 4>& regulators) {
+  sellInfo_ = {r, cityOwned, account, total, regulators};  // 0x5E: refinery +0x84 / +0x88.. of the visited refinery
   applySellInfo();
 }
 

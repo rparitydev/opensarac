@@ -10,18 +10,18 @@ void runNetSaracInfo() {
   // Socrates info of a targeted foreign SARAC (FUN_004407c0 0x44124c..), target bracket colour = proxy
   // vtable +0x4C (FUN_00526c50), own engine / turning loops (GameSound_Poll FUN_00459830 also for the own player)
   if (section({"saracInfo"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     FrontEnd fa(*vfs);
     fa.newPlayer();
     fa.installStartTanks();
-    w.setCargo(&fa.player.cargo);
-    w.setPlayer(&fa.player);
-    w.setShip(&fa.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
-    w.setHomeCity("Gabriel", 2);
-    const RemoteReport own = w.ownReport();
-    const int* fw = w.debugSub().fwdRow();
+    world.setCargo(&fa.player.cargo);
+    world.setPlayer(&fa.player);
+    world.setShip(&fa.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
+    world.setHomeCity("Gabriel", 2);
+    const RemoteReport own = world.ownReport();
+    const int* fw = world.debugSub().fwdRow();
     const Vec3 fwd{fw[0] / 1024.0f, fw[1] / 1024.0f, fw[2] / 1024.0f};
     RemoteSubs::View v;
     v.station = 7;
@@ -32,18 +32,18 @@ void runNetSaracInfo() {
     v.rank = 2;
     v.city = 1;
     v.remain = 70;
-    const Catalog& tc = w.catalogRef();
+    const Catalog& tc = world.catalogRef();
     auto lines = [&](const RemoteSubs::View& x) {
-      w.setRemoteSubs({x});
-      w.update(0.02f);
-      return w.targetCandidate() == World::kSaracTarget + 7 ? w.infoLines() : std::vector<std::string>{};
+      world.setRemoteSubs({x});
+      world.update(0.02f);
+      return world.targetCandidate() == World::kSaracTarget + 7 ? world.infoLines() : std::vector<std::string>{};
     };
     char dmg[96], dist[96];
     std::snprintf(dmg, sizeof dmg, tc.text(280).c_str(), 30);
     std::snprintf(dist, sizeof dist, "%s %d%s", tc.text(64).c_str(), 60, tc.text(60).c_str());
     const std::vector<std::string> a = lines(v);
     char cityL[96];
-    std::snprintf(cityL, sizeof cityL, tc.text(153).c_str(), w.cityNameBySel(1).c_str());
+    std::snprintf(cityL, sizeof cityL, tc.text(153).c_str(), world.cityNameBySel(1).c_str());
     const bool info1 = CK(a.size() == 5) && CK(a.size() == 5 && a[0] == "Nemo") &&
                        CK(a.size() == 5 && a[1].rfind(tc.text(108) + ": ", 0) == 0 && a[1].size() > tc.text(108).size() + 2) &&
                        CK(a.size() == 5 && a[2] == cityL) && CK(a.size() == 5 && a[3] == dmg) &&
@@ -56,28 +56,28 @@ void runNetSaracInfo() {
     const bool info2 = CK(b.size() == 5 && b[2] == noCity);
     n.name.clear();  // empty name: no target lines (asm 0x441457) -> the own data
     const std::vector<std::string> c = lines(n);
-    const bool info3 = CK(c == w.playerInfoLines()) && CK(c != b);
+    const bool info3 = CK(c == world.playerInfoLines()) && CK(c != b);
     // bracket colour = sonar colour of the proxy
     RemoteSubs::View r = v;
     r.city = 5;
-    w.setRemoteSubs({r});
-    const uint16_t pirate = w.targetBracketColour(World::kSaracTarget + 7);
-    r.city = w.homeSelId();
-    w.setRemoteSubs({r});
-    const uint16_t mate = w.targetBracketColour(World::kSaracTarget + 7);
-    const bool bracket = CK(pirate == 0xF800) && CK(mate == 0x001F) && CK(mate == w.debugRemoteSonarColour(r));
+    world.setRemoteSubs({r});
+    const uint16_t pirate = world.targetBracketColour(World::kSaracTarget + 7);
+    r.city = world.homeSelId();
+    world.setRemoteSubs({r});
+    const uint16_t mate = world.targetBracketColour(World::kSaracTarget + 7);
+    const bool bracket = CK(pirate == 0xF800) && CK(mate == 0x001F) && CK(mate == world.debugRemoteSonarColour(r));
     // own loops: engines -> 3 (ENGIN2C), turning -> 4 (ENGINE22)
-    w.debugSub().engines = true;
-    w.debugSub().turning = false;
-    const std::vector<int> l1 = w.ownLoopCodes();
-    w.debugSub().turning = true;
-    const std::vector<int> l2 = w.ownLoopCodes();
-    w.debugSub().engines = false;
-    w.debugSub().turning = false;
-    const std::vector<int> l3 = w.ownLoopCodes();
+    world.debugSub().engines = true;
+    world.debugSub().turning = false;
+    const std::vector<int> l1 = world.ownLoopCodes();
+    world.debugSub().turning = true;
+    const std::vector<int> l2 = world.ownLoopCodes();
+    world.debugSub().engines = false;
+    world.debugSub().turning = false;
+    const std::vector<int> l3 = world.ownLoopCodes();
     const bool sound = CK(l1 == std::vector<int>{3}) && CK((l2 == std::vector<int>{3, 4})) && CK(l3.empty()) &&
                        CK(int(Sfx::Engine2) == 3) && CK(int(Sfx::Engine) == 4);
-    w.setCombatWars(2, 2);  // free for all (0x83): the damage line replaces the city line
+    world.setCombatWars(2, 2);  // free for all (0x83): the damage line replaces the city line
     const std::vector<std::string> d = lines(v);
     const bool info4 = CK(d.size() == 4 && d[2] == dmg);
     saracInfoOk = info1 && info2 && info3 && info4 && bracket && sound;
@@ -85,18 +85,18 @@ void runNetSaracInfo() {
                 pirate, mate, saracInfoOk ? "ok" : "FAIL");
   }
   if (section({"receiverFx"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     FrontEnd fa(*vfs);
     fa.newPlayer();
     fa.installStartTanks();
-    w.setCargo(&fa.player.cargo);
-    w.setPlayer(&fa.player);
-    w.setShip(&fa.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
-    w.setHomeCity("Gabriel", 2);
-    const RemoteReport own = w.ownReport();
-    const int* fw = w.debugSub().fwdRow();
+    world.setCargo(&fa.player.cargo);
+    world.setPlayer(&fa.player);
+    world.setShip(&fa.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
+    world.setHomeCity("Gabriel", 2);
+    const RemoteReport own = world.ownReport();
+    const int* fw = world.debugSub().fwdRow();
     const Vec3 fwd{fw[0] / 1024.0f, fw[1] / 1024.0f, fw[2] / 1024.0f};
     RemoteSubs::View v;
     v.station = 7;
@@ -105,9 +105,9 @@ void runNetSaracInfo() {
     v.noise = 100;
     v.shipClass = 3;
     auto sonarCount = [&](const RemoteSubs::View& x) {
-      w.setRemoteSubs({x});
-      w.debugRenderSonar();
-      return w.remoteOnSonar();
+      world.setRemoteSubs({x});
+      world.debugRenderSonar();
+      return world.remoteOnSonar();
     };
     // 1 blind: hostile (pirate, red) vanishes, the same main city (blue) stays
     RemoteSubs::View b = v;
@@ -115,30 +115,30 @@ void runNetSaracInfo() {
     const int hostile = sonarCount(b);
     b.blind = true;
     const int hostileBlind = sonarCount(b);
-    b.city = w.homeSelId();
+    b.city = world.homeSelId();
     const int friendBlind = sonarCount(b);
     const bool blind = CK(hostile == 1) && CK(hostileBlind == 0) && CK(friendBlind == 1);
     // 2 sight: not drawn, still on the sonar; 4 shield: drawn all-lit (other pixels than without)
-    w.setView(World::View::Forward);
+    world.setView(World::View::Forward);
     World::Graphics still;
     still.visualEffects = false;
-    w.setGraphics(still);
+    world.setGraphics(still);
     std::vector<uint16_t> fbA(640 * 480, 0), fbB(640 * 480, 0);
     RemoteSubs::View d = v;
     d.city = 5;
-    w.setRemoteSubs({d});
-    w.draw(fbA.data());
-    const int drawnPlain = w.remoteDrawn();
+    world.setRemoteSubs({d});
+    world.draw(fbA.data());
+    const int drawnPlain = world.remoteDrawn();
     d.shield = true;
-    w.setRemoteSubs({d});
-    w.draw(fbB.data());
+    world.setRemoteSubs({d});
+    world.draw(fbB.data());
     int lit = 0;
     for (size_t i = 0; i < fbA.size(); ++i) lit += fbA[i] != fbB[i];
     d.shield = false;
     d.sight = true;
-    w.setRemoteSubs({d});
-    w.draw(fbB.data());
-    const int drawnSight = w.remoteDrawn();
+    world.setRemoteSubs({d});
+    world.draw(fbB.data());
+    const int drawnSight = world.remoteDrawn();
     const int sonarSight = sonarCount(d);
     const bool sight = CK(drawnPlain == 1) && CK(drawnSight == 0) && CK(sonarSight == 1);
     const bool shield = CK(lit > 100);
@@ -148,16 +148,16 @@ void runNetSaracInfo() {
     const int one = sonarCount(c);
     c.copy = true;
     const int withCopies = sonarCount(c);
-    const auto* g1 = w.debugCopyGhosts(7);
+    const auto* g1 = world.debugCopyGhosts(7);
     const std::array<int, 6> first = g1 ? *g1 : std::array<int, 6>{};
-    w.setRemoteSubs({c});
-    const auto* g2 = w.debugCopyGhosts(7);
+    world.setRemoteSubs({c});
+    const auto* g2 = world.debugCopyGhosts(7);
     const bool stable = g2 && *g2 == first;  // before the bit drops (the entry goes)
     bool inRange = g1 != nullptr;
     for (int o : first) inRange = inRange && o >= -10000 && o <= 10000 && o != 0;
     c.copy = false;
-    w.setRemoteSubs({c});
-    const bool dropped = w.debugCopyGhosts(7) == nullptr;
+    world.setRemoteSubs({c});
+    const bool dropped = world.debugCopyGhosts(7) == nullptr;
     const bool copy = CK(one == 1) && CK(withCopies >= 2) && CK(withCopies <= 4) && CK(inRange) && CK(stable) &&
                       CK(dropped);
     // 6 damper: own deep hull artefact suppressed by a foreign damper at 100 m, not at 200 m; the own damper bit stays 0
@@ -171,18 +171,18 @@ void runNetSaracInfo() {
       const bool placed = deep && cargo::place(p, *deep, -1, 2);
       RemoteSubs::View dm = v;
       dm.damper = true;
-      dm.pos = w.subPos() + Vec3{0, 0, 10000};
-      w.setRemoteSubs({dm});
-      w.update(0.02f);
-      const bool near = w.debugForeignDamperNear();
-      const auto fNear = w.artifactFlags();
-      dm.pos = w.subPos() + Vec3{0, 0, 20000};
-      w.setRemoteSubs({dm});
-      w.update(0.02f);
-      const auto fFar = w.artifactFlags();
-      damper = CK(placed) && CK(near) && CK(!fNear.deepHull) && CK(!fNear.damper) && CK(!w.debugForeignDamperNear()) &&
-               CK(fFar.deepHull);
-      w.setRemoteSubs({});
+      dm.pos = world.subPos() + Vec3{0, 0, 10000};
+      world.setRemoteSubs({dm});
+      world.update(0.02f);
+      const bool near = world.debugForeignDamperNear();
+      const auto fNear = world.artifactFlags();
+      dm.pos = world.subPos() + Vec3{0, 0, 20000};
+      world.setRemoteSubs({dm});
+      world.update(0.02f);
+      const auto fFar = world.artifactFlags();
+      damper = CK(placed) && CK(near) && CK(!fNear.deepHull) && CK(!fNear.damper) &&
+               CK(!world.debugForeignDamperNear()) && CK(fFar.deepHull);
+      world.setRemoteSubs({});
     }
     // 7 sounds: the pure helper gives code 3 for the engine, 4 for turning; the own turning flag goes into 0x0A
     RemoteSubs::View e = v;
@@ -194,12 +194,12 @@ void runNetSaracInfo() {
     const auto v3 = remoteSubVoices({e});
     e.turning = false;
     const auto v4 = remoteSubVoices({e});
-    w.debugSub().setAction(SubAction::YawRight, true);
-    w.update(0.02f);
-    const bool turnOwn = w.ownReport().turning;
-    w.debugSub().setAction(SubAction::YawRight, false);
-    for (int i = 0; i < 5; ++i) w.update(0.02f);
-    const bool turnOff = !w.ownReport().turning;
+    world.debugSub().setAction(SubAction::YawRight, true);
+    world.update(0.02f);
+    const bool turnOwn = world.ownReport().turning;
+    world.debugSub().setAction(SubAction::YawRight, false);
+    for (int i = 0; i < 5; ++i) world.update(0.02f);
+    const bool turnOff = !world.ownReport().turning;
     RemoteReport tr;
     tr.turning = tr.engine = true;
     const bool turnBits = sarac::net::toReport(1, sarac::net::toSubState(tr)).turning &&
@@ -213,7 +213,7 @@ void runNetSaracInfo() {
       const CatalogItem* launch = nullptr;
       for (const auto& it : cat.items) if (it.keyword == "LIGHT_TORPEDO_LAUNCHER") launch = &it;
       if (!launch) return -2;
-      World tw(*vfs);
+      TestWorld tw(*vfs);
       Player pl;
       pl.ship.load(*vfs);
       cargo::place(pl, *launch);
@@ -252,7 +252,7 @@ void runNetSaracInfo() {
       const CatalogItem* launch = nullptr;
       for (const auto& it : cat.items) if (it.keyword == "LIGHT_TORPEDO_LAUNCHER") launch = &it;
       if (!launch) return -2;
-      World tw(*vfs);
+      TestWorld tw(*vfs);
       Player pl;
       pl.ship.load(*vfs);
       cargo::place(pl, *launch);

@@ -2,6 +2,7 @@
 // tick(). docs/protocol.md
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -95,7 +96,15 @@ public:
   // last state the server refused to accept a move from: the game puts its submarine back there
   std::optional<SubState> takeCorrection() { auto c = correction_; correction_.reset(); return c; }
   int stateInterval() const { return stateInterval_; }
-  bool send(const std::vector<uint8_t>& m, Delivery d) { return state_ == State::Online && t_.send(conn_, m, d); }
+  bool send(const std::vector<uint8_t>& message, Delivery delivery) {
+    if (state_ != State::Online) return false;
+    if (sendObserver) sendObserver(message);
+    return t_.send(conn_, message, delivery);
+  }
+  // tests only: sees every game message send() hands to the transport, and puts a message into the inbox as if the
+  // server had sent it (the session's fingerprint in the self test)
+  std::function<void(const std::vector<uint8_t>&)> sendObserver;
+  void debugInject(std::vector<uint8_t> message) { inbox_.push_back(std::move(message)); }
 
 private:
   SealedTransport t_;  // A312: sealed after the login

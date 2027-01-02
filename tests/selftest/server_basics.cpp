@@ -1,4 +1,5 @@
 // Self test: database, protocol, server, accounts, sub states, remote submarines
+#include "core/math_constants.h"
 #include "selftest/common.h"
 
 #include "server/args.h"
@@ -1539,9 +1540,10 @@ void runServerBasics() {
     auto sgd = decodeSightings(encode(sg));
     auto bad = encode(Sightings{});
     bad[2] = 12;  // claims 12 entries
-    const bool codec = sd && *sd == st && sgd && sgd->subs.size() == kMaxSightings && sgd->subs[10].state == st &&
-                       !decodeSightings(bad) && !decodeSubState(encodeCorrection(st)) && decodeCorrection(encodeCorrection(st)) &&
-                       std::abs(unpackAngle(packAngle(3.0f)) - 3.0f) < 0.001f && packAngle(7.0f) == packAngle(7.0f - 6.2831853f);
+    const bool codec =
+        sd && *sd == st && sgd && sgd->subs.size() == kMaxSightings && sgd->subs[10].state == st &&
+        !decodeSightings(bad) && !decodeSubState(encodeCorrection(st)) && decodeCorrection(encodeCorrection(st)) &&
+        std::abs(unpackAngle(packAngle(3.0f)) - 3.0f) < 0.001f && packAngle(7.0f) == packAngle(7.0f - kTwoPiF);
     const int32_t o[3] = {0, 0, 0};
     const int32_t edge[3] = {kWorldSize - 100, 0, 50};
     const bool geometry = wrapDelta(10, kWorldSize - 10) == -20 && sumDistance(o, edge) == 150 && neighbourSquares(o, edge) &&
@@ -1732,15 +1734,15 @@ void runServerBasics() {
                         std::abs(gb.pitch + 0.25f) < 0.001f && gb.netTime == 77 && std::abs(img.x + 100) < 0.5f &&
                         std::abs(img.z - (10 + float(kWorldSize))) < 0.5f;
     // drawing: a foreign submarine 30 m ahead of the own one changes the forward view
-    World w(*vfs);
-    w.setPose(486, 318, 2500, 45, 0);
-    w.setView(World::View::Forward);
+    TestWorld world(*vfs);
+    world.setPose(486, 318, 2500, 45, 0);
+    world.setView(World::View::Forward);
     World::Graphics still;
     still.visualEffects = false;
-    w.setGraphics(still);
+    world.setGraphics(still);
     std::vector<uint16_t> fb(640 * 480, 0), fb2(640 * 480, 0);
-    w.draw(fb.data());
-    const RemoteReport own = w.ownReport();
+    world.draw(fb.data());
+    const RemoteReport own = world.ownReport();
     int sd[3], up[3], fw[3];
     subAxesRad(own.yaw, own.pitch, own.roll, sd, up, fw);
     RemoteSubs::View v;
@@ -1748,45 +1750,46 @@ void runServerBasics() {
     v.pos = own.pos + Vec3{float(fw[0]), float(fw[1]), float(fw[2])} * (3000.0f / 1024);
     v.yaw = own.yaw + 1.5f;
     v.shipClass = 3;
-    w.setRemoteSubs({v});
-    w.draw(fb2.data());
+    world.setRemoteSubs({v});
+    world.draw(fb2.data());
     int changed = 0;
     for (size_t i = 0; i < fb.size(); ++i) changed += fb[i] != fb2[i];
-    const bool drawn = w.remoteDrawn() == 1 && changed > 500;
+    const bool drawn = world.remoteDrawn() == 1 && changed > 500;
     // height clamp of FUN_00526660 - above sea + 29500 held there, below the ground lifted (FUN_00527050,
     // every hull point >= ground + 1), in between unchanged
     bool heightClamp = false;
     {
       RemoteSubs::View hv = v;
-      const float ground = w.groundHeight(hv.pos.x, hv.pos.z), sea = w.seaLevel();
+      const float ground = world.groundHeight(hv.pos.x, hv.pos.z), sea = world.seaLevel();
       hv.pos.y = sea + 40000;
-      w.setRemoteSubs({hv});
-      const bool ceiled = std::abs(w.remoteSubs()[0].pos.y - (sea + World::kRemoteCeiling)) < 0.5f;
+      world.setRemoteSubs({hv});
+      const bool ceiled = std::abs(world.remoteSubs()[0].pos.y - (sea + World::kRemoteCeiling)) < 0.5f;
       hv.pos.y = ground - 3000;
-      w.setRemoteSubs({hv});
-      const bool lifted = w.remoteSubs()[0].pos.y > ground;
+      world.setRemoteSubs({hv});
+      const bool lifted = world.remoteSubs()[0].pos.y > ground;
       const float mid = std::min(ground + 6000, sea + World::kRemoteCeiling - 1000);
       hv.pos.y = mid;
-      w.setRemoteSubs({hv});
-      const bool kept = std::abs(w.remoteSubs()[0].pos.y - mid) < 0.5f;
+      world.setRemoteSubs({hv});
+      const bool kept = std::abs(world.remoteSubs()[0].pos.y - mid) < 0.5f;
       heightClamp = CK(ceiled) && CK(lifted) && CK(kept) && CK(ground + 6000 < sea + World::kRemoteCeiling);
-      w.setRemoteSubs({v});
+      world.setRemoteSubs({v});
     }
     // a foreign jammer closer than 100000 jams the own radio (FUN_00526660 -> DAT_00603b6c, FUN_0041f230 text
     // 199 once), farther away not; the bit travels in SubState
-    w.popMessage();
+    world.popMessage();
     v.jammer = true;
     v.fresh = true;
-    w.setRemoteSubs({v});
-    w.update(0.02f);
-    const std::string jm = w.popMessage();
-    const bool jamNear = w.jammedByOthers() && w.jammed() && !w.jamming() && jm.find(w.text(199)) != std::string::npos;
+    world.setRemoteSubs({v});
+    world.update(0.02f);
+    const std::string jm = world.popMessage();
+    const bool jamNear =
+        world.jammedByOthers() && world.jammed() && !world.jamming() && jm.find(world.text(199)) != std::string::npos;
     v.pos.x += 150000;
-    w.setRemoteSubs({v});
-    w.update(0.02f);
+    world.setRemoteSubs({v});
+    world.update(0.02f);
     RemoteReport jr;
     jr.jammer = true;
-    const bool jamFar = !w.jammed() && toReport(1, toSubState(jr)).jammer &&
+    const bool jamFar = !world.jammed() && toReport(1, toSubState(jr)).jammer &&
                         (toSubState(jr).flags & SubState::Jammer) && decodeSubState(encode(toSubState(jr)));
     // A209: with a corrector the proxy moves on from where the previous step left it - a ridge at
     // x 1000..2000 lifts it, the lift stays behind the ridge (stateless it would sink back); a report resets
@@ -1845,14 +1848,14 @@ void runServerBasics() {
       int fa[3] = {0, 0, 0};
       // tower 3000 away, heading 1000 / 4096: T = max(distance (3000 - 400) / 250 s = 10400 ms, 1000 / 344 s) - one
       // 20 ms step turns trunc(1000 * 20 / 10400) = 1 unit, pitch / roll stay; later it hangs 400 below
-      const bool notYet = !World::debugTowFollow(fp, fy, fpitch, fr, fa, {3000, 0, 0}, 1000 * 2 * 3.14159265f / 4096,
-                                                 0, 0, 20, 1);
+      const bool notYet =
+          !TestWorld::debugTowFollow(fp, fy, fpitch, fr, fa, {3000, 0, 0}, 1000 * 2 * kPiF / 4096, 0, 0, 20, 1);
       const bool turning = fa[2] > 0 && fa[2] < 1000 && fa[0] == 0 && fa[1] == 0;
       Vec3 hp{0, 0, 0};
       float hy = 0, hpitch = 0, hr = 0;
       int ha[3] = {0, 0, 0};
-      const bool hooks = World::debugTowFollow(hp, hy, hpitch, hr, ha, {3000, 0, 0}, 1000 * 2 * 3.14159265f / 4096, 0,
-                                               0, 20, 3000);
+      const bool hooks =
+          TestWorld::debugTowFollow(hp, hy, hpitch, hr, ha, {3000, 0, 0}, 1000 * 2 * kPiF / 4096, 0, 0, 20, 3000);
       towAngles = CK(rows) && CK(notYet) && CK(turning) && CK(hooks) && CK(std::abs(hp.x - 3000) < 1.0f) &&
                   CK(std::abs(hp.y + 400) < 1.0f);
     }
@@ -1860,13 +1863,14 @@ void runServerBasics() {
     // until reeled in to 300, folding 3500 ms, then 0; without the owner's proxy it stands still
     bool netCopy = false;
     {
-      World nw(*vfs);
+      TestWorld nw(*vfs);
       RemoteSubs::View owner;
       owner.station = 7;
       owner.pos = nw.subPos() + Vec3{0, 0, 20000};
       owner.shipClass = 3;
       nw.setRemoteSubs({owner});
-      nw.syncRemoteWeapons({World::RemoteWeapons{7, 5000, 0, {{0x0F, 9, owner.pos + Vec3{0, 0, 2500}, {0, 0, 1}, 0, 0}}}});
+      nw.syncRemoteWeapons(
+          {World::RemoteWeapons{7, 5000, 0, {{WeaponType::Net, 9, owner.pos + Vec3{0, 0, 2500}, {0, 0, 1}, 0, 0}}}});
       const int r0 = nw.debugNetCopyRadius(7);
       nw.debugTickWeaponCopies(26);  // 500 ms + the switch: unfolding starts
       const int r1 = nw.debugNetCopyRadius(7);
@@ -1876,15 +1880,16 @@ void runServerBasics() {
       const int r3 = nw.debugNetCopyRadius(7);
       nw.debugTickWeaponCopies(400);
       const int r4 = nw.debugNetCopyRadius(7);
-      World lone(*vfs);
-      lone.syncRemoteWeapons({World::RemoteWeapons{8, 5000, 0, {{0x0F, 3, lone.subPos(), {0, 0, 1}, 0, 0}}}});
+      TestWorld lone(*vfs);
+      lone.syncRemoteWeapons(
+          {World::RemoteWeapons{8, 5000, 0, {{WeaponType::Net, 3, lone.subPos(), {0, 0, 1}, 0, 0}}}});
       lone.debugTickWeaponCopies(300);
       netCopy = CK(r0 == 0) && CK(r1 >= 0 && r1 < 600) && CK(r2 == 600) && CK(r3 > 0 && r3 < 600) && CK(r4 == 0) &&
                 CK(lone.debugNetCopyRadius(8) == 0) && CK(nw.debugNetCopyRadius(5) == -1);
     }
     remoteOk = CK(smoothing) && CK(bridge) && CK(drawn) && CK(heightClamp) && CK(jamNear) && CK(jamFar) && CK(cumul) &&
                CK(info) && CK(towAngles) && CK(netCopy);
-    std::printf("remote: steps %.0f/%.0f/%.0f, drawn %d (%d px) %s\n", s0, s1, s2, w.remoteDrawn(), changed,
+    std::printf("remote: steps %.0f/%.0f/%.0f, drawn %d (%d px) %s\n", s0, s1, s2, world.remoteDrawn(), changed,
                 remoteOk ? "ok" : "FAIL");
   }
 }

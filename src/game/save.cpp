@@ -7,9 +7,9 @@
 
 namespace sarac {
 
-std::string saveFileName(const std::string& n) {
+std::string saveFileName(const std::string& agentName) {
   std::string s;
-  for (unsigned char c : n) s += std::isalnum(c) ? char(c) : '_';
+  for (unsigned char c : agentName) s += std::isalnum(c) ? char(c) : '_';
   if (s.empty()) s = "agent";
   return s + ".sav";
 }

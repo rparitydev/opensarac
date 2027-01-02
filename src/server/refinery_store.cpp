@@ -93,7 +93,7 @@ bool loadRefineries(db::Connection& c, RefineryBoard& board) {
   return !owners.empty() || !places.empty() || goods;
 }
 
-void saveRefineries(db::Connection& c, const RefineryBoard& board, int only) {
+void saveRefineries(db::Connection& c, const RefineryBoard& board, int refinery) {
   db::Transaction t(c);
   auto del = c.prepare("DELETE FROM Refineries WHERE RefineryIndex = ?");
   auto delp = c.prepare("DELETE FROM RefineryPlaces WHERE RefineryIndex = ?");
@@ -107,7 +107,7 @@ void saveRefineries(db::Connection& c, const RefineryBoard& board, int only) {
   auto insg = c.prepare("INSERT INTO RefineryGoods (RefineryIndex, Seq, ItemId, Units) VALUES (?, ?, ?, ?)");
   auto insp = c.prepare("INSERT INTO RefineryPlaces (RefineryIndex, Place, Level, Damage, PlacedTime, Ammo, Upgrades) VALUES (?, ?, ?, ?, ?, ?, ?)");
   for (int r = 0; r < board.count(); ++r) {
-    if (only >= 0 && r != only) continue;
+    if (refinery >= 0 && r != refinery) continue;
     for (auto* s : {del.get(), delp.get(), delm.get(), delg.get(), delo.get()}) {
       s->bind(1, int64_t{r});
       s->step();

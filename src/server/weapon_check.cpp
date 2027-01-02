@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "game/tick.h"
 #include "game/weapon_rules.h"
 #include "game/weapons.h"
 #include "server/visibility.h"
@@ -11,7 +12,7 @@ namespace sarac::server {
 
 namespace wr = weapon_rules;
 
-WeaponLimits weaponLimitsOf(const inv::Items& items, const Catalog& cat, uint8_t type, bool tower) {
+WeaponLimits weaponLimitsOf(const inv::Items& items, const Catalog& cat, WeaponType type, bool tower) {
   WeaponLimits l;
   if (tower) {
     l.maxSpeed = weapons::kProjectileSpeedUpgraded;
@@ -19,7 +20,7 @@ WeaponLimits weaponLimitsOf(const inv::Items& items, const Catalog& cat, uint8_t
     l.guided = true;
     return l;
   }
-  const int ammo = type == 1 ? 0 : inv::launcherAmmoFor(type);
+  const int ammo = type == WeaponType::LightTorpedo ? 0 : inv::launcherAmmoFor(type);
   if (ammo < 0) return l;
   const bool u2 = inv::launcherInstalled(items, cat, ammo, 2);
   const weapons::Shot b = weapons::baseShot(ammo, false, u2);
@@ -75,7 +76,7 @@ WeaponVerdict weaponLaunch(const net::WeaponEntry& e, const int32_t sub[3], int 
 WeaponVerdict weaponStep(WeaponTrack& tr, const net::WeaponEntry& e, const int32_t sub[3], int subRadius, int subSpeed,
                          int64_t t, const WeaponTolerance& tol) {
   const int64_t dt = std::max<int64_t>(t - tr.t, 0);
-  const int ticks = int((dt + wr::kTickMs - 1) / wr::kTickMs);
+  const int ticks = int((dt + kTickMs - 1) / kTickMs);
   const WeaponLimits& L = tr.lim;
   if (L.net) {  // the package / net hang at the SARAC: speed, within its range of it
     if (e.speed > std::max({L.maxSpeed, subSpeed, tr.speed}) + tol.speedSlack) return WeaponVerdict::Speed;

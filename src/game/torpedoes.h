@@ -6,6 +6,7 @@
 
 #include "game/police.h"
 #include "game/torpedo_sim.h"
+#include "game/weapon_type.h"
 #include "game/world_objects.h"
 
 namespace sarac {
@@ -19,7 +20,8 @@ struct Torpedo : torpedo_sim::Flight {
   int burst = -1;       // police torpedo: target redirected to a BURST_OBJECT (FUN_00533800); -2 = target cleared
   int bubbleMs = 0;     // +0x220: bubble trail clock (FUN_005244d0 / FUN_00524960)
   int police = -1;      // owner +0x224: police boat (city * 8 + n), guided at the player (FUN_00470040)
-  uint8_t netType = 1, netId = 0;  // stepInfo: vtable +0x60 type number, +0x146 running number (0: not reported)
+  WeaponType netType = WeaponType::LightTorpedo;  // stepInfo: the type number (vtable +0x60)
+  uint8_t netId = 0;  // stepInfo: the running number (+0x146; 0: not reported)
   int tower = -1;       // torpedo of the towers of this refinery (FUN_00515a70, owner = the platform)
   bool towerGuided = false;  // tower level mask bit 4 (FUN_005251f0 at the own SARAC)
 };
@@ -27,7 +29,9 @@ struct Torpedo : torpedo_sim::Flight {
 // guided: locked on a target, a police boat's or a guided tower torpedo
 inline bool torpedoGuided(const Torpedo& t) { return t.target >= 0 || t.police >= 0 || t.towerGuided; }
 // A215: the unguided harpoon is a plain projectile (FUN_00522ff0, vtable 0x594BF4) with its own tick FUN_005231f0
-inline bool torpedoHarpoon(const Torpedo& t) { return !torpedoGuided(t) && t.netType == 3 && t.tower < 0; }
+inline bool torpedoHarpoon(const Torpedo& t) {
+  return !torpedoGuided(t) && t.netType == WeaponType::Harpoon && t.tower < 0;
+}
 
 // FUN_00525340: a guided torpedo stays at the launching ship for DAT_005dadd0 = 1000 ms (+20 per tick); the tower's
 // stays at its start (the platform stands still), a police boat's 500 cm ahead of the boat (`boat`, nullptr when

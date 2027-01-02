@@ -3,8 +3,14 @@
 
 #include <cmath>
 #include "core/fixmath.h"
+#include "game/tick.h"
 
 namespace sarac {
+
+namespace {
+// the glide lasts 2500 ms: the steps are the whole way * tick / duration (FUN_00420630: * 0x14 / 0x9C4)
+constexpr int kGlideMs = 2500;
+}  // namespace
 
 void DockRun::plan(const Vec3& subPos, float yaw, float pitch, float roll, const Vec3* gateNormal) {
   const double cy = std::cos(yaw), sy = std::sin(yaw), cp = std::cos(pitch), sp = std::sin(pitch);
@@ -20,30 +26,24 @@ void DockRun::plan(const Vec3& subPos, float yaw, float pitch, float roll, const
   const float p0[3] = {subPos.x, subPos.y, subPos.z}, t0[3] = {to.x, to.y, to.z};
   for (int k = 0; k < 3; ++k) {
     pos[size_t(k)] = int(std::lround(p0[k]));
-    dpos[size_t(k)] = (int(std::lround(t0[k])) - pos[size_t(k)]) * 20 / 2500;
+    dpos[size_t(k)] = (int(std::lround(t0[k])) - pos[size_t(k)]) * kTickMs / kGlideMs;
     dir[size_t(k)] = int(std::lround(f[k] * 1024));
     up[size_t(k)] = int(std::lround((u0[k] * cr + r0[k] * sr) * 1024));
-    ddir[size_t(k)] = -(dir[size_t(k)] + n[size_t(k)]) * 20 / 2500;
+    ddir[size_t(k)] = -(dir[size_t(k)] + n[size_t(k)]) * kTickMs / kGlideMs;
   }
 }
 
 void DockRun::advance(double elapsedMs) {
   // no collision during the glide - the branch of FUN_004b66a0 returns before it
-  auto cross = [](const std::array<int, 3>& a, const std::array<int, 3>& b) {  // FUN_00553370
-    const int x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - b[0] * a[1];
-    const int len = fx::length3(x, y, z);
-    if (len == 0) return std::array<int, 3>{0x400, 0, 0};
-    return std::array<int, 3>{fx::shiftDiv(x, 10, len), fx::shiftDiv(y, 10, len), fx::shiftDiv(z, 10, len)};
-  };
-  const int want = int(elapsedMs / 20.0);
+  const int want = int(elapsedMs / kTickMs);
   for (; ticks < want; ++ticks) {
     for (int k = 0; k < 3; ++k) {
       pos[size_t(k)] += dpos[size_t(k)];
       dir[size_t(k)] += ddir[size_t(k)];
     }
-    const std::array<int, 3> side = cross(up, dir);
-    up = cross(dir, side);
-    dir = cross(side, up);
+    const std::array<int, 3> side = fx::cross1024(up, dir);
+    up = fx::cross1024(dir, side);
+    dir = fx::cross1024(side, up);
   }
 }
 

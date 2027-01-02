@@ -25,6 +25,18 @@ user's own installation (`--data`, `OPENSARAC_DATA`, `GameDir` in `opensarac.cfg
   with a forged message; update "Checks per message" in `docs/server.md`.
 - **The server stores its complete state** in the database; new state needs loading at start, saving (periodically or
   on change) and a restart self test.
+- **Other screen sizes and aspect ratios: like a good remaster.** The chosen resolution is exact: 640×480 stays 4:3
+  like the original, with all its options; wide screens come from a wide resolution in the list (854×480, 1280×720, …).
+  3D scenes are Hor+ (the same vertical view, more to the sides; never cut top/bottom, never stretch). The original's
+  interface (HUD, dialogs, menus, text) stays undistorted 4:3 in the middle, scaled to the screen height, input in
+  640×480 coordinates. Whatever is rendered live (sea, city, menu scene) is drawn across the full width; pre-rendered
+  pictures are never stretched - fill the sides (blurred), continue their frame (cabin) or replace them by a live scene.
+  Each such addition gets its own ID in `docs/deviations.md`; where it clearly changes the picture it can be switched off.
+- **Names say what a value means**, with its unit where it has one (`dtSeconds`, `rangeCm`, `delayMs`, `sender`,
+  `animalType`), in short functions too. Single letters only for loop counters and coordinates (`x`, `y`, `z`). Names
+  of the original (`FUN_…`, `DAT_…`, offsets) are never used as identifiers.
+- **Comments say first what the code does and why**, then where it comes from, in parentheses at the end:
+  `// the leak runs in the same 20-ms ticks as the consumption (FUN_004b66a0)`.
 - Small, complete steps; update the docs together with the code; comments and docs in English.
 
 ## Build and test
@@ -36,14 +48,19 @@ build-rel/sarac_selftest --only 'outpost*,refLevel' <game dir> # only these sect
 build-rel/sarac_selftest --no-data                             # only the sections without game data
 cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DSARAC_SANITIZE=ON   # ASan + UBSan
 python3 -I tools/check_public.py src tests config CMakeLists.txt docs           # no original files
+python3 -I tools/tidy_report.py --changed origin/main   # clang-format + clang-tidy on the changed lines
 ```
 - The self test lives in `tests/selftest/`: one file per area with a function `run…()` (called in order from `main.cpp`);
-  switches, helpers and all result variables are in `common.h`.
+  switches, helpers and all result variables are in `common.h`. Network sections with a server and scripted clients
+  use `NetRig` there (database, server on a free port, clients, `pump`).
 - Every test block is `if (section({"name"})) { … }`; conditions as `x = CK(a) && CK(b)` (a failing part is logged with
   its file and line). A new section needs a result variable (`common.h`) and an entry in `results[]` (`main.cpp`);
   sections without game data are listed in `tests/selftest_nodata.inc`; heavy sections can be assigned to a shard in
   `kShardOf` (`common.h`).
 - Only commit after a green build and test.
+- `tidy_report.py --changed` checks only the changed lines; in the CI its findings fail a pull request from 1.0.6 on
+  (warnings in 1.0.5). A changed line that declares a short name needs a new name (with its uses); the length and the
+  complexity of a function only warn.
 
 ## Layout
 | Path | Content |

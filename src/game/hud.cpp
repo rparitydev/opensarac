@@ -3,6 +3,7 @@
 #include <sstream>
 
 #include "core/font.h"
+#include "core/math_constants.h"
 #include "core/textfile.h"
 #include "core/vfs.h"
 #include "game/ui.h"
@@ -194,7 +195,7 @@ void drawHudElement(Framebuffer& fb, Ui& ui, const Font& f, const HudElement& e,
       // r (r = w/2): s = right x forward horizontally = cos(roll), c = |sin(roll)|, dy = r s >> 10, dx = r c >> 10
       // (<= 2 -> 0); the upper end leans right when the right axis points up (+0x9C >= 0), all (0,200,0)
       const int r = e.w / 2, q = e.w / 4;
-      const double rr = e.angle * 3.14159265358979 / 180.0;
+      const double rr = e.angle * kPiShort / 180.0;
       const int s1024 = int(std::cos(rr) * 1024.0), c1024 = int(std::abs(std::sin(rr)) * 1024.0);
       const int dy = r * s1024 >> 10;
       int dx = r * c1024 >> 10;

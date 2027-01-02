@@ -9,10 +9,10 @@ void runServerRules() {
   if (section({"moveHonest"})) {
     FrontEnd fe(*vfs);
     fe.newPlayer();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
     const move::Tolerance tol;
     const server::Config dcfg;  // the server's defaults: window, tolerance, slack and push (Server::moveVerdict)
     const move::Tolerance stol{dcfg.moveTolerancePercent, dcfg.moveSlackCm + dcfg.movePushCm};
@@ -20,28 +20,28 @@ void runServerRules() {
     double worstH = 0, worstDown = 0, worstWin[9] = {};
     int reports = 0, refused = 0, below = 0, inside = 0, dockInside = 0, docks = 0, streak = 0, maxStreak = 0;
     std::mt19937 rng(260);
-    const auto gates = w.debugCityGates();
+    const auto gates = world.debugCityGates();
     for (int cls = 0; cls < int(fe.shipClasses().size()); ++cls) {
       fe.player.shipClass = cls;
       fe.loadShip();
-      w.setShip(&fe.player.ship);
-      w.setShipClass(cls);
+      world.setShip(&fe.player.ship);
+      world.setShipClass(cls);
       const ShipClass& sc = fe.shipClasses()[size_t(cls)];
       const int vmax = move::maxSpeed(sc, fe.player, fe.catalog(), false), vv = move::maxVertSpeed(sc);
       for (int run = 0; run < 6; ++run) {
-        const World::DebugGate& g = gates[size_t(rng() % gates.size())];
-        Vec3 nh = g.normal;
+        const TestWorld::DebugGate& gate = gates[size_t(rng() % gates.size())];
+        Vec3 nh = gate.normal;
         nh.y = 0;
         nh = nh * (1.0f / std::hypot(nh.x, nh.z));
         // runs 0..2: towards a city building from 60 m (it collides, slides, gets pushed); 3..5: random steering
         const float back = run < 3 ? 6000.0f : 30000.0f;
-        const Vec3 p = g.centre + nh * back;
+        const Vec3 p = gate.centre + nh * back;
         const float yaw = run < 3 ? std::atan2(-nh.x, -nh.z) : float(rng() % 628) / 100.0f;
-        w.setSubWorldPose(p.x, std::max(g.centre.y, w.groundHeight(p.x, p.z) + 800), p.z, yaw);
+        world.setSubWorldPose(p.x, std::max(gate.centre.y, world.groundHeight(p.x, p.z) + 800), p.z, yaw);
         for (SubAction a : {SubAction::ThrottleUp, SubAction::Sink, SubAction::NoseDown, SubAction::YawLeft})
-          w.subAction(a, false);
-        w.subAction(SubAction::ThrottleUp, true);
-        Vec3 last = w.subPos();
+          world.subAction(a, false);
+        world.subAction(SubAction::ThrottleUp, true);
+        Vec3 last = world.subPos();
         std::vector<Vec3> hist{last};
         streak = 0;
         int tick = 0;
@@ -49,12 +49,12 @@ void runServerRules() {
           if (run >= 3 && tick % 50 == 0) {  // a new random input every second
             const SubAction acts[] = {SubAction::Sink, SubAction::Climb, SubAction::NoseDown, SubAction::NoseUp,
                                       SubAction::YawLeft, SubAction::YawRight, SubAction::RollLeft, SubAction::Level};
-            for (SubAction a : acts) w.subAction(a, false);
-            w.subAction(acts[rng() % 8], true);
+            for (SubAction a : acts) world.subAction(a, false);
+            world.subAction(acts[rng() % 8], true);
           }
-          w.update(0.02f);
+          world.update(0.02f);
           if ((tick + 1) % 13 == 0) {
-            const Vec3 q = w.subPos();
+            const Vec3 q = world.subPos();
             const double dx = q.x - last.x, dy = q.y - last.y, dz = q.z - last.z;
             const double s = 0.26 * (100.0 + tol.percent) / 100.0;
             worstH = std::max(worstH, (std::hypot(dx, dz) - tol.slackCm) / (vmax * s));
@@ -69,8 +69,8 @@ void runServerRules() {
                 std::printf("moveHonest: class %d run %d tick %d move (%.0f %.0f %.0f) vmax %d vert %d\n", cls, run,
                             tick, dx, dy, dz, vmax, vv);
             }
-            below += q.y < w.groundHeight(q.x, q.z) - 1;
-            const bool in = w.insideObject(q);
+            below += q.y < world.groundHeight(q.x, q.z) - 1;
+            const bool in = world.insideObject(q);
             inside += in;
             streak = in ? streak + 1 : 0;
             maxStreak = std::max(maxStreak, streak);
@@ -86,9 +86,9 @@ void runServerRules() {
         for (SubAction a : {SubAction::ThrottleUp, SubAction::Sink, SubAction::Climb, SubAction::NoseDown,
                             SubAction::NoseUp, SubAction::YawLeft, SubAction::YawRight, SubAction::RollLeft,
                             SubAction::Level})
-          w.subAction(a, false);
-        w.subAction(SubAction::Stop, true);
-        w.subAction(SubAction::Stop, false);
+          world.subAction(a, false);
+        world.subAction(SubAction::Stop, true);
+        world.subAction(SubAction::Stop, false);
       }
     }
     // docking flights into every gate (a fresh world like dockAll): the centre on the way (positions the client still
@@ -96,17 +96,18 @@ void runServerRules() {
     {
       FrontEnd f2(*vfs);
       f2.newPlayer();
-      World w2(*vfs);
+      TestWorld w2(*vfs);
       w2.setCargo(&f2.player.cargo);
       w2.setPlayer(&f2.player);
       w2.setShip(&f2.player.ship);
       w2.setShipClass(f2.player.shipClass);
-      for (const World::DebugGate& g : w2.debugCityGates()) {
-        Vec3 nh = g.normal;
+      for (const TestWorld::DebugGate& gate : w2.debugCityGates()) {
+        Vec3 nh = gate.normal;
         nh.y = 0;
         nh = nh * (1.0f / std::hypot(nh.x, nh.z));
-        const Vec3 p = g.centre + nh * 4000.0f;
-        w2.setSubWorldPose(p.x, std::max(g.centre.y, w2.groundHeight(p.x, p.z) + 800), p.z, std::atan2(-nh.x, -nh.z));
+        const Vec3 p = gate.centre + nh * 4000.0f;
+        w2.setSubWorldPose(p.x, std::max(gate.centre.y, w2.groundHeight(p.x, p.z) + 800), p.z,
+                           std::atan2(-nh.x, -nh.z));
         w2.subAction(SubAction::ThrottleUp, true);
         for (int t = 0; t < 600 && !w2.canDock(); ++t) {
           w2.update(0.02f);
@@ -121,7 +122,7 @@ void runServerRules() {
             dockInside += w2.insideObject(w2.subPos());
           }
         }
-        w2.undock(g.city);
+        w2.undock(gate.city);
       }
     }
     std::printf("moveHonest: centre inside an object %d (drives, longest run %d reports), %d (%d docking flights)\n",
@@ -139,16 +140,16 @@ void runServerRules() {
   if (section({"throttleHonest"})) {
     FrontEnd fe(*vfs);
     fe.newPlayer();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
     const server::Config dcfg;
     const move::Tolerance tol{dcfg.moveTolerancePercent, dcfg.moveSlackCm + dcfg.movePushCm};
     int reports = 0, flagged = 0;
     double worst = 0;
     std::mt19937 rng(263);
-    const auto gates = w.debugCityGates();
+    const auto gates = world.debugCityGates();
     struct Pt { Vec3 p; double reach; int64_t t; };
     auto judge = [&](std::vector<Pt>& hist, const Vec3& q, double reach, int64_t t, const char* what) {
       const Pt* a = &hist.front();
@@ -164,53 +165,54 @@ void runServerRules() {
     for (int cls = 0; cls < int(fe.shipClasses().size()); ++cls) {
       fe.player.shipClass = cls;
       fe.loadShip();
-      w.setShip(&fe.player.ship);
-      w.setShipClass(cls);
+      world.setShip(&fe.player.ship);
+      world.setShipClass(cls);
       const ShipClass& sc = fe.shipClasses()[size_t(cls)];
       int vmax = 0, vrev = 0;
       move::maxSpeeds(sc, fe.player, fe.catalog(), false, vmax, vrev);
       for (int run = 0; run < 3; ++run) {
-        const World::DebugGate& g = gates[size_t(rng() % gates.size())];
-        Vec3 nh = g.normal;
+        const TestWorld::DebugGate& gate = gates[size_t(rng() % gates.size())];
+        Vec3 nh = gate.normal;
         nh.y = 0;
         nh = nh * (1.0f / std::hypot(nh.x, nh.z));
         const float back = run < 1 ? 6000.0f : 30000.0f;
-        const Vec3 p = g.centre + nh * back;
+        const Vec3 p = gate.centre + nh * back;
         const float yaw = run < 1 ? std::atan2(-nh.x, -nh.z) : float(rng() % 628) / 100.0f;
-        w.setSubWorldPose(p.x, std::max(g.centre.y, w.groundHeight(p.x, p.z) + 800), p.z, yaw);
+        world.setSubWorldPose(p.x, std::max(gate.centre.y, world.groundHeight(p.x, p.z) + 800), p.z, yaw);
         for (SubAction a : {SubAction::ThrottleUp, SubAction::ThrottleDown, SubAction::Reverse, SubAction::Sink,
                             SubAction::NoseDown, SubAction::YawLeft})
-          w.subAction(a, false);
-        w.subAction(SubAction::ThrottleUp, true);
+          world.subAction(a, false);
+        world.subAction(SubAction::ThrottleUp, true);
         move::SpeedBound b;
-        std::vector<Pt> hist{{w.subPos(), 0, 0}};
-        int tPrev = w.sub().throttlePercent();
+        std::vector<Pt> hist{{world.subPos(), 0, 0}};
+        int tPrev = world.sub().throttlePercent();
         SubAction held = SubAction::ThrottleUp;
         for (int tick = 0; tick < 50 * 30; ++tick) {
           if (tick % 25 == 0 && (run >= 1 || tick > 50 * 3)) {  // a new throttle / steering input every half second
-            w.subAction(held, false);
+            world.subAction(held, false);
             const SubAction acts[] = {SubAction::ThrottleUp, SubAction::ThrottleUp, SubAction::ThrottleDown,
                                       SubAction::Reverse, SubAction::Stop, SubAction::YawLeft, SubAction::NoseDown,
                                       SubAction::NoseUp, SubAction::EngineToggle};
             held = acts[rng() % 9];
-            w.subAction(held, true);
+            world.subAction(held, true);
             if (held == SubAction::Stop || held == SubAction::EngineToggle) {
-              w.subAction(held, false);
+              world.subAction(held, false);
               held = SubAction::Level;
             }
           }
-          w.update(0.02f);
+          world.update(0.02f);
           if ((tick + 1) % 13 == 0) {
-            const int t = w.sub().throttlePercent();
+            const int t = world.sub().throttlePercent();
             b.step(260, tPrev, t, vmax, vrev);
             tPrev = t;
-            judge(hist, w.subPos(), b.reach, int64_t(tick + 1) * 20, "drive");
+            judge(hist, world.subPos(), b.reach, int64_t(tick + 1) * 20, "drive");
           }
         }
-        w.subAction(held, false);
-        w.subAction(SubAction::Stop, true);
-        w.subAction(SubAction::Stop, false);
-        if (!w.sub().engines) w.subAction(SubAction::EngineToggle, true), w.subAction(SubAction::EngineToggle, false);
+        world.subAction(held, false);
+        world.subAction(SubAction::Stop, true);
+        world.subAction(SubAction::Stop, false);
+        if (!world.sub().engines)
+          world.subAction(SubAction::EngineToggle, true), world.subAction(SubAction::EngineToggle, false);
       }
     }
     // docking flights into every gate (the docking moves the SARAC itself)
@@ -218,19 +220,20 @@ void runServerRules() {
     {
       FrontEnd f2(*vfs);
       f2.newPlayer();
-      World w2(*vfs);
+      TestWorld w2(*vfs);
       w2.setCargo(&f2.player.cargo);
       w2.setPlayer(&f2.player);
       w2.setShip(&f2.player.ship);
       w2.setShipClass(f2.player.shipClass);
       int vmax = 0, vrev = 0;
       move::maxSpeeds(f2.shipClasses()[size_t(f2.player.shipClass)], f2.player, f2.catalog(), false, vmax, vrev);
-      for (const World::DebugGate& g : w2.debugCityGates()) {
-        Vec3 nh = g.normal;
+      for (const TestWorld::DebugGate& gate : w2.debugCityGates()) {
+        Vec3 nh = gate.normal;
         nh.y = 0;
         nh = nh * (1.0f / std::hypot(nh.x, nh.z));
-        const Vec3 p = g.centre + nh * 4000.0f;
-        w2.setSubWorldPose(p.x, std::max(g.centre.y, w2.groundHeight(p.x, p.z) + 800), p.z, std::atan2(-nh.x, -nh.z));
+        const Vec3 p = gate.centre + nh * 4000.0f;
+        w2.setSubWorldPose(p.x, std::max(gate.centre.y, w2.groundHeight(p.x, p.z) + 800), p.z,
+                           std::atan2(-nh.x, -nh.z));
         move::SpeedBound b;
         std::vector<Pt> hist{{w2.subPos(), 0, 0}};
         int tPrev = w2.sub().throttlePercent(), tick = 0;
@@ -253,7 +256,7 @@ void runServerRules() {
           ++docks;
           for (int k = 0; w2.dockableCity() < 0 && k < 200; ++k) stepRep();
         }
-        w2.undock(g.city);
+        w2.undock(gate.city);
       }
     }
     std::printf("throttleHonest: %d reports, %d too far, worst share %.2f, %d docking flights\n", reports, flagged, worst,
@@ -275,48 +278,48 @@ void runServerRules() {
     FrontEnd fe(*vfs), fv(*vfs);
     fe.newPlayer();
     fv.newPlayer();
-    World w(*vfs), v(*vfs);
-    for (auto [W, F] : {std::pair<World*, FrontEnd*>{&w, &fe}, {&v, &fv}}) {
-      W->setCargo(&F->player.cargo);
-      W->setPlayer(&F->player);
-      W->setShip(&F->player.ship);
-      W->setShipClass(F->player.shipClass);
+    TestWorld world(*vfs), otherWorld(*vfs);
+    for (auto [eachWorld, eachFront] : {std::pair<TestWorld*, FrontEnd*>{&world, &fe}, {&otherWorld, &fv}}) {
+      eachWorld->setCargo(&eachFront->player.cargo);
+      eachWorld->setPlayer(&eachFront->player);
+      eachWorld->setShip(&eachFront->player.ship);
+      eachWorld->setShipClass(eachFront->player.shipClass);
     }
     std::mt19937 rng(265);
     int hits = 0, noContact = 0, over = 0, faceDiff = 0;
     double worstExcess = -1e9, worstImpact = -1e9;
     int64_t sumAmount = 0, sumAllowed = 0;
-    const auto gates = w.debugCityGates();
+    const auto gates = world.debugCityGates();
     for (int cls = 0; mfOk && cls < int(fe.shipClasses().size()); ++cls) {
       fe.player.shipClass = cls;
       fe.loadShip();
       fe.installStartTanks();
-      w.setShip(&fe.player.ship);
-      w.setShipClass(cls);
+      world.setShip(&fe.player.ship);
+      world.setShipClass(cls);
       const ShipInfo* ri = mf.ship(cls);
       const ShipInfo* vi = mf.ship(fv.player.shipClass);
       if (!ri || !vi) continue;
       for (int run = 0; run < 10; ++run) {
-        const World::DebugGate& g = gates[size_t(rng() % gates.size())];
-        Vec3 nh = g.normal;
+        const TestWorld::DebugGate& gate = gates[size_t(rng() % gates.size())];
+        Vec3 nh = gate.normal;
         nh.y = 0;
         nh = nh * (1.0f / std::hypot(nh.x, nh.z));
-        Vec3 P = g.centre + nh * 40000.0f;
-        P.y = w.groundHeight(P.x, P.z) + 8000;
-        v.setSubWorldPose(P.x, P.y, P.z, float(rng() % 628) / 100.0f);
-        for (SubAction a : {SubAction::ThrottleUp, SubAction::ThrottleDown}) v.subAction(a, false);
-        v.subAction(SubAction::Stop, true);
-        v.subAction(SubAction::Stop, false);
+        Vec3 P = gate.centre + nh * 40000.0f;
+        P.y = world.groundHeight(P.x, P.z) + 8000;
+        otherWorld.setSubWorldPose(P.x, P.y, P.z, float(rng() % 628) / 100.0f);
+        for (SubAction a : {SubAction::ThrottleUp, SubAction::ThrottleDown}) otherWorld.subAction(a, false);
+        otherWorld.subAction(SubAction::Stop, true);
+        otherWorld.subAction(SubAction::Stop, false);
         const bool victimMoves = run % 3 == 2;
-        if (victimMoves) v.subAction(SubAction::ThrottleUp, true);
+        if (victimMoves) otherWorld.subAction(SubAction::ThrottleUp, true);
         const float ang = float(rng() % 628) / 100.0f, d = 5000.0f + float(rng() % 4000);
         const Vec3 aim{P.x + float(int(rng() % 801) - 400), P.y, P.z + float(int(rng() % 801) - 400)};
         const Vec3 R{P.x + std::sin(ang) * d, P.y + float(int(rng() % 601) - 300), P.z + std::cos(ang) * d};
-        w.setSubWorldPose(R.x, R.y, R.z, std::atan2(aim.x - R.x, aim.z - R.z));
-        for (SubAction a : {SubAction::ThrottleUp, SubAction::ThrottleDown}) w.subAction(a, false);
-        w.subAction(SubAction::Stop, true);
-        w.subAction(SubAction::Stop, false);
-        w.subAction(SubAction::ThrottleUp, true);
+        world.setSubWorldPose(R.x, R.y, R.z, std::atan2(aim.x - R.x, aim.z - R.z));
+        for (SubAction a : {SubAction::ThrottleUp, SubAction::ThrottleDown}) world.subAction(a, false);
+        world.subAction(SubAction::Stop, true);
+        world.subAction(SubAction::Stop, false);
+        world.subAction(SubAction::ThrottleUp, true);
         const int holdUp = 25 + int(rng() % 150);
         RemoteSubs rs;
         struct Q { int64_t at; SubState s; };
@@ -340,17 +343,17 @@ void runServerRules() {
         bool done = false;
         for (int tick = 0; tick < 50 * 20 && !done; ++tick) {
           now += 20;
-          if (tick == holdUp) w.subAction(SubAction::ThrottleUp, false);
-          if (victimMoves && tick == 40) v.subAction(SubAction::ThrottleUp, false);
-          w.update(0.02f);
-          v.update(0.02f);
+          if (tick == holdUp) world.subAction(SubAction::ThrottleUp, false);
+          if (victimMoves && tick == 40) otherWorld.subAction(SubAction::ThrottleUp, false);
+          world.update(0.02f);
+          otherWorld.update(0.02f);
           if ((tick + phaseA) % 13 == 0) {
-            SubState s = toSubState(w.ownReport());
+            SubState s = toSubState(world.ownReport());
             s.netTime = now;
             toSrvA.push_back({now + 30 + int64_t(rng() % (lat - 29)), s});
           }
           if ((tick + phaseB) % 13 == 0) {
-            SubState s = toSubState(v.ownReport());
+            SubState s = toSubState(otherWorld.ownReport());
             s.netTime = now;
             const int64_t l1 = 30 + int64_t(rng() % (lat - 29));
             toSrvB.push_back({now + l1, s});
@@ -371,14 +374,14 @@ void runServerRules() {
             toRammer.pop_front();
           }
           rs.update(now, RemoteSubs::kDropMs, [&](const sarac::RemoteReport& r, const Vec3& p) {
-            return w.remoteGroundStep(r.shipClass, r.yaw, r.pitch, r.roll, p);
+            return world.remoteGroundStep(r.shipClass, r.yaw, r.pitch, r.roll, p);
           });
           std::vector<RemoteSubs::View> views = rs.views();
-          for (auto& vw : views) vw.pos = nearestImage(vw.pos, w.subPos());  // main.cpp
-          w.setRemoteSubs(views);
+          for (auto& vw : views) vw.pos = nearestImage(vw.pos, world.subPos());  // main.cpp
+          world.setRemoteSubs(views);
           int amount = 0, zone = 0;
-          for (const World::RemoteHit& h : w.takeRemoteHits())
-            if (h.kind == 10) {
+          for (const World::RemoteHit& h : world.takeRemoteHits())
+            if (h.kind == DamageKind::Collision) {
               amount += h.amount;
               zone = h.zone;
             }
@@ -406,8 +409,8 @@ void runServerRules() {
             done = true;
           }
         }
-        if (victimMoves) v.subAction(SubAction::ThrottleUp, false);
-        w.setRemoteSubs({});
+        if (victimMoves) otherWorld.subAction(SubAction::ThrottleUp, false);
+        world.setRemoteSubs({});
       }
     }
     std::printf("ramHonest: %d hits, no contact %d, over the limit %d, face differs %d, amount %lld "
@@ -485,7 +488,7 @@ void runServerRules() {
     MineField mf;
     const bool mfOk = mf.load(vfs->gameDir().string());
     FrontEnd fe(*vfs);
-    World w(*vfs);
+    TestWorld world(*vfs);
     const Catalog& cat = fe.catalog();
     std::mt19937 rng(266);
     int entries = 0, reports = 0, dropped = 0, guidedTurns = 0, configs = 0;
@@ -501,10 +504,10 @@ void runServerRules() {
         fe.newPlayer();
         fe.installStartTanks();
         Player& p = fe.player;
-        w.setCargo(&p.cargo);
-        w.setPlayer(&p);
-        w.setShip(&p.ship);
-        w.setShipClass(p.shipClass);
+        world.setCargo(&p.cargo);
+        world.setPlayer(&p);
+        world.setShip(&p.ship);
+        world.setShipClass(p.shipClass);
         int anchor = -1;
         if (!cargo::place(p, *launcher, -1, -1, &anchor)) continue;
         int slot = -1;
@@ -521,10 +524,10 @@ void runServerRules() {
         const inv::Items items = inv::itemsOf(p);
         // open sea, 6000 cm above the ground
         const float x = 300.5f + float(rng() % 40), z = 300.5f + float(rng() % 40);
-        w.setPose(x, z, 6000, float(rng() % 628) / 100.0f, 0);
+        world.setPose(x, z, 6000, float(rng() % 628) / 100.0f, 0);
         for (SubAction a : {SubAction::ThrottleUp, SubAction::ThrottleDown, SubAction::YawLeft, SubAction::YawRight})
-          w.subAction(a, false);
-        w.subAction(SubAction::ThrottleUp, true);
+          world.subAction(a, false);
+        world.subAction(SubAction::ThrottleUp, true);
         std::map<uint8_t, WeaponTrack> tracks, strict, strictNext;
         int64_t now = 0;
         const int phase = int(rng() % 13);
@@ -533,16 +536,16 @@ void runServerRules() {
         int shots = 0;
         for (int tick = 0; tick < 50 * 16; ++tick) {
           now += 20;
-          if (tick == 60) w.subAction(SubAction::ThrottleUp, false);
+          if (tick == 60) world.subAction(SubAction::ThrottleUp, false);
           if (tick % 90 == 30) {  // turn left / right / straight in turns
-            w.subAction(SubAction::YawLeft, false);
-            w.subAction(SubAction::YawRight, false);
+            world.subAction(SubAction::YawLeft, false);
+            world.subAction(SubAction::YawRight, false);
             const int r = int(rng() % 3);
-            if (r == 0) w.subAction(SubAction::YawLeft, true);
-            if (r == 1) w.subAction(SubAction::YawRight, true);
+            if (r == 0) world.subAction(SubAction::YawLeft, true);
+            if (r == 1) world.subAction(SubAction::YawRight, true);
           }
           if (!targetSet) {  // a foreign SARAC ahead, aside, moving aside (guided aim)
-            const RemoteReport me = w.ownReport();
+            const RemoteReport me = world.ownReport();
             const float yaw = me.yaw;
             target = me.pos + Vec3{std::sin(yaw + 0.3f) * 10000.0f, 1500.0f, std::cos(yaw + 0.3f) * 10000.0f};
             aside = Vec3{std::cos(yaw) * 8.0f, 0, -std::sin(yaw) * 8.0f};
@@ -553,14 +556,14 @@ void runServerRules() {
           tv.station = 9;
           tv.pos = target;
           tv.fresh = true;
-          w.setRemoteSubs({tv});
+          world.setRemoteSubs({tv});
           if (tick == 75 || tick == 260 || tick == 445) {
-            w.fireKey();
+            world.fireKey();
             ++shots;
           }
-          w.update(0.02f);
+          world.update(0.02f);
           if ((tick + phase) % 13 == 0) {
-            SubState s = toSubState(w.ownReport());
+            SubState s = toSubState(world.ownReport());
             s.netTime = now;
             ++reports;
             const int sv[3] = {s.vel[0], s.vel[1], s.vel[2]};
@@ -581,7 +584,8 @@ void runServerRules() {
               WeaponTrack tr;
               WeaponVerdict v;
               auto it = tracks.find(e.id);
-              if (it != tracks.end() && (it->second.type == e.type || (it->second.type == 0x0E && e.type == 0x0F))) {
+              if (it != tracks.end() && (it->second.type == e.type ||
+                                         (it->second.type == WeaponType::NetPackage && e.type == WeaponType::Net))) {
                 tr = it->second;
                 const float d0[3] = {tr.dir[0], tr.dir[1], tr.dir[2]};
                 v = weaponStep(tr, e, s.pos, radius, spd, now, tol);
@@ -596,7 +600,7 @@ void runServerRules() {
                 ++dropped;
                 ++why[size_t(v)];
                 if (dropped <= 40)
-                  std::printf("weaponHonest: %s ups %d type %d id %d verdict %d t %lld speed %d toSub %.0f radius %d new %d\n", kw, ups, e.type,
+                  std::printf("weaponHonest: %s ups %d type %d id %d verdict %d t %lld speed %d toSub %.0f radius %d new %d\n", kw, ups, int(e.type),
                               e.id, int(v), (long long)now, e.speed,
                               std::sqrt(double(e.pos[0] - s.pos[0]) * (e.pos[0] - s.pos[0]) + double(e.pos[1] - s.pos[1]) * (e.pos[1] - s.pos[1]) + double(e.pos[2] - s.pos[2]) * (e.pos[2] - s.pos[2])),
                               radius, int(it == tracks.end()));
@@ -609,7 +613,7 @@ void runServerRules() {
             strictNext.clear();
           }
         }
-        w.setRemoteSubs({});
+        world.setRemoteSubs({});
       }
     std::printf("weaponHonest: %d configs, %d entries, %d reports, %d dropped (launch %d speed %d way %d turn %d range %d), "
                 "%d guided turns; without tolerances: launch %d speed %d way %d turn %d range %d\n",
@@ -627,9 +631,9 @@ void runServerRules() {
     const int32_t sub[3] = {500000, 400000, 500000};
     const int radius = 1000;
     WeaponLimits light{6000, 25000, false, false, false}, guided{6000, 25000, true, false, false};
-    auto entry = [&](uint8_t type, int32_t dz, float yaw, int speed, int32_t dx = 0) {
+    auto entry = [&](int32_t dz, float yaw, int speed, int32_t dx = 0) {
       WeaponEntry e;
-      e.type = type;
+      e.type = WeaponType::LightTorpedo;  // the light torpedo in every case here
       e.id = 7;
       e.pos[0] = sub[0] + dx;
       e.pos[1] = sub[1];
@@ -640,35 +644,38 @@ void runServerRules() {
       return e;
     };
     WeaponTrack tr;
-    const bool far = weaponLaunch(entry(1, 30000, 0, 3000), sub, radius, 0, 0, light, tol, false, tr) == WeaponVerdict::Launch;
-    const bool fast = weaponLaunch(entry(1, 600, 0, 9000), sub, radius, 0, 0, light, tol, false, tr) == WeaponVerdict::Speed;
+    const bool far =
+        weaponLaunch(entry(30000, 0, 3000), sub, radius, 0, 0, light, tol, false, tr) == WeaponVerdict::Launch;
+    const bool fast =
+        weaponLaunch(entry(600, 0, 9000), sub, radius, 0, 0, light, tol, false, tr) == WeaponVerdict::Speed;
     // honest: start 600 ahead at 3000, 260 ms later (13 ticks: speed 3130, way <= 13 * 62.6)
-    bool honest = weaponLaunch(entry(1, 600, 0, 3000), sub, radius, 0, 0, light, tol, false, tr) == WeaponVerdict::Ok;
+    bool honest = weaponLaunch(entry(600, 0, 3000), sub, radius, 0, 0, light, tol, false, tr) == WeaponVerdict::Ok;
     WeaponTrack t2 = tr;
-    honest = honest && weaponStep(t2, entry(1, 600 + 790, 0, 3130), sub, radius, 0, 260, tol) == WeaponVerdict::Ok;
+    honest = honest && weaponStep(t2, entry(600 + 790, 0, 3130), sub, radius, 0, 260, tol) == WeaponVerdict::Ok;
     WeaponTrack t3 = tr;
-    const bool jump = weaponStep(t3, entry(1, 600 + 3000, 0, 3130), sub, radius, 0, 260, tol) == WeaponVerdict::Way;
+    const bool jump = weaponStep(t3, entry(600 + 3000, 0, 3130), sub, radius, 0, 260, tol) == WeaponVerdict::Way;
     WeaponTrack t4 = tr;
-    const bool speedUp = weaponStep(t4, entry(1, 600 + 790, 0, 6000), sub, radius, 0, 260, tol) == WeaponVerdict::Speed;
+    const bool speedUp = weaponStep(t4, entry(600 + 790, 0, 6000), sub, radius, 0, 260, tol) == WeaponVerdict::Speed;
     WeaponTrack t5 = tr;
     const bool unguidedTurn =
-        weaponStep(t5, entry(1, 600 + 780, 0.2f, 3130, 100), sub, radius, 0, 260, tol) == WeaponVerdict::Turn;
+        weaponStep(t5, entry(600 + 780, 0.2f, 3130, 100), sub, radius, 0, 260, tol) == WeaponVerdict::Turn;
     // guided: after the hold (1000 ms at the SARAC) 13 ticks may turn 13 * 0.0127 = 0.165 rad, not 0.5
     WeaponTrack g;
-    bool gHonest = weaponLaunch(entry(1, 600, 0, 3000), sub, radius, 0, 0, guided, tol, false, g) == WeaponVerdict::Ok;
-    gHonest = gHonest && weaponStep(g, entry(1, 600, 0, 3000), sub, radius, 0, 1700, tol) == WeaponVerdict::Ok;  // held
-    gHonest = gHonest && weaponStep(g, entry(1, 600 + 790, 0, 3520), sub, radius, 0, 1960, tol) == WeaponVerdict::Ok;
+    bool gHonest = weaponLaunch(entry(600, 0, 3000), sub, radius, 0, 0, guided, tol, false, g) == WeaponVerdict::Ok;
+    gHonest = gHonest && weaponStep(g, entry(600, 0, 3000), sub, radius, 0, 1700, tol) == WeaponVerdict::Ok;  // held
+    gHonest = gHonest && weaponStep(g, entry(600 + 790, 0, 3520), sub, radius, 0, 1960, tol) == WeaponVerdict::Ok;
     WeaponTrack g2 = g;
-    gHonest = gHonest && weaponStep(g2, entry(1, 600 + 1500, 0.15f, 4000, 100), sub, radius, 0, 2220, tol) == WeaponVerdict::Ok;
+    gHonest =
+        gHonest && weaponStep(g2, entry(600 + 1500, 0.15f, 4000, 100), sub, radius, 0, 2220, tol) == WeaponVerdict::Ok;
     WeaponTrack g3 = g;
     const bool guidedTurn =
-        weaponStep(g3, entry(1, 600 + 1500, 0.5f, 4000, 300), sub, radius, 0, 2220, tol) == WeaponVerdict::Turn;
+        weaponStep(g3, entry(600 + 1500, 0.5f, 4000, 300), sub, radius, 0, 2220, tol) == WeaponVerdict::Turn;
     // range: 25000 + 500; an unguided torpedo at full speed for 5 s (30000 cm) is past it
     WeaponTrack r = tr;
     r.speed = 6000;
     WeaponVerdict rv = WeaponVerdict::Ok;
     for (int k = 1; k <= 20 && rv == WeaponVerdict::Ok; ++k)
-      rv = weaponStep(r, entry(1, 600 + k * 1560, 0, 6000), sub, radius, 0, k * 260, tol);
+      rv = weaponStep(r, entry(600 + k * 1560, 0, 6000), sub, radius, 0, k * 260, tol);
     const bool range = rv == WeaponVerdict::Range;
     std::printf("weaponCheat: far %d fast %d honest %d jump %d speedUp %d unguidedTurn %d guided %d/%d range %d\n", far,
                 fast, honest, jump, speedUp, unguidedTurn, gHonest, guidedTurn, range);
@@ -688,24 +695,25 @@ void runServerRules() {
     int runs = 0, entries = 0, corrected = 0, attacks = 0;
     double worstH = 0, worstV = 0;  // the largest way beyond the movement (cm)
     for (int run = 0; run < 12; ++run) {
-      World w(*vfs);
+      TestWorld world(*vfs);
       Player pl;
       pl.ship.load(*vfs);
-      w.setPlayer(&pl);
-      w.setShip(&pl.ship);
-      const auto& boats = w.police().boats();
+      world.setPlayer(&pl);
+      world.setShip(&pl.ship);
+      const auto& boats = world.police().boats();
       if (boats.size() != 32) break;
       const int bi = (run % 4) * 8 + int(rng() % 8);
       const PoliceBoat& b = boats[size_t(bi)];
       const Vec3 at = b.toWorld(float(int(rng() % 8001) - 4000), b.offset + 6000 + float(rng() % 4000));
-      w.setPose(w.worldToCellX(at.x), w.worldToCellZ(at.z), 2000 + float(rng() % 4000), float(rng() % 628) / 100.0f, 0);
-      for (int i = 0; i < 5; ++i) w.update(0.02f);
-      w.debugHitPolice(bi, 50);
+      world.setPose(world.worldToCellX(at.x), world.worldToCellZ(at.z), 2000 + float(rng() % 4000),
+                    float(rng() % 628) / 100.0f, 0);
+      for (int i = 0; i < 5; ++i) world.update(0.02f);
+      world.debugHitPolice(bi, 50);
       const int mode = run % 4;  // 0 flee at full speed, 1 circle, 2 climb, 3 dive and turn
-      w.subAction(SubAction::ThrottleUp, true);
-      if (mode == 1 || mode == 3) w.subAction(SubAction::YawLeft, true);
-      if (mode == 2) w.subAction(SubAction::Climb, true);
-      if (mode == 3) w.subAction(SubAction::Sink, true);
+      world.subAction(SubAction::ThrottleUp, true);
+      if (mode == 1 || mode == 3) world.subAction(SubAction::YawLeft, true);
+      if (mode == 2) world.subAction(SubAction::Climb, true);
+      if (mode == 3) world.subAction(SubAction::Sink, true);
       const int lat = run % 2 ? 300 : 150;
       struct Arr { int64_t at; int boat; int32_t pos[3]; };
       std::vector<Arr> queue;
@@ -715,9 +723,9 @@ void runServerRules() {
       bool started = false;
       for (int tick = 0; tick < 50 * 25; ++tick) {
         now += 20;
-        if (tick == 80) w.subAction(SubAction::ThrottleUp, false);
-        w.update(0.02f);
-        const PoliceBoat& bb = w.police().boats()[size_t(bi)];
+        if (tick == 80) world.subAction(SubAction::ThrottleUp, false);
+        world.update(0.02f);
+        const PoliceBoat& bb = world.police().boats()[size_t(bi)];
         if (!started && bb.state == 2) {  // 0x29 with the start place
           started = true;
           ++attacks;
@@ -726,7 +734,7 @@ void runServerRules() {
         }
         if (started && (tick + phase) % 13 == 0) {
           const int64_t arrive = now + 30 + int64_t(rng() % (lat - 29));
-          for (const World::EscortOut& e : w.policeEscorts())
+          for (const World::EscortOut& e : world.policeEscorts())
             if ((e.city - 1) * 8 + e.boat == bi)
               queue.push_back({arrive, bi, {wrapWorld(e.pos.x), int32_t(e.pos.y), wrapWorld(e.pos.z)}});
         }
@@ -781,26 +789,27 @@ void runServerRules() {
     int runs = 0, attacks = 0, shots = 0, clientHits = 0, sure = 0, matched = 0, falseSure = 0, unsure = 0, miss = 0;
     int reportsOk = 0;
     for (int run = 0; run < 40 && gdOk && mfOk; ++run) {
-      World w(*vfs);
+      TestWorld world(*vfs);
       Player pl;
       pl.ship.load(*vfs);
-      w.setPlayer(&pl);
-      w.setShip(&pl.ship);
-      w.setNetDepth(true);
+      world.setPlayer(&pl);
+      world.setShip(&pl.ship);
+      world.setNetDepth(true);
       const ShipInfo* si = mf.ship(pl.shipClass);
-      const auto& boats = w.police().boats();
+      const auto& boats = world.police().boats();
       if (boats.size() != 32 || !si) break;
       const int bi = (run % 4) * 8 + int(rng() % 8);
       const PoliceBoat& b0 = boats[size_t(bi)];
       const Vec3 at = b0.toWorld(float(int(rng() % 8001) - 4000), b0.offset + 6000 + float(rng() % 4000));
-      w.setPose(w.worldToCellX(at.x), w.worldToCellZ(at.z), 2000 + float(rng() % 4000), float(rng() % 628) / 100.0f, 0);
-      for (int i = 0; i < 5; ++i) w.update(0.02f);
-      w.debugHitPolice(bi, 50);
+      world.setPose(world.worldToCellX(at.x), world.worldToCellZ(at.z), 2000 + float(rng() % 4000),
+                    float(rng() % 628) / 100.0f, 0);
+      for (int i = 0; i < 5; ++i) world.update(0.02f);
+      world.debugHitPolice(bi, 50);
       const int mode = run % 5;  // 0 stands, 1 flees, 2 circles, 3 climbs, 4 dives and turns
-      if (mode) w.subAction(SubAction::ThrottleUp, true);
-      if (mode == 2 || mode == 4) w.subAction(SubAction::YawLeft, true);
-      if (mode == 3) w.subAction(SubAction::Climb, true);
-      if (mode == 4) w.subAction(SubAction::Sink, true);
+      if (mode) world.subAction(SubAction::ThrottleUp, true);
+      if (mode == 2 || mode == 4) world.subAction(SubAction::YawLeft, true);
+      if (mode == 3) world.subAction(SubAction::Climb, true);
+      if (mode == 4) world.subAction(SubAction::Sink, true);
       const int lat = 30 + int(rng() % 271), lagTicks = int(rng() % 11);
       std::vector<VictimPoint> sent, trace;  // all reports / those the server has
       std::vector<int64_t> sentAt;
@@ -815,25 +824,25 @@ void runServerRules() {
       const int phase = int(rng() % 13);
       for (int tick = 0; tick < 50 * 30; ++tick) {
         now += 20;
-        if (tick == 80 && mode) w.subAction(SubAction::ThrottleUp, false);
+        if (tick == 80 && mode) world.subAction(SubAction::ThrottleUp, false);
         for (size_t k = 0; k < pending.size();)
           if (pending[k].at <= now) {
-            w.policeFire(bi / 8 + 1, bi % 8, pending[k].pos, pending[k].dir);
+            world.policeFire(bi / 8 + 1, bi % 8, pending[k].pos, pending[k].dir);
             pending.erase(pending.begin() + long(k));
           } else {
             ++k;
           }
-        w.update(0.02f);
-        for (const World::EnvHit& e : w.takeEnvHits()) {
+        world.update(0.02f);
+        for (const World::EnvHit& e : world.takeEnvHits()) {
           if (e.source != 5) continue;
           hitsAt.push_back(now);
           reportsOk += e.ref == bi && e.kind == kPoliceTorpedoType && e.amount == kPoliceTorpedoDamage && e.zone <= 6;
         }
-        const PoliceBoat& bb = w.police().boats()[size_t(bi)];
+        const PoliceBoat& bb = world.police().boats()[size_t(bi)];
         if (!started && bb.state == 2) {  // 0x29: the server's copy starts here; the client fires no more itself
           started = true;
           ++attacks;
-          w.setNetRefineries(true);
+          world.setNetRefineries(true);
           gd.policeBoat(bi, pc.b);
           pc.boat = bi;
           pc.b.pos = bb.pos;
@@ -843,7 +852,7 @@ void runServerRules() {
           pc.t = now;
         }
         if ((tick + phase) % 13 == 0) {
-          last = toSubState(w.ownReport());
+          last = toSubState(world.ownReport());
           sent.push_back({{last.pos[0], last.pos[1], last.pos[2]}, now});
           sentAt.push_back(now + lat);
         }
@@ -863,7 +872,7 @@ void runServerRules() {
         });
         Vec3 fp, fd;
         int64_t ft = 0;
-        if (!w.destroyed() && policeChaseAdvance(pc, trace, inFlight, env.chase, tol.maxGapMs, fp, fd, ft)) {
+        if (!world.destroyed() && policeChaseAdvance(pc, trace, inFlight, env.chase, tol.maxGapMs, fp, fd, ft)) {
           ++shots;
           PoliceBoat shotBoat = pc.b;
           shotBoat.pos = fp;
@@ -871,7 +880,7 @@ void runServerRules() {
           sims.push_back(policeShot(bi, shotBoat, now, tol));
           pending.push_back({now + lagTicks * 20, fp, fd});
         }
-        if (w.destroyed()) break;
+        if (world.destroyed()) break;
       }
       ++runs;
       clientHits += int(hitsAt.size());
@@ -909,28 +918,30 @@ void runServerRules() {
   if (section({"torpedoSim"})) {
     int ticks = 0, differ = 0, cases = 0;
     for (int kind = 0; kind < 3; ++kind) {
-      World w(*vfs);
+      TestWorld world(*vfs);
       Player pl;
       pl.ship.load(*vfs);
-      w.setPlayer(&pl);
-      w.setShip(&pl.ship);
-      w.setPose(300.5f, 300.5f, 6000, 0.3f, 0);
-      w.update(0.02f);
-      w.subAction(SubAction::ThrottleUp, true);
-      w.subAction(SubAction::YawLeft, true);
-      for (int i = 0; i < 40; ++i) w.update(0.02f);
-      const Vec3 me = w.subPos();
-      if (kind == 0) w.debugTowerTorpedo(me + Vec3{12000, 300, 4000});
-      else w.debugFireTorpedo(me + Vec3{6000, 0, -3000}, Vec3{-0.6f, 0.0f, 0.8f}, 10, kind == 1 ? 1 : 3);
-      const torpedo_sim::Flight* wf = w.debugTorpedoFlight(0);
+      world.setPlayer(&pl);
+      world.setShip(&pl.ship);
+      world.setPose(300.5f, 300.5f, 6000, 0.3f, 0);
+      world.update(0.02f);
+      world.subAction(SubAction::ThrottleUp, true);
+      world.subAction(SubAction::YawLeft, true);
+      for (int i = 0; i < 40; ++i) world.update(0.02f);
+      const Vec3 me = world.subPos();
+      if (kind == 0) world.debugTowerTorpedo(me + Vec3{12000, 300, 4000});
+      else
+        world.debugFireTorpedo(me + Vec3{6000, 0, -3000}, Vec3{-0.6f, 0.0f, 0.8f}, 10,
+                               kind == 1 ? WeaponType::LightTorpedo : WeaponType::Harpoon);
+      const torpedo_sim::Flight* wf = world.debugTorpedoFlight(0);
       if (!wf) continue;
       ++cases;
       torpedo_sim::Flight f = *wf;
       for (int i = 0; i < 150; ++i) {
-        w.update(0.02f);
-        wf = w.debugTorpedoFlight(0);
+        world.update(0.02f);
+        wf = world.debugTorpedoFlight(0);
         if (!wf) break;  // ended (ground, range, hit)
-        const Vec3 target = w.subPos();
+        const Vec3 target = world.subPos();
         torpedo_sim::step(f, kind == 0, kind == 2, kind == 0 ? &target : nullptr);
         ++ticks;
         const bool same = f.pos.x == wf->pos.x && f.pos.y == wf->pos.y && f.pos.z == wf->pos.z && f.speed == wf->speed &&
@@ -978,9 +989,9 @@ void runServerRules() {
     MineField mf;
     const bool mfOk = mf.load(vfs->gameDir().string());
     FrontEnd fe(*vfs);
-    World w(*vfs);
-    w.setNetDepth(true);
-    const RefineryData& rd = w.refineries();
+    TestWorld world(*vfs);
+    world.setNetDepth(true);
+    const RefineryData& rd = world.refineries();
     std::mt19937 rng(269);
     int shots = 0, clientHits = 0, sure = 0, both = 0, falseSure = 0, unsure = 0, miss = 0, missedHit = 0, faceSame = 0;
     int amountOk = 0;
@@ -997,22 +1008,22 @@ void runServerRules() {
       fe.newPlayer();
       fe.installStartTanks();
       Player& p = fe.player;
-      w.setCargo(&p.cargo);
-      w.setPlayer(&p);
-      w.setShip(&p.ship);
-      w.setShipClass(p.shipClass);
+      world.setCargo(&p.cargo);
+      world.setPlayer(&p);
+      world.setShip(&p.ship);
+      world.setShipClass(p.shipClass);
       const ShipInfo* si = mf.ship(p.shipClass);
       if (!si) continue;
       const RefineryPlace& pl = rf.places[size_t(k)];
       const float a = float(rng() % 6283) / 1000.0f, d = 3000.0f + float(rng() % 15000);
       const float x = float(pl.x) + std::sin(a) * d, z = float(pl.z) + std::cos(a) * d;
-      w.setPose(w.worldToCellX(x), w.worldToCellZ(z), 400.0f + float(rng() % 2500), float(rng() % 360), 0);
+      world.setPose(world.worldToCellX(x), world.worldToCellZ(z), 400.0f + float(rng() % 2500), float(rng() % 360), 0);
       for (SubAction s : {SubAction::ThrottleUp, SubAction::ThrottleDown, SubAction::YawLeft, SubAction::YawRight})
-        w.subAction(s, false);
+        world.subAction(s, false);
       const int mode = int(rng() % 3);  // 0 stands, 1 cruises, 2 cruises and turns
-      if (mode) w.subAction(SubAction::ThrottleUp, true);
-      if (mode == 2) w.subAction(rng() % 2 ? SubAction::YawLeft : SubAction::YawRight, true);
-      w.takeEnvHits();
+      if (mode) world.subAction(SubAction::ThrottleUp, true);
+      if (mode == 2) world.subAction(rng() % 2 ? SubAction::YawLeft : SubAction::YawRight, true);
+      world.takeEnvHits();
       std::vector<VictimPoint> trace;
       sarac::server::TowerShot sim;
       SubState last{};
@@ -1032,27 +1043,27 @@ void runServerRules() {
         now += 20;
         if (tick == 40) sim = towerShot(ri, k, ups, now - 20, tol);  // the server's TowerFire
         if (tick == 40 + lagTicks) {
-          if (mode) w.subAction(SubAction::ThrottleUp, false);
-          fired = w.towerFire(ri, k, ups);  // the launch takes the place before this update
+          if (mode) world.subAction(SubAction::ThrottleUp, false);
+          fired = world.towerFire(ri, k, ups);  // the launch takes the place before this update
           if (fired) ++shots;
         }
-        w.update(0.02f);
-        for (const World::EnvHit& e : w.takeEnvHits()) {
+        world.update(0.02f);
+        for (const World::EnvHit& e : world.takeEnvHits()) {
           if (e.source != 1) continue;  // collisions
           clientHit = true;
           clientFace = e.zone;
           clientAmount = e.amount;
-          amountOk += e.source == 1 && e.ref == ri && e.kind == 0x11;
+          amountOk += e.source == 1 && e.ref == ri && e.kind == DamageKind::Tower;
         }
         if ((tick + phase) % 13 == 0 || tick == 0) {
-          last = toSubState(w.ownReport());
+          last = toSubState(world.ownReport());
           last.netTime = now;
           trace.push_back({{last.pos[0], last.pos[1], last.pos[2]}, now});
           if (fired)
             towerAdvance(sim, trace, unpackAngle(last.yaw), unpackAngle(last.pitch), unpackAngle(last.roll), last.flags,
                          *si, env, tol);
         }
-        if (fired && tick > 60 && w.towerTorpedoes() == 0 && sim.result != TowerResult::Flying) break;
+        if (fired && tick > 60 && world.towerTorpedoes() == 0 && sim.result != TowerResult::Flying) break;
       }
       if (!fired) continue;
       clientHits += clientHit;
@@ -1072,7 +1083,7 @@ void runServerRules() {
         ++unsure;
       }
     }
-    w.setPlayer(nullptr);
+    world.setPlayer(nullptr);
     std::printf("towerHonest: %d shots, client hits %d, server sure %d (both %d, face/damage equal %d), false sure %d, "
                 "miss %d (client hit %d), unsure %d, reports ok %d\n",
                 shots, clientHits, sure, both, faceSame, falseSure, miss, missedHit, unsure, amountOk);
@@ -1095,9 +1106,9 @@ void runServerRules() {
     MineField mf;
     const bool mfOk = mf.load(vfs->gameDir().string());
     FrontEnd fe(*vfs);
-    World w(*vfs);
-    w.setNetDepth(true);
-    const RefineryData& rd = w.refineries();
+    TestWorld world(*vfs);
+    world.setNetDepth(true);
+    const RefineryData& rd = world.refineries();
     CrashEnv env;
     env.solid = [&](const Vec3& p) { return gd.insideObjectNet(p.x, p.y, p.z); };
     env.ground = [&](float x, float z) { return gd.groundHeight(x, z); };
@@ -1109,32 +1120,32 @@ void runServerRules() {
       fe.newPlayer();
       fe.installStartTanks();
       Player& p = fe.player;
-      w.setCargo(&p.cargo);
-      w.setPlayer(&p);
-      w.setShip(&p.ship);
-      w.setShipClass(p.shipClass);
+      world.setCargo(&p.cargo);
+      world.setPlayer(&p);
+      world.setShip(&p.ship);
+      world.setShipClass(p.shipClass);
       const ShipInfo* si = mf.ship(p.shipClass);
       if (!si) continue;
       int vmax = 0, vrev = 0;
-      move::maxSpeeds(w.shipClassData(), p, fe.catalog(), true, vmax, vrev);
+      move::maxSpeeds(world.shipClassData(), p, fe.catalog(), true, vmax, vrev);
       const int kind = sc % 2;  // 0 seabed, 1 refinery
-      for (int a = 0; a < int(SubAction::Count); ++a) w.subAction(SubAction(a), false);
+      for (int a = 0; a < int(SubAction::Count); ++a) world.subAction(SubAction(a), false);
       if (kind == 0) {
-        w.setPose(300.5f + float(rng() % 400), 300.5f + float(rng() % 400), 600.0f + float(rng() % 3500),
-                  float(rng() % 360), 0);
+        world.setPose(300.5f + float(rng() % 400), 300.5f + float(rng() % 400), 600.0f + float(rng() % 3500),
+                      float(rng() % 360), 0);
       } else {
         const Refinery& rf = rd.refineries[rng() % rd.refineries.size()];
         const float a = float(rng() % 6283) / 1000.0f, d = 4000.0f + float(rng() % 6000);
         const float x = float(rf.x) + std::sin(a) * d, z = float(rf.z) + std::cos(a) * d;
         const float yawDeg = std::atan2(float(rf.x) - x, float(rf.z) - z) * 57.2958f + float(int(rng() % 21) - 10);
-        w.setPose(w.worldToCellX(x), w.worldToCellZ(z), 300.0f + float(rng() % 1500), yawDeg, 0);
+        world.setPose(world.worldToCellX(x), world.worldToCellZ(z), 300.0f + float(rng() % 1500), yawDeg, 0);
       }
-      w.update(0.02f);
-      w.takeEnvHits();
-      w.subAction(SubAction::ThrottleUp, true);
+      world.update(0.02f);
+      world.takeEnvHits();
+      world.subAction(SubAction::ThrottleUp, true);
       if (kind == 0) {
-        w.subAction(SubAction::NoseDown, true);
-        if (rng() % 2) w.subAction(SubAction::Sink, true);
+        world.subAction(SubAction::NoseDown, true);
+        if (rng() % 2) world.subAction(SubAction::Sink, true);
       }
       struct Hit { int64_t t; int source, amount; };
       std::vector<Hit> hits;
@@ -1145,12 +1156,12 @@ void runServerRules() {
       bool lastFree = false;
       for (int tick = 0; tick < 50 * 7; ++tick) {
         now += 20;
-        if (tick == 60) w.subAction(SubAction::ThrottleUp, false);
-        if (kind == 0 && tick == 25 + int(rng() % 40)) w.subAction(SubAction::NoseDown, false);
-        w.update(0.02f);
-        for (const World::EnvHit& e : w.takeEnvHits()) hits.push_back({now, e.source, e.amount});
-        const RemoteReport me = w.ownReport();
-        const bool free = !w.sub().groundContact && !w.sub().blocked;
+        if (tick == 60) world.subAction(SubAction::ThrottleUp, false);
+        if (kind == 0 && tick == 25 + int(rng() % 40)) world.subAction(SubAction::NoseDown, false);
+        world.update(0.02f);
+        for (const World::EnvHit& e : world.takeEnvHits()) hits.push_back({now, e.source, e.amount});
+        const RemoteReport me = world.ownReport();
+        const bool free = !world.sub().groundContact && !world.sub().blocked;
         if (free && lastFree) {
           const Vec3 dv = me.vel - lastVel;
           maxChange = std::max(maxChange, double(std::sqrt(dv.x * dv.x + dv.y * dv.y + dv.z * dv.z)) * 50.0);
@@ -1169,7 +1180,7 @@ void runServerRules() {
           r.flags = s.flags;
           reps.push_back(r);
         }
-        if (w.destroyed()) break;
+        if (world.destroyed()) break;
       }
       ++runs;
       for (const Hit& h : hits) (h.source == 4 ? groundHits : objHits) += 1;
@@ -1203,7 +1214,7 @@ void runServerRules() {
         }
       }
     }
-    w.setPlayer(nullptr);
+    world.setPlayer(nullptr);
     std::printf("crashHonest: %d runs, client object hits %d (proved %d, false %d), ground hits %d (proved %d, false %d), "
                 "velocity change without contact up to %.0f cm/s per s\n",
                 runs, objHits, objProved, falseObj, groundHits, groundProved, falseGround, maxChange);
@@ -1220,23 +1231,22 @@ void runServerRules() {
     using namespace sarac::server;
     FrontEnd fe(*vfs);
     fe.newPlayer();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setNetRefineries(true);
-    w.setNetDepth(true);  // online: the pressure damage is the server's
-    w.setOwnStation(3);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setNetRefineries(true);
+    world.setNetDepth(true);  // online: the pressure damage is the server's
+    world.setOwnStation(3);
     MineField mf;
     const bool mfOk = mf.load(vfs->gameDir().string());
     AnimalRules rules;
     const bool rulesOk = rules.load(Config{}.economyDir);
-    const auto& d = w.animalData();
+    const auto& d = world.animalData();
     std::vector<int> att;
     for (int i = 0; i < int(d.animals().size()); ++i) {
       const AnimalType& ty = d.types()[size_t(d.animals()[size_t(i)].type)];
-      if (ty.attack && !ty.group && ty.damagePts > 0 && w.animalOb(d.animals()[size_t(i)].type))
-        att.push_back(i);
+      if (ty.attack && !ty.group && ty.damagePts > 0 && world.animalOb(d.animals()[size_t(i)].type)) att.push_back(i);
     }
     std::mt19937 rng(261);
     int runs = 0, clientHits = 0, contacts = 0, falseForced = 0, unseen = 0, moving = 0, restarts = 0, silentFound = 0;
@@ -1247,35 +1257,36 @@ void runServerRules() {
       fe.player.shipClass = cls;
       fe.loadShip();
       fe.installStartTanks();  // without oxygen it would suffocate
-      w.setShip(&fe.player.ship);
-      w.setShipClass(cls);
+      world.setShip(&fe.player.ship);
+      world.setShipClass(cls);
       const ShipInfo* si = mf.ship(cls);
       if (!si) continue;
       for (int run = 0; run < 6; ++run) {
         const int pick = att[size_t(rng() % att.size())];
         Vec3 a;
-        w.animalPos(pick, a);
+        world.animalPos(pick, a);
         const AnimalType& pty = d.types()[size_t(d.animals()[size_t(pick)].type)];
         const float ang = float(rng() % 628) / 100.0f;
         const float dist = float(pty.attackDistance) * (0.15f + 0.25f * float(rng() % 100) / 100.0f);
         const float px = a.x + std::sin(ang) * dist, pz = a.z + std::cos(ang) * dist;
-        const float py = std::max(a.y, w.groundHeight(px, pz) + 1500.0f);
-        w.setPose(w.worldToCellX(px), w.worldToCellZ(pz), py - w.groundHeight(px, pz), float(rng() % 628) / 100.0f, 0);
-        w.debugSub().resetMotion();
+        const float py = std::max(a.y, world.groundHeight(px, pz) + 1500.0f);
+        world.setPose(world.worldToCellX(px), world.worldToCellZ(pz), py - world.groundHeight(px, pz),
+                      float(rng() % 628) / 100.0f, 0);
+        world.debugSub().resetMotion();
         for (auto& an : const_cast<Animals&>(d).animals()) {  // a clean board: no attack, no hold
           an.state = 0;
           an.noAttack = false;
           an.target = 0;
         }
-        (void)w.takeAnimalNet();
+        (void)world.takeAnimalNet();
         int64_t T = 0;
         int subj = -1;
         World::AnimalNet ask;
         for (int k = 0; k < 100 && subj < 0; ++k) {
-          w.update(0.02f);
+          world.update(0.02f);
           T += 20;
-          for (const auto& n : w.takeAnimalNet())
-            if (n.kind == 0 && subj < 0) {
+          for (const auto& n : world.takeAnimalNet())
+            if (n.kind == AnimalNetKind::AttackAsk && subj < 0) {
               subj = n.animal;
               ask = n;
             }
@@ -1293,9 +1304,9 @@ void runServerRules() {
         }
         sim.state = 1;
         sim.target = 0;
-        const ObModel& aob = *w.animalOb(sim.type);
+        const ObModel& aob = *world.animalOb(sim.type);
         const auto g = [&](float x, float z) {
-          return w.groundHeight(float(wrapWorld(float(ref[0]) + x)), float(wrapWorld(float(ref[2]) + z)));
+          return world.groundHeight(float(wrapWorld(float(ref[0]) + x)), float(wrapWorld(float(ref[2]) + z)));
         };
         int64_t simMs = T + lat, contact = -1, clientHit = -1;  // the request reaches the server after lat
         const int64_t grantAt = T + 2 * lat;
@@ -1309,21 +1320,22 @@ void runServerRules() {
         bool hasSeen = false;
         for (int f = 0; f < 3000 && !ended; ++f) {
           if (drive && granted) {
-            w.debugSub().setAction(SubAction::ThrottleUp, f % 50 < 5);
-            w.debugSub().setAction(SubAction::YawLeft, f % 200 < 30);
+            world.debugSub().setAction(SubAction::ThrottleUp, f % 50 < 5);
+            world.debugSub().setAction(SubAction::YawLeft, f % 200 < 30);
           }
-          w.update(0.02f);
+          world.update(0.02f);
           T += 20;
           if (!granted && T >= grantAt) {
-            w.applyAnimalAttack(1, subj, 3, 0);
+            world.applyAnimalAttack(AnimalAttackKind::Granted, subj, 3, 0);
             granted = true;
           }
-          for (const auto& n : w.takeAnimalNet()) {
-            if (n.kind == 3 && n.animal == subj) {
+          for (const auto& n : world.takeAnimalNet()) {
+            if (n.kind == AnimalNetKind::AttackEnded && n.animal == subj) {
               ended = true;
               if (n.value == 1) clientHit = T;
             }
-            if (n.kind == 10 && n.animal == subj) {  // the start of the client's chase (kind 5) reaches the referee later
+            // the start of the client's chase (AnimalAttack ChaseStarted) reaches the referee later
+            if (n.kind == AnimalNetKind::ChaseStarted && n.animal == subj) {
               startAt = T + lat;
               startT = T;
               startPose = n;
@@ -1343,7 +1355,7 @@ void runServerRules() {
             ++restarts;
           }
           if (f % 5 == 0) {
-            SubState st = toSubState(w.ownReport());
+            SubState st = toSubState(world.ownReport());
             st.netTime = T;
             wire.emplace_back(T + lat, st);
           }
@@ -1360,7 +1372,7 @@ void runServerRules() {
             if (contact < 0 && chaseInAnimal(seen, *si, ref, simMs, sim.pos, sim.dir, aob, rules.contactMarginCm))
               contact = simMs;
           }
-          if (granted && w.animalState(subj) == 1) {
+          if (granted && world.animalState(subj) == 1) {
             const Animal& ca = d.animals()[size_t(subj)];
             const double dx = wrapDelta(ref[0], wrapWorld(float(ca.pos[0]))) - sim.pos[0],
                          dy = double(ca.pos[1]) - sim.pos[1], dz = wrapDelta(ref[2], wrapWorld(float(ca.pos[2]))) - sim.pos[2];
@@ -1369,15 +1381,15 @@ void runServerRules() {
           if (contact >= 0 && T - lat - contact > rules.contactGraceMs) break;  // the server's grace is over
         }
         if (drive) {
-          w.debugSub().setAction(SubAction::ThrottleUp, false);
-          w.debugSub().setAction(SubAction::YawLeft, false);
+          world.debugSub().setAction(SubAction::ThrottleUp, false);
+          world.debugSub().setAction(SubAction::YawLeft, false);
         }
         // the same attack with a client that keeps its collision quiet: the referee follows on (the SARAC stays where
         // the collision was) and must find the contact
         if (clientHit >= 0 && contact < 0) {
           Animal sil = sim;
           int64_t sMs = simMs, found = -1;
-          SubState last = toSubState(w.ownReport());
+          SubState last = toSubState(world.ownReport());
           last.netTime = T;
           for (int k = 0; k < 1500 && found < 0; ++k) {  // 30 s
             sMs += 20;

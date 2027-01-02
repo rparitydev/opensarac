@@ -1,4 +1,5 @@
 // World (game/world.h), transports, gates, tower flights and salvage.
+#include "game/tick.h"
 #include "game/world.h"
 #include "game/world_internal.h"
 
@@ -62,7 +63,7 @@ bool World::startTransportNet(uint16_t id, int refinery, int citySel, uint32_t a
   t.id = id;
   t.net = true;
   t.own = own;
-  t.t = float(ageMs);  // the phases follow the elapsed time
+  t.elapsedMs = float(ageMs);  // the phases follow the elapsed time
   return true;
 }
 
@@ -107,7 +108,7 @@ void World::netTransportMines(size_t i) {
     const int g = transportMineGap(t, m.pos);
     if (!mineTouches(g)) continue;
     t.minesReported.push_back(mid);
-    transports_.out.push_back({3, uint16_t(t.id), 0, mid});
+    transports_.out.push_back({TransportReportKind::Mine, uint16_t(t.id), 0, mid});
   }
 }
 
@@ -194,15 +195,15 @@ Vec3 World::launchPoint() const {
   return sub_.pos + Vec3{std::sin(sub_.yaw) * cp, std::sin(sub_.pitch), std::cos(sub_.yaw) * cp} * 500.0f;
 }
 
-Vec3 World::placePoint(int ri, int place) const {
+Vec3 World::placePoint(int refinery, int place) const {
   // FUN_005127f0: place object +0x28..+0x30 = (refinery + offset, terrain height there (vtable +0x6C), ..)
-  const RefineryPlace& p = refineries_.refineries[size_t(ri)].places[size_t(place)];
+  const RefineryPlace& p = refineries_.refineries[size_t(refinery)].places[size_t(place)];
   return {float(p.x), groundHeight(float(p.x), float(p.z)), float(p.z)};
 }
 
-bool World::wayBlocked(int ri, int place) const {
-  return size_t(ri) < refineryLinks_.mainInst.size() &&
-         segmentHitsBuilding(refineryLinks_.mainInst[size_t(ri)], launchPoint(), placePoint(ri, place));
+bool World::wayBlocked(int refinery, int place) const {
+  return size_t(refinery) < refineryLinks_.mainInst.size() &&
+         segmentHitsBuilding(refineryLinks_.mainInst[size_t(refinery)], launchPoint(), placePoint(refinery, place));
 }
 
 void World::dropDevice(const std::string& keyword, const Vec3& at, const Vec3& dir, float back, float up, int speed,
@@ -248,12 +249,12 @@ void World::updateSalvage() {
     if (!c.falling || collected_.count(c.key)) continue;
     if (c.hs > 0) c.hs -= 5;
     if (c.ds > 0) c.ds -= 5;
-    const int f = c.hs * 20 / 1000, g = c.ds * 20 / 1000;
+    const int f = perTick(c.hs), g = perTick(c.ds);
     c.pos.x += float((c.fdir[0] * f) >> 10) + float((c.ddir[0] * g) >> 10);
     c.pos.y += float((c.fdir[1] * f) >> 10) + float((c.ddir[1] * g) >> 10);
     c.pos.z += float((c.fdir[2] * f) >> 10) + float((c.ddir[2] * g) >> 10);
     if (c.vs > -500) c.vs -= 5;
-    c.pos.y += float(c.vs * 20 / 1000);
+    c.pos.y += float(perTick(c.vs));
     if (int hit = -1; insideObject(c.pos, c.model ? c.model->ob.radius : 0, -1, &hit) && hit >= 0 &&
                       instances_[size_t(hit)].building) {
       collected_.insert(c.key);  // return 0: unlinked and deleted (asm 0x533f73)
@@ -282,8 +283,8 @@ uint16_t World::cityColour565(int sel) const {
   return 0x07E0;
 }
 
-Vec3 World::outpostPartPoint(int oi, int k) const {
-  const OutpostPart& p = outposts_[size_t(oi)].platforms[size_t(k)];
+Vec3 World::outpostPartPoint(int outpost, int platform) const {
+  const OutpostPart& p = outposts_[size_t(outpost)].platforms[size_t(platform)];
   const Model* m = const_cast<World*>(this)->model(p.model);
   return {float(p.x), groundHeight(float(p.x), float(p.z)) - (m ? float(m->ob.minY) : 0.0f), float(p.z)};
 }

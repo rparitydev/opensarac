@@ -42,14 +42,21 @@ struct SpriteEffect { const BiAnim* anim = nullptr; Vec3 pos; int frameMs = 100;
               };  // rise (FUN_0052c5f0 +0xAC): y += rise >> 10 per tick (blood of the carcass pieces); burst:
                   // BURST_OBJECT id following this sprite
 
+// How a sprite effect is shown: the arguments the callers pass to FUN_0052b1f0 besides the file and position
+struct EffectSpec {
+  int frameMs = 100;       // time per animation frame (+0x9C)
+  int sizeCm = 0;          // edge length of the billboard, 0 = the size in the .bi file (+0x94)
+  bool fixedFile = false;  // the file does not depend on the explosion option (FUN_0052ba40)
+};
+
 class SpriteEffects {
  public:
   explicit SpriteEffects(const Vfs& vfs) : vfs_(vfs) {}
   std::vector<SpriteEffect> list;
   const BiAnim* anim(const std::string& path);  // loaded once
-  // FUN_0052b1f0 with the file, light, bitmap operation and cloud rise of the callers; fixedFile: the file does not
-  // depend on the explosion option (explosions = false: EXPL.BI -> LOWEXPL.BI); nullptr when the file is missing
-  SpriteEffect* spawn(const std::string& bi, const Vec3& pos, int frameMs, int size, bool fixedFile, bool explosions);
+  // FUN_0052b1f0 with the file, light, bitmap operation and cloud rise of the callers; explosions = false turns
+  // EXPL.BI into LOWEXPL.BI unless spec.fixedFile; nullptr when the file is missing
+  SpriteEffect* spawn(const std::string& bi, const Vec3& pos, const EffectSpec& spec, bool explosions);
   // FUN_0052b350 for every sprite (20 ms): emitters, frame, chain points (chainAt: the light sprites' 400 ms frame,
   // FUN_00549210), rise, drift and speed, end after the last frame; burst(e, end) for a sprite with a burst object
   // (the world moves it; returns whether the sprite ends)

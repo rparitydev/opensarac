@@ -1,4 +1,5 @@
 // Self test: movers, attacks, points, police, intro and docking pictures
+#include "core/math_constants.h"
 #include "selftest/common.h"
 
 void runSeaMore() {
@@ -45,9 +46,9 @@ void runSeaMore() {
     env.refineries[0].z1 = 0;
     other.update(0.02f, env);
     const bool cellHit = other.blocked;
-    World w(*vfs);
+    TestWorld world(*vfs);
     std::vector<RefineryPillars> list;
-    w.refineryPillars(list);
+    world.refineryPillars(list);
     bool tall = !list.empty(), cells = !list.empty();
     for (const RefineryPillars& r : list) {
       for (int i = 0; i < 4; ++i) tall = tall && r.top[i].y > r.bottom[i].y;
@@ -80,7 +81,7 @@ void runSeaMore() {
       s.set(*sar, 1, -335, 0, 0, 5000);
       s.apply(*sar, 5000, 20);
       const auto& b = sar->points[size_t(k1)];
-      const double a = -335 * 2 * 3.14159265358979 / 1024, px = -101, pz = 682;
+      const double a = -335 * 2 * kPiShort / 1024, px = -101, pz = 682;
       const double ex = px + (b[0] - px) * std::cos(a) + (b[2] - pz) * std::sin(a);
       const double ez = pz - (b[0] - px) * std::sin(a) + (b[2] - pz) * std::cos(a);
       const auto& v = s.verts[size_t(k1)];
@@ -164,27 +165,27 @@ void runSeaMore() {
       split = split && t >= 9000 && t <= 11040 && d.pos[1] < y0 - 1000;
     }
     // world: DockingOn of the class, the device opens in 3000 ms in the outside view
-    World w(*vfs);
-    w.placeAtCity(0);
-    w.update(0.02f);
+    TestWorld world(*vfs);
+    world.placeAtCity(0);
+    world.update(0.02f);
     bool device = false, legs = false;
     std::vector<uint16_t> fb(640 * 480, 0);
-    if (w.subMoveState() && w.shipClassData().dockingOn[0] == -335) {
-      w.setView(World::View::External);
-      w.draw(fb.data());
-      const bool on = w.toggleDockingDevice();
-      for (int i = 0; i < 75; ++i) w.update(0.02f);  // 1500 ms
-      w.draw(fb.data());
-      const int half = w.subMoveState()->moves[0].cur;
-      for (int i = 0; i < 80; ++i) w.update(0.02f);
-      w.draw(fb.data());
-      device = on && half < -100 && half > -240 && w.subMoveState()->moves[0].cur == -335;
-      std::printf("docking device parts: half way %d, open %d\n", half, w.subMoveState()->moves[0].cur);
+    if (world.subMoveState() && world.shipClassData().dockingOn[0] == -335) {
+      world.setView(World::View::External);
+      world.draw(fb.data());
+      const bool on = world.toggleDockingDevice();
+      for (int i = 0; i < 75; ++i) world.update(0.02f);  // 1500 ms
+      world.draw(fb.data());
+      const int half = world.subMoveState()->moves[0].cur;
+      for (int i = 0; i < 80; ++i) world.update(0.02f);
+      world.draw(fb.data());
+      device = on && half < -100 && half > -240 && world.subMoveState()->moves[0].cur == -335;
+      std::printf("docking device parts: half way %d, open %d\n", half, world.subMoveState()->moves[0].cur);
     }
     // FUN_00514e50: torpedo platform at the highest ground + 600, legs (things 4..7) down to their corners
     for (int p = 0; p < 12 && !legs; ++p) {
       float y = 0;
-      const MoveState* pm = w.placeMoveState(0, p, &y);
+      const MoveState* pm = world.placeMoveState(0, p, &y);
       if (!pm || pm->moves.size() < 4) continue;
       int n4 = 0;
       for (const auto& mv : pm->moves) n4 += mv.target <= 244 && mv.target > -5000;
@@ -230,30 +231,32 @@ void runSeaMore() {
     const uint16_t lighten = span(Rasterizer::Blend::Lighten, 0x8410, 0x0000);
     const uint16_t darken = span(Rasterizer::Blend::Darken, 0x8410, 0xFFFF);
     const bool spans = light == 0x39E7 && lighten == 0x630C && darken == 0x9CF3;
-    World w(*vfs);
-    w.placeAtCity(0);
-    w.update(0.02f);
+    TestWorld world(*vfs);
+    world.placeAtCity(0);
+    world.update(0.02f);
     std::vector<uint16_t> fb(640 * 480, 0);
-    w.setView(World::View::External);
-    w.draw(fb.data());
-    const int relief = w.conesDrawn();  // relief on (player init +0x27C = 1): no own cones
-    w.cycleSonarView();
-    w.cycleSonarView();                 // (1,1) -> (1,0) -> (0,1): relief off
-    w.draw(fb.data());
-    const int lit = w.conesDrawn();
-    w.setView(World::View::Cockpit);
-    w.draw(fb.data());
-    const int inside = w.conesDrawn();
-    const bool cls = w.shipClassData().lightCones.size() == 4 && w.subConeCount() == 8;
+    world.setView(World::View::External);
+    world.draw(fb.data());
+    const int relief = world.conesDrawn();  // relief on (player init +0x27C = 1): no own cones
+    world.cycleSonarView();
+    world.cycleSonarView();                 // (1,1) -> (1,0) -> (0,1): relief off
+    world.draw(fb.data());
+    const int lit = world.conesDrawn();
+    world.setView(World::View::Cockpit);
+    world.draw(fb.data());
+    const int inside = world.conesDrawn();
+    const bool cls = world.shipClassData().lightCones.size() == 4 && world.subConeCount() == 8;
     const bool vis = lit > relief && inside == relief;
     conesOk = CK(parsed) && CK(spans) && CK(cls) && CK(vis);
-    std::printf("cones: blend facets %d/%d/%d spans %04X %04X %04X class %zu (%d objects) drawn relief %d off %d inside %d\n",
-                n1, n2, n3, light, lighten, darken, w.shipClassData().lightCones.size(), w.subConeCount(), relief, lit, inside);
+    std::printf(
+        "cones: blend facets %d/%d/%d spans %04X %04X %04X class %zu (%d objects) drawn relief %d off %d inside %d\n",
+        n1, n2, n3, light, lighten, darken, world.shipClassData().lightCones.size(), world.subConeCount(), relief, lit,
+        inside);
   }
   // Attack (Animal2.cpp): a Kealnock (Attack, DamagePts 50, AttackDistance 20000) starts chasing the SARAC waiting 100 m
   // away, hits it and turns back
   if (section({"attack"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pl;
     pl.ship.load(*vfs);
     {
@@ -264,23 +267,24 @@ void runSeaMore() {
           pl.ship.installTank(pl.ship.freeTankSlot(tk.kind), tk);
         }
     }
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
-    const auto& d = w.animalData();
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
+    const auto& d = world.animalData();
     int target = -1;
     for (int i = 0; i < int(d.animals().size()) && target < 0; ++i)
       if (d.types()[size_t(d.animals()[size_t(i)].type)].trupIndex == 60) target = i;
     Vec3 a;
-    w.animalPos(target, a);
-    w.setPose(w.worldToCellX(a.x), w.worldToCellZ(a.z - 10000), a.y - w.groundHeight(a.x, a.z - 10000), 0, 0);
+    world.animalPos(target, a);
+    world.setPose(world.worldToCellX(a.x), world.worldToCellZ(a.z - 10000), a.y - world.groundHeight(a.x, a.z - 10000),
+                  0, 0);
     const int hull0 = pl.ship.hullPercent();
     // states (0x403CD0): 1 chase -> contact -> 5 turn -> 2 straight back -> 3 turn to the path -> 4 catch-up -> 0
     int ticks = 0, chased = -1, back = -1, turned = -1, onPath = -1;
     std::vector<int> seq;
     while (ticks < 20000 && onPath < 0) {
-      w.update(0.02f);
+      world.update(0.02f);
       ++ticks;
-      const int st = w.animalState(target);
+      const int st = world.animalState(target);
       if (seq.empty() || seq.back() != st) seq.push_back(st);
       if (chased < 0 && st == 1) chased = ticks;
       if (chased >= 0 && back < 0 && st == 5) back = ticks;
@@ -583,34 +587,38 @@ void runSeaMore() {
     FrontEnd fe(*vfs);
     fe.homeCity = 2;
     fe.player.points = 750000;  // rank 2 ("Maat"): c[4] = 2000
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setHomeCity("Gabriel", 2);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setHomeCity("Gabriel", 2);
     for (int& c : fe.player.cargo) c = -1;
-    w.debugDamageShip(100000000, 0);
-    w.update(0.02f);
-    const int inWorld = w.beaconsInWorld();
+    world.debugDamageShip(100000000, 0);
+    world.update(0.02f);
+    const int inWorld = world.beaconsInWorld();
     const bool savedB = fe.player.carcasses.size() == 1 && fe.player.carcasses[0].bPoints == 750000;
-    World w2(*vfs);  // a new world (savegame load) gets it back from the player
+    TestWorld w2(*vfs);  // a new world (savegame load) gets it back from the player
     w2.setPlayer(&fe.player);
     const bool restored = w2.beaconsInWorld() == 1;
     // FUN_005221c0: it starts 100 cm below the SARAC and sinks (-5 cm/s per tick down to -500) until it lies on the
     // ground (lowest model point = ground + 1)
     Vec3 b0{}, b1{};
-    w.carcassPos(0, b0);
-    const bool sinking = w.carcassFalling(0);
+    world.carcassPos(0, b0);
+    const bool sinking = world.carcassFalling(0);
     int sinkTicks = 0;
-    while (w.carcassFalling(0) && sinkTicks < 5000) { w.update(0.02f); ++sinkTicks; }
-    w.carcassPos(0, b1);
-    const bool landed = sinking && !w.carcassFalling(0) && b1.y < b0.y && sinkTicks > 10;
-    std::printf("beacon sinks: %d ticks, y %.0f -> %.0f, ground %.0f\n", sinkTicks, b0.y, b1.y, w.groundHeight(b1.x, b1.z));
+    while (world.carcassFalling(0) && sinkTicks < 5000) {
+      world.update(0.02f);
+      ++sinkTicks;
+    }
+    world.carcassPos(0, b1);
+    const bool landed = sinking && !world.carcassFalling(0) && b1.y < b0.y && sinkTicks > 10;
+    std::printf("beacon sinks: %d ticks, y %.0f -> %.0f, ground %.0f\n", sinkTicks, b0.y, b1.y,
+                world.groundHeight(b1.x, b1.z));
     // caught later by a repaired SARAC (in the capsule the beam does not switch on, FUN_00534ba0 +0x388)
-    w.toggleBeam();
-    const bool capsuleBeam = !w.beamOn();
+    world.toggleBeam();
+    const bool capsuleBeam = !world.beamOn();
     fe.player.ship.repairAll();
-    World w3(*vfs);
+    TestWorld w3(*vfs);
     w3.setCargo(&fe.player.cargo);
     w3.setPlayer(&fe.player);
     w3.setShip(&fe.player.ship);
@@ -650,27 +658,27 @@ void runSeaMore() {
   }
   // Placement (FUN_00548ce0) and regrowth (FUN_00549060: records dropped when the cell leaves the visible area)
   if (section({"regrow"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pl;
     pl.ship.load(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
-    w.setPose(384.5f, 0.5f, 300, 0, 0);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
+    world.setPose(384.5f, 0.5f, 300, 0, 0);
     int d0, g0, d1, g1, d2, g2;
-    w.debugSpawnCounts(0, d0, g0);
-    if (!w.beamOn()) w.toggleBeam();
-    if (Vec3 sp; w.nearestSpawn(sp)) w.debugAimBeam(sp);
-    w.harvest(false);
-    for (int i = 0; i < 20000 && w.catching(); ++i) w.update(0.02f);
-    const std::string h = w.popMessage();
-    w.setPose(384.5f, 0.5f, 300, 0, 0);
-    w.debugSpawnCounts(0, d1, g1);
-    w.setPose(384.5f, 20.5f, 300, 0, 0);
-    w.update(0.02f);
-    w.setPose(384.5f, 0.5f, 300, 0, 0);
-    w.update(0.02f);
-    w.debugSpawnCounts(0, d2, g2);
+    world.debugSpawnCounts(0, d0, g0);
+    if (!world.beamOn()) world.toggleBeam();
+    if (Vec3 sp; world.nearestSpawn(sp)) world.debugAimBeam(sp);
+    world.harvest(false);
+    for (int i = 0; i < 20000 && world.catching(); ++i) world.update(0.02f);
+    const std::string h = world.popMessage();
+    world.setPose(384.5f, 0.5f, 300, 0, 0);
+    world.debugSpawnCounts(0, d1, g1);
+    world.setPose(384.5f, 20.5f, 300, 0, 0);
+    world.update(0.02f);
+    world.setPose(384.5f, 0.5f, 300, 0, 0);
+    world.update(0.02f);
+    world.debugSpawnCounts(0, d2, g2);
     regrowOk = CK(g0 > 0) && CK(d0 > 0) && CK(g1 == g0 - 1) && CK(g2 == g0);
     std::printf("placement: decor %d goods %d, harvested '%s' -> %d, after leaving %d\n", d0, g0, h.c_str(), g1, g2);
   }
@@ -789,26 +797,26 @@ void runSeaMore() {
   // City police MAAT (game/police.h): 4 x 8 boats, activation near the zone, attack after a hit, guided torpedo at
   // the player, destruction -> wreck, points (6 neutral / 7 home + expulsion), new boat (state 4)
   if (section({"police"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pl;
     pl.ship.load(*vfs);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
-    const auto& boats = w.police().boats();
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
+    const auto& boats = world.police().boats();
     const bool count = boats.size() == 32;
     const PoliceBoat& b = boats.size() > 8 ? boats[8] : PoliceBoat{};  // Gabriel (original city 1), side 0 inner
     const Vec3 line = b.toWorld(0, b.offset);
     const Vec3 at = b.toWorld(0, b.offset + 8000);  // 80 m outside the patrol line, in the sector
-    w.setPose(w.worldToCellX(at.x), w.worldToCellZ(at.z), 3000, 3.14159f, 0);
-    for (int i = 0; i < 5; ++i) w.update(0.02f);
+    world.setPose(world.worldToCellX(at.x), world.worldToCellZ(at.z), 3000, 3.14159f, 0);
+    for (int i = 0; i < 5; ++i) world.update(0.02f);
     const bool active = boats[8].active && boats[8].state == 0 && !boats[0].active;  // Passage far away
     // engine bubbles of a MAAT (FUN_0046d6d0 -> FUN_00520a20): speed +0x154 stays 0 -> a pair every 200 ms at
     // (+-423, -102, -90) of the boat
     int maatPairs = 0;
     for (int i = 0; i < 10; ++i) {
-      w.update(0.02f);
+      world.update(0.02f);
       int near = 0;
-      for (const Vec3& q : w.debugEffectPositions(100, 250)) {
+      for (const Vec3& q : world.debugEffectPositions(100, 250)) {
         const Vec3 d = q - boats[8].pos;
         near += std::sqrt(d.x * d.x + d.z * d.z) < 500;
       }
@@ -816,9 +824,9 @@ void runSeaMore() {
     }
     // sonar (FUN_0054d670, colour FUN_0046d6f0): a neutral city's boat is a green 2x2 dot
     auto sonarCount = [&](uint16_t c) {
-      w.setView(World::View::Cockpit);
+      world.setView(World::View::Cockpit);
       std::vector<uint16_t> fb(640 * 480, 0);
-      w.draw(fb.data());
+      world.draw(fb.data());
       int k = 0;
       for (int y = 302; y < 302 + 94; ++y)
         for (int x = 512; x < 512 + 112; ++x) k += fb[size_t(y) * 640 + x] == c;
@@ -826,26 +834,26 @@ void runSeaMore() {
     };
     const int green = sonarCount(0x07E0);
     const int red0 = sonarCount(0xF800);
-    w.debugHitPolice(8, 50);                        // player hit: attacker flag of Gabriel
-    for (int i = 0; i < 10; ++i) w.update(0.02f);
-    const bool attack = w.attacker(1) && boats[8].state == 2;
+    world.debugHitPolice(8, 50);  // player hit: attacker flag of Gabriel
+    for (int i = 0; i < 10; ++i) world.update(0.02f);
+    const bool attack = world.attacker(1) && boats[8].state == 2;
     int ticks = 0, fired = -1, redTorp = -1;
     const int hull0 = pl.ship.hullPercent();
     while (ticks < 1500 && pl.ship.hullPercent() == hull0) {
-      w.update(0.02f);
+      world.update(0.02f);
       ++ticks;
-      if (fired < 0 && w.torpedoCount() > 0) fired = ticks;
-      if (fired > 0 && ticks == fired + 60 && w.torpedoCount() > 0) redTorp = sonarCount(0xF800);  // released
+      if (fired < 0 && world.torpedoCount() > 0) fired = ticks;
+      if (fired > 0 && ticks == fired + 60 && world.torpedoCount() > 0) redTorp = sonarCount(0xF800);  // released
     }
     const bool hit = fired > 0 && pl.ship.hullPercent() > hull0;
     // FUN_004701a0: the player leaves the sector (into the city) -> boat 8 returns (state 3) onto the line, then
     // patrols on from there (state 0)
     const Vec3 inCity = boats[8].toWorld(0, 0);
-    w.setPose(w.worldToCellX(inCity.x), w.worldToCellZ(inCity.z), 3000, 0, 0);
+    world.setPose(world.worldToCellX(inCity.x), world.worldToCellZ(inCity.z), 3000, 0, 0);
     bool saw3 = false;
     int back8 = -1;
     for (int i = 0; i < 8000 && back8 < 0; ++i) {
-      w.update(0.02f);
+      world.update(0.02f);
       saw3 = saw3 || boats[8].state == 3;
       if (saw3 && boats[8].state == 0) back8 = i;
     }
@@ -853,21 +861,22 @@ void runSeaMore() {
     boats[8].toLocal(boats[8].pos.x, boats[8].pos.z, u8, v8);
     const bool retOk = saw3 && back8 > 0 && std::fabs(v8 - boats[8].offset) <= 2;
     const long p0 = pl.points;
-    const int gate0 = w.debugPoliceGate(boats[9].city), fx0 = w.debugEffectCount();
-    w.debugHitPolice(9, 1001);                      // Gabriel side 1: destroyed -> neutral +7500, wreck, state 4
+    const int gate0 = world.debugPoliceGate(boats[9].city), fx0 = world.debugEffectCount();
+    world.debugHitPolice(9, 1001);  // Gabriel side 1: destroyed -> neutral +7500, wreck, state 4
     // FUN_00470e30 -> FUN_005349f0(EDX 1): the home gate opens for the new boat; no sprite of its own
-    const bool gateOk = gate0 == 0 && w.debugPoliceGate(boats[9].city) == 1 && w.debugEffectCount() == fx0;
-    std::printf("police gate: %d -> %d, effects %d -> %d\n", gate0, w.debugPoliceGate(boats[9].city), fx0, w.debugEffectCount());
+    const bool gateOk = gate0 == 0 && world.debugPoliceGate(boats[9].city) == 1 && world.debugEffectCount() == fx0;
+    std::printf("police gate: %d -> %d, effects %d -> %d\n", gate0, world.debugPoliceGate(boats[9].city), fx0,
+                world.debugEffectCount());
     // FUN_00534540: the wreck breaks into debris that is gone after rand(-1000, 1000) + 10000 ms
-    const int pieces = w.debrisCount();
-    const bool killed = gateOk && w.policeWrecks() == 1 && pieces > 1 && pl.points == p0 + 7500 && boats[9].state == 4 &&
-                        boats[9].damage == 0;
+    const int pieces = world.debrisCount();
+    const bool killed = gateOk && world.policeWrecks() == 1 && pieces > 1 && pl.points == p0 + 7500 &&
+                        boats[9].state == 4 && boats[9].damage == 0;
     std::printf("police debris: %d pieces\n", pieces);
     int expelled = 0;
-    w.onExpel = [&]() { ++expelled; };
-    w.setHomeCity("Gabriel", 2);
+    world.onExpel = [&]() { ++expelled; };
+    world.setHomeCity("Gabriel", 2);
     pl.points = 20000;
-    w.debugHitPolice(10, 1001);                     // home city boat: -15000 and expulsion
+    world.debugHitPolice(10, 1001);  // home city boat: -15000 and expulsion
     const bool own = expelled == 1 && pl.points == 5000;
     (void)line;
     // FUN_0046db80: start of the line facing +u, 500 cm/s, at the end a 180-degree turn of 10240 ms through
@@ -882,16 +891,16 @@ void runSeaMore() {
     // FUN_004705a0: the new boat (boat 9) waits 2 s at the first docking point, goes out, climbs, flies to the line
     // and sinks onto it, then patrols again
     const Vec3 h9{float(boats[9].home[0]), 0, float(boats[9].home[2])};
-    w.update(0.02f);
+    world.update(0.02f);
     const bool atHome = std::fabs(boats[9].pos.x - h9.x) < 1 && std::fabs(boats[9].pos.z - h9.z) < 1;
     int back9 = -1;
     bool gateClosing = false;  // FUN_00534aa0: the gate, fully open, closes at once (3) and is shut again (0)
     for (int i = 0; i < 8000 && back9 < 0; ++i) {
-      w.update(0.02f);
-      gateClosing = gateClosing || w.debugPoliceGate(boats[9].city) == 3;
+      world.update(0.02f);
+      gateClosing = gateClosing || world.debugPoliceGate(boats[9].city) == 3;
       if (boats[9].state == 0) back9 = i;
     }
-    const bool gateCycle = gateClosing && w.debugPoliceGate(boats[9].city) == 0;
+    const bool gateCycle = gateClosing && world.debugPoliceGate(boats[9].city) == 0;
     float u9 = 0, v9 = 0;
     boats[9].toLocal(boats[9].pos.x, boats[9].pos.z, u9, v9);
     const bool newOk = atHome && back9 > 0 && std::fabs(v9 - boats[9].offset) <= 2;
@@ -989,16 +998,18 @@ void runSeaMore() {
     introOk = CK(introOk) && CK(capital);
   }
   if (section({"dock"})) {  // gate normals (FUN_00420630: cross product of the first facet points): how many point into the building
-    World w(*vfs);
+    TestWorld world(*vfs);
     int gc = 0, gf = 0;
-    w.debugGateNormals(gc, gf);
+    world.debugGateNormals(gc, gf);
     std::printf("gate normals: %d gates, %d pointing inwards\n", gc, gf);
     // six cities (FUN_00474b00): 21 gates in the four player cities + 5 in PIRATE / PIRATE2; names with '_' -> ' '
-    const bool six = w.cityCount() == 6 && w.city(4).name == "Pirate City" && w.city(5).name == "Pirate City" &&
-                     w.city(4).cellX == 782 && w.city(5).cellZ == 919 && w.city(0).name == "Gabriel";
-    std::printf("cities: %d, pirates '%s' '%s'\n", w.cityCount(), w.cityCount() > 5 ? w.city(4).name.c_str() : "",
-                w.cityCount() > 5 ? w.city(5).name.c_str() : "");
-    const int noGate = w.debugDocksWithoutGate();  // every docking point has its gate facet (fallback unused)
+    const bool six = world.cityCount() == 6 && world.city(4).name == "Pirate City" &&
+                     world.city(5).name == "Pirate City" && world.city(4).cellX == 782 && world.city(5).cellZ == 919 &&
+                     world.city(0).name == "Gabriel";
+    std::printf("cities: %d, pirates '%s' '%s'\n", world.cityCount(),
+                world.cityCount() > 5 ? world.city(4).name.c_str() : "",
+                world.cityCount() > 5 ? world.city(5).name.c_str() : "");
+    const int noGate = world.debugDocksWithoutGate();  // every docking point has its gate facet (fallback unused)
     dockOk = CK(dockOk) && CK(six) && CK(gc == 26) && CK(gf == 0) && CK(noGate == 0);
   }
   // Tag 0x88 collision boxes (Ob_ParseGeometry case -0x78): 67 models with 456 boxes; gor1 has 7. A point inside the
@@ -1031,7 +1042,7 @@ void runSeaMore() {
   // FUN_00493b50 (16-bit): TRN\HICOLOR textures fully and OBJECT* textures (non-zero pixels, not EXPL/CLOUD/BLOOD/
   // BUBBLES/\LIGHTS\/ICO) brightened by 0x3C per 8-bit channel at load (A200)
   if (section({"texBright"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     auto raw = [&](const std::string& n) { auto d = vfs->read(n); return d ? decodeImage(n, *d) : std::nullopt; };
     auto up = [](uint16_t v) {
       const int r = std::min(0xFF, int((v >> 8) & 0xF8) + 0x3C), g = std::min(0xFF, int((v >> 3) & 0xFC) + 0x3C),
@@ -1040,9 +1051,9 @@ void runSeaMore() {
     };
     const auto beton = raw("TRN\\HICOLOR\\BETON.CLZ"), shod = raw("OBJECT\\GABRIEL\\0\\SHOD.CLZ"),
                expl = raw("OBJECT\\EXPL\\XEXPL009.CLZ");
-    const Image* g = w.debugGroundTexture(10);
-    const Image* o = w.debugTexture("object\\gabriel\\0\\", "shod");
-    const Image* e = w.debugTexture("object\\expl\\", "xexpl009");
+    const Image* g = world.debugGroundTexture(10);
+    const Image* o = world.debugTexture("object\\gabriel\\0\\", "shod");
+    const Image* e = world.debugTexture("object\\expl\\", "xexpl009");
     const bool ground = beton && g && g->pixels16.size() == beton->pixels16.size() && g->pixels16[5] == up(beton->pixels16[5]);
     const bool object = shod && o && o->pixels16.size() == shod->pixels16.size() && o->pixels16[7] == (shod->pixels16[7] ? up(shod->pixels16[7]) : 0);
     const bool kept = expl && e && e->pixels16 == expl->pixels16;
@@ -1060,80 +1071,87 @@ void runSeaMore() {
   if (section({"policeTrack"})) {
     FrontEnd fe(*vfs);
     fe.newPlayer();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setShipClass(fe.player.shipClass);
-    w.setOwnStation(4);
-    w.setHomeCity("Gabriel", 2);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setShipClass(fe.player.shipClass);
+    world.setOwnStation(4);
+    world.setHomeCity("Gabriel", 2);
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
     auto mixv = [&](const Vec3& v) { mix(int64_t(v.x * 16)); mix(int64_t(v.y * 16)); mix(int64_t(v.z * 16)); };
     uint32_t r = 11;
     auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
     int msgs = 0, escorts = 0;
-    const int nBoats = int(w.police().boats().size());
+    const int nBoats = int(world.police().boats().size());
     for (int e = 0; e < 400 && nBoats >= 32; ++e) {
       const int city = 1 + rnd(4), boat = rnd(8), op = rnd(10);
-      const PoliceBoat& b = w.police().boats()[size_t((city - 1) * 8 + boat)];
+      const PoliceBoat& b = world.police().boats()[size_t((city - 1) * 8 + boat)];
       const Vec3 at = b.pos + Vec3{float(rnd(4000) - 2000), float(rnd(400) - 200), float(rnd(4000) - 2000)};
       const Vec3 dir{std::sin(float(rnd(628)) / 100), 0, std::cos(float(rnd(628)) / 100)};
-      if (e == 200) w.setNetRefineries(true);
-      if (op == 0) w.applyPoliceState(0, city, boat, rnd(5), uint16_t(rnd(3) == 0 ? 4 : rnd(8)), at, dir, rnd(3000));
-      else if (op == 1) w.applyPoliceState(1, city, boat, 0, uint16_t(rnd(8)), at, dir, rnd(3000));
-      else if (op == 2) w.applyPoliceState(2, city, boat, 0, uint16_t(rnd(8)), at, dir, rnd(3000));
-      else if (op == 3) w.policeDestroyed(city, boat, rnd(3000));
-      else if (op == 4) w.policeEscort(uint16_t(rnd(8)), city, boat, at, dir, rnd(8000));
-      else if (op == 5) w.policeFire(city, boat, at, dir);
-      else if (op == 6) w.debugHitPolice((city - 1) * 8 + boat, rnd(1200));
-      else if (op == 7) w.setSubWorldPose(b.pos.x + 3000, b.pos.y, b.pos.z, 0);
-      for (int t = 0, n = rnd(30); t < n; ++t) w.update(0.02f);
-      for (const PoliceBoat& q : w.police().boats()) {
+      if (e == 200) world.setNetRefineries(true);
+      if (op == 0)
+        world.applyPoliceState(0, city, boat, rnd(5), uint16_t(rnd(3) == 0 ? 4 : rnd(8)), at, dir, rnd(3000));
+      else if (op == 1) world.applyPoliceState(1, city, boat, 0, uint16_t(rnd(8)), at, dir, rnd(3000));
+      else if (op == 2) world.applyPoliceState(2, city, boat, 0, uint16_t(rnd(8)), at, dir, rnd(3000));
+      else if (op == 3) world.policeDestroyed(city, boat, rnd(3000));
+      else if (op == 4) world.policeEscort(uint16_t(rnd(8)), city, boat, at, dir, rnd(8000));
+      else if (op == 5) world.policeFire(city, boat, at, dir);
+      else if (op == 6) world.debugHitPolice((city - 1) * 8 + boat, rnd(1200));
+      else if (op == 7) world.setSubWorldPose(b.pos.x + 3000, b.pos.y, b.pos.z, 0);
+      for (int t = 0, n = rnd(30); t < n; ++t) world.update(0.02f);
+      for (const PoliceBoat& q : world.police().boats()) {
         mix(q.state); mix(q.active); mix(q.remote); mix(q.damage); mixv(q.pos); mixv(q.dir);
       }
-      for (const auto& m : w.takePoliceNet()) {
+      for (const auto& m : world.takePoliceNet()) {
         ++msgs;
         mix(m.kind); mix(m.city); mix(m.boat); mix(m.mask); mix(m.damage); mixv(m.pos);
       }
-      for (const auto& es : w.policeEscorts()) { ++escorts; mix(es.city); mix(es.boat); mixv(es.pos); }
-      mix(w.policeWrecks());
+      for (const auto& es : world.policeEscorts()) {
+        ++escorts;
+        mix(es.city);
+        mix(es.boat);
+        mixv(es.pos);
+      }
+      mix(world.policeWrecks());
       mix(fe.player.points);
-      for (int c = 0; c < 4; ++c) mix(w.attacker(c));
+      for (int c = 0; c < 4; ++c) mix(world.attacker(c));
     }
     std::printf("policeTrack: %d boats, %d messages, %d escorts, %d wrecks, %016llx\n", nBoats, msgs, escorts,
-                w.policeWrecks(), (unsigned long long)h);
-    policeTrackOk = CK(nBoats == 32) && CK(msgs > 10) && CK(w.policeWrecks() > 0);
+                world.policeWrecks(), (unsigned long long)h);
+    policeTrackOk = CK(nBoats == 32) && CK(msgs > 10) && CK(world.policeWrecks() > 0);
   }
   // fingerprint of the refineries on the world side (--verbose): 300 pseudo-random events - unit levels with ages
   // (level checks, sale questions with Y / N / timeout), repairs offline and online, attacks, wall time and ticks; per
   // event the question, messages, lifts (raised, height), outgoing messages and the attack times in the city news
   if (section({"refineryTrack"})) {
-    World w(*vfs);
-    w.debugFreezeWall(1798000000);  // the wall clock moves only with the events (no second boundary of the real one)
+    TestWorld world(*vfs);
+    // the wall clock moves only with the events (no second boundary of the real one)
+    world.debugFreezeWall(1798000000);
     Player pl;
     pl.ship.load(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
     auto mixs = [&](const std::string& m) { for (const char c : m) mix(c); mix(-1); };
     uint32_t r = 5;
     auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
-    auto& refs = w.refineries().refineries;
+    auto& refs = world.refineries().refineries;
     const int n = int(refs.size());
     int asked = 0, sold = 0, msgs = 0;
     for (int e = 0; e < 300 && n > 0; ++e) {
       const int k = rnd(n), op = rnd(9);
       Refinery& rf = refs[size_t(k)];
-      if (e == 150) w.setNetRefineries(true);
+      if (e == 150) world.setNetRefineries(true);
       if (op == 0 || op == 1) {  // units with ages: up to five levels, the next one ready soon
         int home = 1 + rnd(4);
         rf.ownerMask |= 1 << (home - 1);
-        if (rnd(2)) w.setHomeCity("", home);
+        if (rnd(2)) world.setHomeCity("", home);
         rf.state = rnd(3) == 0 ? 0 : 1;
-        const long long now = w.wallS();
+        const long long now = world.wallS();
         int lv = 0;
         const int top = 1 + rnd(6);
         for (auto& p : rf.places)
@@ -1142,26 +1160,47 @@ void runSeaMore() {
             p.placedS = lv < top ? now - 100000 : now - 5400 + rnd(4);
             p.damage = rnd(3) == 0 ? rnd(200) : 0;
           }
-        w.noteRefineryLevel(k);
+        world.noteRefineryLevel(k);
       } else if (op == 2) {
-        if (w.sellQuestionOpen()) { const int a = w.answerSellQuestion(rnd(2) == 0); sold += a >= 0; mix(a); }
+        if (world.sellQuestionOpen()) {
+          const int a = world.answerSellQuestion(rnd(2) == 0);
+          sold += a >= 0;
+          mix(a);
+        }
       } else if (op == 3) {
-        w.repairTower(k, rnd(4));
+        world.repairTower(k, rnd(4));
       } else if (op == 4) {
-        w.repairUnit(k, 1 + rnd(5));
+        world.repairUnit(k, 1 + rnd(5));
       } else if (op == 5) {
-        w.refineryAttacked(k);
+        world.refineryAttacked(k);
       } else if (op == 6) {
-        w.debugAdvanceWall(1 + rnd(3));
+        world.debugAdvanceWall(1 + rnd(3));
       }
-      for (int t = 0, m = rnd(60); t < m; ++t) w.update(0.02f);
-      asked += w.sellQuestionOpen();
-      mix(w.sellQuestionOpen());
-      if (const std::string m = w.popMessage(); !m.empty()) { ++msgs; mixs(m); mix(w.messageMs()); }
-      for (int i = 0; i < n; ++i) { mix(w.refineryRaised(i)); mix(int64_t(w.refineryMainY(i) * 16)); }
-      for (const auto& q : w.takeRefineryNet()) { mix(q.kind); mix(q.refinery); mix(q.place); mix(q.level); mix(q.damage); }
+      for (int t = 0, m = rnd(60); t < m; ++t) world.update(0.02f);
+      asked += world.sellQuestionOpen();
+      mix(world.sellQuestionOpen());
+      if (const std::string m = world.popMessage(); !m.empty()) {
+        ++msgs;
+        mixs(m);
+        mix(world.messageMs());
+      }
+      for (int i = 0; i < n; ++i) {
+        mix(world.refineryRaised(i));
+        mix(int64_t(world.refineryMainY(i) * 16));
+      }
+      for (const auto& q : world.takeRefineryNet()) {
+        mix(q.kind);
+        mix(q.refinery);
+        mix(q.place);
+        mix(q.level);
+        mix(q.damage);
+      }
       for (const auto& p : rf.places) mix(p.damage);
-      for (int c = 1; c <= 4; ++c) { const Radio::News nw = w.cityNewsFor(c); for (const auto& l : nw.lines) mixs(l); mix(nw.newestAttackMs); }
+      for (int c = 1; c <= 4; ++c) {
+        const Radio::News nw = world.cityNewsFor(c);
+        for (const auto& l : nw.lines) mixs(l);
+        mix(nw.newestAttackMs);
+      }
     }
     std::printf("refineryTrack: %d refineries, %d open, %d sold, %d messages, %016llx\n", n, asked, sold, msgs,
                 (unsigned long long)h);
@@ -1171,28 +1210,37 @@ void runSeaMore() {
   // with ticks; per place the animals near (count for three radii, radius of each type) and the outgoing animal
   // messages (the square question 0x37 and whatever the attackers send)
   if (section({"animalTrack"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pl;
     pl.ship.load(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
     uint32_t r = 9;
     auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
-    const auto& d = w.animalData();
+    const auto& d = world.animalData();
     int msgs = 0, near = 0;
     for (int e = 0; e < 300 && !d.animals().empty(); ++e) {
-      if (e == 150) w.setNetRefineries(true);
+      if (e == 150) world.setNetRefineries(true);
       const Animal& an = d.animals()[size_t(rnd(int(d.animals().size())))];
       const float x = an.cx + float(rnd(60000) - 30000), z = an.cz + float(rnd(60000) - 30000);
-      w.setPose(w.worldToCellX(x), w.worldToCellZ(z), 500 + rnd(3000), float(rnd(360)), 0);
-      for (int t = 0, n = 1 + rnd(5); t < n; ++t) w.update(0.02f);
-      for (const float rad : {5000.0f, 25000.0f, 140000.0f}) { const int c = w.animalsNearCount(rad); near += c; mix(c); }
-      for (const auto& m : w.takeAnimalNet()) { ++msgs; mix(m.kind); mix(m.animal); mix(m.value); }
+      world.setPose(world.worldToCellX(x), world.worldToCellZ(z), 500 + rnd(3000), float(rnd(360)), 0);
+      for (int t = 0, n = 1 + rnd(5); t < n; ++t) world.update(0.02f);
+      for (const float rad : {5000.0f, 25000.0f, 140000.0f}) {
+        const int c = world.animalsNearCount(rad);
+        near += c;
+        mix(c);
+      }
+      for (const auto& message : world.takeAnimalNet()) {
+        ++msgs;
+        mix(int64_t(message.kind));
+        mix(message.animal);
+        mix(message.value);
+      }
     }
-    for (int i = 0; i < int(d.animals().size()); i += 7) mix(int64_t(w.debugAnimalRadius(i) * 16));
+    for (int i = 0; i < int(d.animals().size()); i += 7) mix(int64_t(world.debugAnimalRadius(i) * 16));
     std::printf("animalTrack: %zu animals, %d near, %d messages, %016llx\n", d.animals().size(), near, msgs,
                 (unsigned long long)h);
     animalTrackOk = CK(!d.animals().empty()) && CK(near > 0) && CK(msgs > 0);
@@ -1203,36 +1251,36 @@ void runSeaMore() {
   // positions and velocities; per tick the lasers (place, direction, way, seen only), the guns' clocks and round
   // robin, the hull
   if (section({"laserTrack"})) {
-    World w(*vfs);
-    w.debugFreezeWall(1798000000);
+    TestWorld world(*vfs);
+    world.debugFreezeWall(1798000000);
     Player pl;
     pl.ship.load(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
-    w.setHomeCity("Gabriel", 2);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
+    world.setHomeCity("Gabriel", 2);
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
     auto mixv = [&](const Vec3& v) { mix(int64_t(v.x * 16)); mix(int64_t(v.y * 16)); mix(int64_t(v.z * 16)); };
     uint32_t r = 17;
     auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
-    const int n = int(w.outposts().size());
+    const int n = int(world.outposts().size());
     int shots = 0, seen = 0, own = 0, hits = 0, most = 0, ticks = 0;
     std::vector<RemoteSubs::View> proxies;
     int oi = 0;
     for (int e = 0; e < 240 && n > 0; ++e) {
       if (e % 30 == 0) {  // another outpost with new boxes, sometimes attacked
         oi = rnd(n);
-        for (OutpostPart& p : w.outpostsMutable()[size_t(oi)].platforms) p.box = rnd(5);
-        if (rnd(2) && !w.outposts()[size_t(oi)].platforms.empty()) w.debugHitOutpostPlatform(oi, 0, 1);
+        for (OutpostPart& p : world.outpostsMutable()[size_t(oi)].platforms) p.box = rnd(5);
+        if (rnd(2) && !world.outposts()[size_t(oi)].platforms.empty()) world.debugHitOutpostPlatform(oi, 0, 1);
       }
-      const Outpost& o = w.outposts()[size_t(oi)];
+      const Outpost& o = world.outposts()[size_t(oi)];
       const int op = rnd(4);
       const float range = op == 0 ? 120000.0f : op == 1 ? 60000.0f : 30000.0f;
       if (op != 3) {
         const float x = float(o.building.x) + (float(rnd(2000)) / 1000 - 1) * range;
         const float z = float(o.building.z) + (float(rnd(2000)) / 1000 - 1) * range;
-        w.setPose(w.worldToCellX(x), w.worldToCellZ(z), 300 + rnd(3000), float(rnd(360)), 0);
+        world.setPose(world.worldToCellX(x), world.worldToCellZ(z), 300 + rnd(3000), float(rnd(360)), 0);
       } else {  // foreign SARACs near the guns
         proxies.clear();
         for (int k = 0, m = rnd(4); k < m; ++k) {
@@ -1240,34 +1288,34 @@ void runSeaMore() {
           pv.station = uint16_t(1 + rnd(9));
           pv.fresh = rnd(5) != 0;
           pv.guns = uint8_t(rnd(16));
-          pv.pos = Vec3{float(o.building.x + rnd(60000) - 30000), w.subPos().y + float(rnd(2000) - 1000),
+          pv.pos = Vec3{float(o.building.x + rnd(60000) - 30000), world.subPos().y + float(rnd(2000) - 1000),
                         float(o.building.z + rnd(60000) - 30000)};
           pv.vel = Vec3{float(rnd(2000) - 1000), float(rnd(200) - 100), float(rnd(2000) - 1000)};
           proxies.push_back(pv);
         }
       }
       for (int t = 0, m = 1 + rnd(120); t < m; ++t) {
-        w.setRemoteSubs(proxies);
-        const int before = int(w.debugLaserList().size()), hull0 = pl.ship.hullPercent();
-        w.update(0.02f);
+        world.setRemoteSubs(proxies);
+        const int before = int(world.debugLaserList().size()), hull0 = pl.ship.hullPercent();
+        world.update(0.02f);
         hits += pl.ship.hullPercent() != hull0;
         for (int sl = 0; sl < int(pl.ship.slots().size()); ++sl) {  // the raw damage of every device and armour
           if (const auto* dv = pl.ship.device(sl)) mix(dv->damage);
           if (const auto* ar = pl.ship.armor(sl)) mix(ar->damage);
         }
         ++ticks;
-        const auto& ls = w.debugLaserList();
+        const auto& ls = world.debugLaserList();
         shots += std::max(0, int(ls.size()) - before);
         most = std::max(most, int(ls.size()));
         mix(int64_t(ls.size()));
         for (const auto& l : ls) { mixv(l.pos); mixv(l.dir); mix(int64_t(l.travelled * 16)); mix(l.visual); seen += l.visual; own += !l.visual; }
         mix(pl.ship.hullPercent());
       }
-      for (const Outpost& q : w.outposts()) {
+      for (const Outpost& q : world.outposts()) {
         mix(q.gunsActive);
         for (const OutpostPart& g : q.guns) { mix(int64_t(g.lastShotMs)); mix(int64_t(g.remoteShotMs)); mix(g.remoteLast); }
       }
-      mix(w.attackedCities());
+      mix(world.attackedCities());
       pl.ship.repairAll();
     }
     std::printf("laserTrack: %d outposts, %d ticks, %d shots, at most %d, %d own / %d seen-only laser ticks, %d hits, "
@@ -1280,27 +1328,27 @@ void runSeaMore() {
   // an armed depth charge goes off only within mine radius + 1999 of the SARAC (FUN_00522a90), even where the gap to
   // the SARAC's box is below 2000 (game/mine_sim.h mineReach)
   if (section({"depthChargeReach"})) {
-    World w(*vfs);
-    const Vec3 s0 = w.subPos();
-    w.setSubWorldPose(std::round(s0.x), std::round(s0.y), std::round(s0.z), 0);
-    const Vec3 me = w.subPos();
-    const int r = w.debugMineRadius();
+    TestWorld world(*vfs);
+    const Vec3 s0 = world.subPos();
+    world.setSubWorldPose(std::round(s0.x), std::round(s0.y), std::round(s0.z), 0);
+    const Vec3 me = world.subPos();
+    const int r = world.debugMineRadius();
     const Vec3 fwd{0, 0, 1};
     const Vec3 in = me + fwd * float(r + 1999), out = me + fwd * float(r + 2000);
-    const int gapIn = w.debugSubMineGap(in), gapOut = w.debugSubMineGap(out);
-    w.debugClearMines();
-    w.debugArmedDepthCharge(out, 0);
-    const bool spared = CK(w.debugMineCount() == 1);
-    w.debugClearMines();
-    w.debugArmedDepthCharge(in, 0);
-    const bool hit = CK(w.debugMineCount() == 0);
+    const int gapIn = world.debugSubMineGap(in), gapOut = world.debugSubMineGap(out);
+    world.debugClearMines();
+    world.debugArmedDepthCharge(out, 0);
+    const bool spared = CK(world.debugMineCount() == 1);
+    world.debugClearMines();
+    world.debugArmedDepthCharge(in, 0);
+    const bool hit = CK(world.debugMineCount() == 0);
     std::printf("depthChargeReach: mine radius %d, gaps %d / %d\n", r, gapIn, gapOut);
     depthChargeReachOk = CK(r > 0) && CK(gapIn >= 0 && gapIn < 2000) && CK(gapOut >= 0 && gapOut < 2000) && spared && hit;
   }
   if (section({"bleedTrack"})) {
-    World w(*vfs);
-    w.debugFreezeWall(1798000000);
-    const auto& d = w.animalData();
+    TestWorld world(*vfs);
+    world.debugFreezeWall(1798000000);
+    const auto& d = world.animalData();
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
     uint32_t r = 23;
@@ -1312,37 +1360,43 @@ void runSeaMore() {
       if (op == 0 || target < 0) {  // next animal (alive): the SARAC 6000 cm beside it
         for (int k = 0; k < 20; ++k) {
           const int c = rnd(int(d.animals().size()));
-          if (!d.animals()[size_t(c)].dead && w.animalPos(c, a)) { target = c; break; }
+          if (!d.animals()[size_t(c)].dead && world.animalPos(c, a)) {
+            target = c;
+            break;
+          }
         }
-        if (target >= 0 && w.animalPos(target, a)) w.setSubWorldPose(a.x + 6000, a.y, a.z, 0);
-      } else if (op <= 3 && w.animalPos(target, a)) {
+        if (target >= 0 && world.animalPos(target, a)) world.setSubWorldPose(a.x + 6000, a.y, a.z, 0);
+      } else if (op <= 3 && world.animalPos(target, a)) {
         const Vec3 at = a + Vec3{float(rnd(4000) - 2000), float(rnd(1000) - 500), float(rnd(4000) - 2000)};
-        w.debugStartBleed(target, rnd(4) * 1000, at);
+        world.debugStartBleed(target, rnd(4) * 1000, at);
         ++started;
       } else if (op == 4 && rnd(4) == 0) {
-        w.debugHitAnimal(target, 100000, a);  // kills every animal; amount * 10000 stays within int
-      } else if (op == 4 && w.animalPos(target, a)) {  // a foreign station's bleed (0x35): from now, at point 0
-        w.applyAnimalEvent(0, target, 7, 0, 0);
+        world.debugHitAnimal(target, 100000, a);  // kills every animal; amount * 10000 stays within int
+      } else if (op == 4 && world.animalPos(target, a)) {  // a foreign station's bleed (0x35): from now, at point 0
+        world.applyAnimalEvent(AnimalEventKind::Bleed, target, 7, 0, 0);
         ++started;
       } else if (op == 5 && rnd(3) == 0) {
-        w.setSubWorldPose(a.x + 40000, a.y, a.z, 0);  // out of the 25000-cm reach
+        world.setSubWorldPose(a.x + 40000, a.y, a.z, 0);  // out of the 25000-cm reach
       } else if (op == 5 && rnd(2) == 0) {
-        w.debugAdvanceClock(899000.0 + rnd(3) * 1000.0);  // just before / at / after the 900000-ms end
+        world.debugAdvanceClock(899000.0 + rnd(3) * 1000.0);  // just before / at / after the 900000-ms end
       }
       for (int t = 0, n = 20 + rnd(150); t < n; ++t) {
-        w.update(0.02f);
-        maxBleeds = std::max(maxBleeds, w.debugBleeds());
-        mix(w.debugBleeds());
+        world.update(0.02f);
+        maxBleeds = std::max(maxBleeds, world.debugBleeds());
+        mix(world.debugBleeds());
         int blood = 0;
-        for (const auto& ef : w.debugEffects())
+        for (const auto& ef : world.debugEffects())
           if (ef.op == 2 && ef.frameMs == 200) {
             ++blood;
             mix(ef.size); mix(int64_t(ef.y * 16));
           }
         bloodTicks += blood > 0;
-        for (const auto& ef : w.debugEffects())
+        for (const auto& ef : world.debugEffects())
           if (ef.op == 2 && ef.frameMs == 200)
-            for (const Vec3& q : w.debugEffectPositions(ef.size, 200)) { mix(int64_t(q.x * 16)); mix(int64_t(q.z * 16)); }
+            for (const Vec3& q : world.debugEffectPositions(ef.size, 200)) {
+              mix(int64_t(q.x * 16));
+              mix(int64_t(q.z * 16));
+            }
       }
     }
     std::printf("bleedTrack: %d started, max %d at once, %d ticks with blood, %016llx\n", started, maxBleeds, bloodTicks,
@@ -1351,7 +1405,7 @@ void runSeaMore() {
     // tick (the original reads past the list); a fresh world with only these bleeds
     bool badPoint = false;
     {
-      World w2(*vfs);
+      TestWorld w2(*vfs);
       const auto& d2 = w2.animalData();
       int alive = -1;
       Vec3 q;
@@ -1360,8 +1414,8 @@ void runSeaMore() {
       if (alive >= 0) {
         w2.setSubWorldPose(q.x + 6000, q.y, q.z, 0);
         w2.update(0.02f);
-        w2.applyAnimalEvent(0, alive, 7, 60000, 0);
-        w2.applyAnimalEvent(0, alive, 7, -1, 0);
+        w2.applyAnimalEvent(AnimalEventKind::Bleed, alive, 7, 60000, 0);
+        w2.applyAnimalEvent(AnimalEventKind::Bleed, alive, 7, -1, 0);
         const int net = w2.debugBleeds();
         w2.debugAddBleed(alive, 60000);
         w2.debugAddBleed(alive, -1);
@@ -1389,66 +1443,76 @@ void runSeaMore() {
     bool placed = false;
     for (const auto& it : cat.items)
       if (it.keyword == "SONIC_RESONATOR") placed = cargo::place(p, it, -1, 2) && weapons::select(p, cat, 1);
-    World w(*vfs);
-    w.debugFreezeWall(1798000000);
-    w.setCargo(&p.cargo);
-    w.setPlayer(&p);
-    w.setShip(&p.ship);
-    w.setHomeCity("Gabriel", 2);
+    TestWorld world(*vfs);
+    world.debugFreezeWall(1798000000);
+    world.setCargo(&p.cargo);
+    world.setPlayer(&p);
+    world.setShip(&p.ship);
+    world.setHomeCity("Gabriel", 2);
     int ri = -1;
-    for (int i = 0; i < int(w.refineries().refineries.size()) && ri < 0; ++i)
-      for (const RefineryPlace& rp : w.refineries().refineries[size_t(i)].places)
+    for (int i = 0; i < int(world.refineries().refineries.size()) && ri < 0; ++i)
+      for (const RefineryPlace& rp : world.refineries().refineries[size_t(i)].places)
         if (rp.torpedo) ri = i;
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
     auto mixv = [&](const Vec3& v) { mix(int64_t(v.x * 16)); mix(int64_t(v.y * 16)); mix(int64_t(v.z * 16)); };
     uint32_t r = 19;
     auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
-    const auto& d = w.animalData();
-    const auto& boats = w.police().boats();
+    const auto& d = world.animalData();
+    const auto& boats = world.police().boats();
     const World::View views[4] = {World::View::Cockpit, World::View::External, World::View::Forward, World::View::Photo};
     int smokeTicks = 0, sparkTicks = 0, smokerTicks = 0, puffs = 0;
     for (int e = 0; e < 200 && placed && ri >= 0 && !d.animals().empty() && boats.size() >= 32; ++e) {
-      if (w.transportsActive() == 0 && e % 25 == 0 && w.startTransport(ri, "Gabriel")) w.debugRunTransports(700);
+      if (world.transportsActive() == 0 && e % 25 == 0 && world.startTransport(ri, "Gabriel"))
+        world.debugRunTransports(700);
       for (int sl = 0; sl < int(p.ship.slots().size()); ++sl)  // power for the emitter
         if (ShipSystems::Tank* t = p.ship.tank(sl); t && t->kind == 1) t->fill = t->max;
       const int op = rnd(8);
       const Vec3 off{float(rnd(6000) - 3000), float(rnd(1000) - 500), float(rnd(6000) - 3000)};
       if (op == 0) {
         const Vec3 b = boats[size_t(rnd(32))].pos + off;
-        w.setSubWorldPose(b.x, b.y, b.z, float(rnd(628)) / 100);
-        for (int t = 0; t < 5; ++t) w.update(0.02f);  // the boats near become active
+        world.setSubWorldPose(b.x, b.y, b.z, float(rnd(628)) / 100);
+        for (int t = 0; t < 5; ++t) world.update(0.02f);  // the boats near become active
       } else if (op == 1) {
         Vec3 a;
-        if (w.animalPos(rnd(int(d.animals().size())), a)) w.setSubWorldPose(a.x + off.x, a.y + off.y, a.z + off.z, 0);
-      } else if (op == 2 && w.transportsActive() > 0) {
-        const Vec3 t = w.transportPos(0) + off;
-        w.setSubWorldPose(t.x, t.y, t.z, float(rnd(628)) / 100);
+        if (world.animalPos(rnd(int(d.animals().size())), a))
+          world.setSubWorldPose(a.x + off.x, a.y + off.y, a.z + off.z, 0);
+      } else if (op == 2 && world.transportsActive() > 0) {
+        const Vec3 t = world.transportPos(0) + off;
+        world.setSubWorldPose(t.x, t.y, t.z, float(rnd(628)) / 100);
       } else if (op == 3 || op == 4) {
-        mix(w.fireEmitter());
+        mix(world.fireEmitter());
       } else if (op == 5 || op == 6) {  // a foreign SARAC's emitter (1) or anti-artefact weapon (2)
         RemoteSubs::View pv;
         pv.station = 7;
         pv.fresh = true;
-        pv.pos = w.subPos() + off * 2.0f;
-        w.setRemoteSubs({pv});
-        w.applyWeaponEffect(op == 5 ? 1 : 2, 7, 2000 + rnd(20000));
+        pv.pos = world.subPos() + off * 2.0f;
+        world.setRemoteSubs({pv});
+        world.applyWeaponEffect(op == 5 ? 1 : 2, 7, 2000 + rnd(20000));
       } else {
-        w.setView(views[rnd(4)]);
+        world.setView(views[rnd(4)]);
       }
       for (int t = 0, n = rnd(80); t < n; ++t) {
-        const size_t fx0 = w.debugEffects().size();
-        w.update(0.02f);
-        smokeTicks += w.smokeMs() > 0;
-        sparkTicks += w.debugSparkMs() > 0;
-        smokerTicks += w.debugSmokers();
-        puffs += int(w.debugEffects().size()) > int(fx0);
-        mix(w.smokeMs()); mix(w.debugSparkMs()); mix(w.debugSmokers());
-        for (const auto& ef : w.debugEffects()) { mix(ef.emit); mix(ef.op); mix(ef.size); mix(ef.frameMs); mix(int64_t(ef.y * 16)); }
-        for (const auto& ef : w.debugEffects())  // the place of every sprite (by its size and frame time)
-          for (const Vec3& q : w.debugEffectPositions(ef.size, ef.frameMs)) mixv(q);
+        const size_t fx0 = world.debugEffects().size();
+        world.update(0.02f);
+        smokeTicks += world.smokeMs() > 0;
+        sparkTicks += world.debugSparkMs() > 0;
+        smokerTicks += world.debugSmokers();
+        puffs += int(world.debugEffects().size()) > int(fx0);
+        mix(world.smokeMs());
+        mix(world.debugSparkMs());
+        mix(world.debugSmokers());
+        for (const auto& ef : world.debugEffects()) {
+          mix(ef.emit);
+          mix(ef.op);
+          mix(ef.size);
+          mix(ef.frameMs);
+          mix(int64_t(ef.y * 16));
+        }
+        for (const auto& ef : world.debugEffects())  // the place of every sprite (by its size and frame time)
+          for (const Vec3& q : world.debugEffectPositions(ef.size, ef.frameMs)) mixv(q);
       }
-      while (!w.popMessage().empty()) {}
+      while (!world.popMessage().empty()) {}
       p.ship.repairAll();
     }
     std::printf("smokeTrack: %d smoke ticks, %d spark ticks, %d smoker ticks, %d ticks with new sprites, %016llx\n",
@@ -1465,48 +1529,49 @@ void runSeaMore() {
     fe.installStartTanks();
     const Catalog& cat = fe.catalog();
     Player& pl = fe.player;
-    World w(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
+    TestWorld world(*vfs);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
     const std::vector<float> gaps{-1.0f, 0.0f, 0.5f, 499.5f, 500.5f, 999.5f, 1000.5f};
     const std::vector<int> bands16{16, 16, 4, 4, 2, 2, 0};
-    PoliceBoat& b = w.policeForTests().boats()[0];
+    PoliceBoat& b = world.policeForTests().boats()[0];
     b.active = true;
     b.state = 0;
-    b.pos = w.subPos() + Vec3{20000, 0, 0};
-    const float pr = w.debugPoliceRadius();
+    b.pos = world.subPos() + Vec3{20000, 0, 0};
+    const float pr = world.debugPoliceRadius();
     std::vector<int> boat;
     for (const float gap : gaps) {
       const int d0 = b.damage;
-      w.debugAreaBlast(b.pos + Vec3{pr + gap, 0, 0}, 16);
+      world.debugAreaBlast(b.pos + Vec3{pr + gap, 0, 0}, 16);
       boat.push_back(b.damage - d0);
     }
-    const auto& d = w.animalData();
+    const auto& d = world.animalData();
     int ai = -1;  // a living animal that survives the seven blasts (8 points each), radius below 900 (search 2000)
     for (int i = 0; i < int(d.animals().size()) && ai < 0; ++i)
-      if (!d.animals()[size_t(i)].dead && d.animals()[size_t(i)].hp / 10000 >= 50 && w.debugAnimalRadius(i) < 900) ai = i;
+      if (!d.animals()[size_t(i)].dead && d.animals()[size_t(i)].hp / 10000 >= 50 && world.debugAnimalRadius(i) < 900)
+        ai = i;
     std::vector<int> animal;
     Vec3 ap;
-    if (ai >= 0 && w.animalPos(ai, ap)) {
-      const float r = w.debugAnimalRadius(ai);
+    if (ai >= 0 && world.animalPos(ai, ap)) {
+      const float r = world.debugAnimalRadius(ai);
       for (const float gap : gaps) {
         const int d0 = d.animals()[size_t(ai)].damage;
-        w.debugAreaBlast(ap + Vec3{0, 0, r + gap}, 8);
+        world.debugAreaBlast(ap + Vec3{0, 0, r + gap}, 8);
         animal.push_back((d.animals()[size_t(ai)].damage - d0) / 10000);
       }
     }
     // a control box on platform 0 of outpost 0, a lying mine 1499 / 1500 / 2499 / 2500 cm from it (damage 9)
     std::vector<int> box;
-    if (!w.outposts().empty() && !w.outposts()[0].platforms.empty()) {
-      w.applyOutpostBox(0, 0, 1, 0, 1, 1, "Ada");
-      const Vec3 q = w.debugOutpostPartPoint(0, 0);
+    if (!world.outposts().empty() && !world.outposts()[0].platforms.empty()) {
+      world.applyOutpostBox(0, 0, 1, 0, 1, 1, "Ada");
+      const Vec3 q = world.debugOutpostPartPoint(0, 0);
       for (const float dist : {1499.0f, 1500.0f, 2499.0f, 2500.0f}) {
-        const int d0 = w.outposts()[0].platforms[0].boxDamage;
-        w.debugMineBlast(q + Vec3{0, dist, 0}, 9);
-        box.push_back(w.outposts()[0].platforms[0].boxDamage - d0);
+        const int d0 = world.outposts()[0].platforms[0].boxDamage;
+        world.debugMineBlast(q + Vec3{0, dist, 0}, 9);
+        box.push_back(world.outposts()[0].platforms[0].boxDamage - d0);
       }
     }
     // the sonic emitter at the boat 2498 .. 7503 cm beyond both radii (integer gap)
@@ -1517,24 +1582,25 @@ void runSeaMore() {
     pl.cargoUpgrades.clear();
     std::vector<int> sonic;
     if (em && cargo::place(pl, *em, -1, 2) && weapons::select(pl, cat, 1)) {
-      const float own = float(int(w.debugSubRadius())) + float(int(pr));
+      const float own = float(int(world.debugSubRadius())) + float(int(pr));
       for (const int gap : {2498, 2503, 4998, 5003, 7498, 7503}) {
-        const Vec3 s = w.subPos();
+        const Vec3 s = world.subPos();
         b.pos = {s.x, s.y, std::floor(s.z) + own + float(gap) + 0.25f};
         const int d0 = b.damage;
-        w.fireEmitter();
+        world.fireEmitter();
         sonic.push_back(b.damage - d0);
       }
     }
     // online: a server mine's blast reports the band of each boat in reach (0x98)
-    w.setNetRefineries(true);
-    w.takePoliceNet();
+    world.setNetRefineries(true);
+    world.takePoliceNet();
     std::vector<int> net;
-    b.pos = w.subPos() + Vec3{20000, 0, 0};
+    b.pos = world.subPos() + Vec3{20000, 0, 0};
     for (const float gap : gaps) {
-      w.serverMineGone(77, b.pos + Vec3{0, 0, pr + gap}, true);
+      world.serverMineGone(77, b.pos + Vec3{0, 0, pr + gap}, true);
       int band = -1;
-      for (const auto& m : w.takePoliceNet()) if (m.kind == 5 && m.mineId == 77) band = m.band;
+      for (const auto& m : world.takePoliceNet())
+        if (m.kind == 5 && m.mineId == 77) band = m.band;
       net.push_back(band);
     }
     auto show = [](const std::vector<int>& v) { std::string t; for (int x : v) t += std::to_string(x) + " "; return t; };
@@ -1557,12 +1623,12 @@ void runSeaMore() {
       if (it.keyword == "LIGHT_TORPEDO_LAUNCHER") cargo::place(pl, it);
     weapons::applyUpgrade(pl, cat, 0, 4);
     weapons::select(pl, cat, 1);
-    World w(*vfs);
-    w.debugFreezeWall(1798000000);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
-    w.setHomeCity("Gabriel", 2);
+    TestWorld world(*vfs);
+    world.debugFreezeWall(1798000000);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
+    world.setHomeCity("Gabriel", 2);
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
     auto mixv = [&](const Vec3& v) { mix(int64_t(v.x * 16)); mix(int64_t(v.y * 16)); mix(int64_t(v.z * 16)); };
@@ -1571,35 +1637,44 @@ void runSeaMore() {
     auto rnd = [&](int n) { r = r * 1103515245u + 12345u; return int((r >> 16) % uint32_t(n)); };
     auto unit = [](Vec3 d) { const float l = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z); return l > 0 ? d * (1.0f / l) : Vec3{0, 0, 1}; };
     int ri = -1, pi = -1;
-    for (int i = 0; i < int(w.refineries().refineries.size()) && ri < 0; ++i)
-      for (int k = 0; k < int(w.refineries().refineries[size_t(i)].places.size()); ++k)
-        if (w.refineries().refineries[size_t(i)].places[size_t(k)].torpedo) { ri = i; pi = k; break; }
-    if (ri >= 0 && w.startTransport(ri, "Gabriel")) w.debugRunTransports(700);
-    w.setPose(489, 330.5f, 600, 0, 0);
-    w.update(0.02f);
-    const auto& d = w.animalData();
-    const auto& boats = w.police().boats();
-    const uint8_t kinds[4] = {1, 2, 0x13, 3};
+    for (int i = 0; i < int(world.refineries().refineries.size()) && ri < 0; ++i)
+      for (int k = 0; k < int(world.refineries().refineries[size_t(i)].places.size()); ++k)
+        if (world.refineries().refineries[size_t(i)].places[size_t(k)].torpedo) {
+          ri = i;
+          pi = k;
+          break;
+        }
+    if (ri >= 0 && world.startTransport(ri, "Gabriel")) world.debugRunTransports(700);
+    world.setPose(489, 330.5f, 600, 0, 0);
+    world.update(0.02f);
+    const auto& d = world.animalData();
+    const auto& boats = world.police().boats();
+    const WeaponType kinds[4] = {WeaponType::LightTorpedo, WeaponType::HeavyTorpedo, WeaponType::ShockTorpedo,
+                                 WeaponType::Harpoon};
     int fired = 0, gone = 0, envHits = 0, remoteHits = 0, msgs = 0, maxMines = 0, maxLasers = 0;
-    Vec3 home = w.subPos();
+    Vec3 home = world.subPos();
     for (int e = 0; e < 300 && ri >= 0 && !d.animals().empty() && boats.size() >= 32; ++e) {
-      if (e == 150) { w.setNetRefineries(true); w.setNetDepth(true); }
-      if (e == 60 || e == 120) w.setDockingDevice(e == 60);  // torpedoes at the SARAC roll an aim mode (chaff)
-      const Vec3 me = w.subPos();
+      if (e == 150) {
+        world.setNetRefineries(true);
+        world.setNetDepth(true);
+      }
+      if (e == 60 || e == 120) world.setDockingDevice(e == 60);  // torpedoes at the SARAC roll an aim mode (chaff)
+      const Vec3 me = world.subPos();
       RemoteSubs::View pv;  // a foreign SARAC 6000 cm ahead of the starting place
       pv.station = 7;
       pv.pos = home + Vec3{0, 0, 6000};
-      pv.pos.y = w.groundHeight(pv.pos.x, pv.pos.z) + 300;
+      pv.pos.y = world.groundHeight(pv.pos.x, pv.pos.z) + 300;
       pv.fresh = true;
-      if (e % 50 == 0) w.setRemoteSubs({pv});
-      if (w.transportsActive() == 0 && e % 20 == 0 && w.startTransport(ri, "Gabriel")) w.debugRunTransports(700);
+      if (e % 50 == 0) world.setRemoteSubs({pv});
+      if (world.transportsActive() == 0 && e % 20 == 0 && world.startTransport(ri, "Gabriel"))
+        world.debugRunTransports(700);
       const int op = rnd(14);
       const Vec3 off{float(rnd(16000) - 8000), float(rnd(1600) - 800), float(rnd(16000) - 8000)};
-      const uint8_t kind = kinds[rnd(4)];
+      const WeaponType kind = kinds[rnd(4)];
       const int dmg = 5 + rnd(120);
       auto shootAt = [&](const Vec3& at, float dist = 4000.0f) {
         const Vec3 from = at + unit(off) * dist;
-        w.debugFireTorpedo(from, unit(at - from), dmg, kind);
+        world.debugFireTorpedo(from, unit(at - from), dmg, kind);
         ++fired;
       };
       if (op == 0) {
@@ -1608,59 +1683,62 @@ void runSeaMore() {
         shootAt(boats[k].pos);
       } else if (op == 1) {
         Vec3 a;
-        if (w.animalPos(rnd(int(d.animals().size())), a)) shootAt(a);
-      } else if (op == 2 && !w.outposts().empty()) {
-        const Outpost& o = w.outposts()[size_t(rnd(int(w.outposts().size())))];
+        if (world.animalPos(rnd(int(d.animals().size())), a)) shootAt(a);
+      } else if (op == 2 && !world.outposts().empty()) {
+        const Outpost& o = world.outposts()[size_t(rnd(int(world.outposts().size())))];
         if (!o.platforms.empty()) {
           const OutpostPart& p = o.platforms[size_t(rnd(int(o.platforms.size())))];
-          shootAt({float(p.x), w.groundHeight(float(p.x), float(p.z)) + 300, float(p.z)});
+          shootAt({float(p.x), world.groundHeight(float(p.x), float(p.z)) + 300, float(p.z)});
         }
       } else if (op == 3) {
-        const Refinery& rf = w.refineries().refineries[size_t(rnd(int(w.refineries().refineries.size())))];
+        const Refinery& rf = world.refineries().refineries[size_t(rnd(int(world.refineries().refineries.size())))];
         if (!rf.places.empty()) {
           const RefineryPlace& p = rf.places[size_t(rnd(int(rf.places.size())))];
-          shootAt({float(p.x), w.groundHeight(float(p.x), float(p.z)) + 300, float(p.z)});
+          shootAt({float(p.x), world.groundHeight(float(p.x), float(p.z)) + 300, float(p.z)});
         }
       } else if (op == 4) {
-        if (w.transportsActive() > 0 && rnd(2)) shootAt(w.transportPos(0), 300.0f);
-        else if (!w.remoteSubs().empty()) shootAt(w.remoteSubs()[0].pos);
+        if (world.transportsActive() > 0 && rnd(2)) shootAt(world.transportPos(0), 300.0f);
+        else if (!world.remoteSubs().empty()) shootAt(world.remoteSubs()[0].pos);
       } else if (op == 5) {
-        w.debugPoliceTorpedo(me + Vec3{off.x, std::fabs(off.y), off.z} * 0.3f);
+        world.debugPoliceTorpedo(me + Vec3{off.x, std::fabs(off.y), off.z} * 0.3f);
       } else if (op == 6) {
-        if (rnd(2)) w.debugTowerTorpedo(me + Vec3{off.x, std::fabs(off.y), off.z} * 0.3f);
-        else mix(w.towerFire(ri, pi, rnd(8)));
+        if (rnd(2)) world.debugTowerTorpedo(me + Vec3{off.x, std::fabs(off.y), off.z} * 0.3f);
+        else mix(world.towerFire(ri, pi, rnd(8)));
       } else if (op == 7) {
-        const Vec3 at = w.transportsActive() > 0 && rnd(3) == 0 ? w.transportPos(0) + Vec3{off.x * 0.5f, -1000, off.z * 0.5f}
-                                                                 : me + off * 0.4f;
-        w.debugLyingMine(at, dmg, rnd(3) == 0, rnd(2) == 0);
+        const Vec3 at = world.transportsActive() > 0 && rnd(3) == 0
+                            ? world.transportPos(0) + Vec3{off.x * 0.5f, -1000, off.z * 0.5f}
+                            : me + off * 0.4f;
+        world.debugLyingMine(at, dmg, rnd(3) == 0, rnd(2) == 0);
       } else if (op == 8) {
-        w.debugArmedDepthCharge(me + off * 0.3f, dmg);
+        world.debugArmedDepthCharge(me + off * 0.3f, dmg);
       } else if (op == 9) {
         const Vec3 from = me + off * 2.0f;
-        w.debugAddLaser(from, unit(me - from));
+        world.debugAddLaser(from, unit(me - from));
       } else if (op == 10) {  // move the SARAC: to a police boat, an animal, the transport ship or back
         const int where = rnd(4);
         Vec3 to = home;
         if (where == 0) to = boats[size_t(rnd(2) ? 0 : rnd(32))].pos + Vec3{3000, 0, 0};
-        else if (where == 1) w.animalPos(rnd(int(d.animals().size())), to);
-        else if (where == 2 && w.transportsActive() > 0) to = w.transportPos(0) + Vec3{0, 0, -5000};
-        w.setSubWorldPose(to.x, to.y, to.z, float(rnd(628)) / 100);
+        else if (where == 1) world.animalPos(rnd(int(d.animals().size())), to);
+        else if (where == 2 && world.transportsActive() > 0) to = world.transportPos(0) + Vec3{0, 0, -5000};
+        world.setSubWorldPose(to.x, to.y, to.z, float(rnd(628)) / 100);
       } else if (op == 11) {  // a guided torpedo at a locked animal 120 m ahead
         Vec3 a;
         const int target = rnd(int(d.animals().size()));
-        for (int k = 0; k < 60 && w.animalPos(target, a); ++k) {
-          w.setPose(w.worldToCellX(a.x), w.worldToCellZ(a.z - 12000), a.y - w.groundHeight(a.x, a.z - 12000), 0, 0);
-          w.update(0.02f);
+        for (int k = 0; k < 60 && world.animalPos(target, a); ++k) {
+          world.setPose(world.worldToCellX(a.x), world.worldToCellZ(a.z - 12000),
+                        a.y - world.groundHeight(a.x, a.z - 12000), 0, 0);
+          world.update(0.02f);
         }
-        mix(w.lockedTarget());
-        w.fireKey();
+        mix(world.lockedTarget());
+        world.fireKey();
       } else if (op == 12) {  // blasts and direct hits
         const int which = rnd(3);
-        if (which == 0 && w.transportsActive() > 0) w.debugTransportBlast(w.transportPos(0) + off * 0.1f, dmg);
+        if (which == 0 && world.transportsActive() > 0)
+          world.debugTransportBlast(world.transportPos(0) + off * 0.1f, dmg);
         else if (which == 1) {  // a lying mine's blast near a refinery place or an outpost platform
           Vec3 at = me + off * 0.2f;
-          const Refinery& rf = w.refineries().refineries[size_t(rnd(int(w.refineries().refineries.size())))];
-          const Outpost& o = w.outposts()[size_t(rnd(int(w.outposts().size())))];
+          const Refinery& rf = world.refineries().refineries[size_t(rnd(int(world.refineries().refineries.size())))];
+          const Outpost& o = world.outposts()[size_t(rnd(int(world.outposts().size())))];
           if (rnd(2) && !rf.places.empty()) {
             const RefineryPlace& p = rf.places[size_t(rnd(int(rf.places.size())))];
             at = {float(p.x), 0, float(p.z)};
@@ -1669,10 +1747,10 @@ void runSeaMore() {
             at = {float(p.x), 0, float(p.z)};
           }
           at = at + Vec3{off.x * 0.3f, 0, off.z * 0.3f};
-          at.y = w.groundHeight(at.x, at.z) + float(rnd(1500));
-          w.debugMineBlast(at, dmg);
+          at.y = world.groundHeight(at.x, at.z) + float(rnd(1500));
+          world.debugMineBlast(at, dmg);
         } else {
-          w.debugHitPolice(rnd(32), dmg * 4);
+          world.debugHitPolice(rnd(32), dmg * 4);
         }
       } else {  // a near miss: a torpedo straight down to the ground 300..1500 cm beside a target near the ground
         const int which = rnd(4);
@@ -1680,57 +1758,93 @@ void runSeaMore() {
         if (which == 0) {
           for (int k = 0; k < 200; ++k) {
             Vec3 a;
-            if (w.animalPos(rnd(int(d.animals().size())), a) && a.y - w.groundHeight(a.x, a.z) < 1500) { tp = a; break; }
+            if (world.animalPos(rnd(int(d.animals().size())), a) && a.y - world.groundHeight(a.x, a.z) < 1500) {
+              tp = a;
+              break;
+            }
           }
         } else if (which == 1) {
           for (const PoliceBoat& b : boats)
             if (b.active) { tp = b.pos; break; }
-        } else if (which == 2 && !w.remoteSubs().empty()) {
-          tp = w.remoteSubs()[0].pos;
+        } else if (which == 2 && !world.remoteSubs().empty()) {
+          tp = world.remoteSubs()[0].pos;
         }
         const float a = float(rnd(628)) / 100, dist = float(300 + rnd(1200));
         Vec3 at{tp.x + std::sin(a) * dist, 0, tp.z + std::cos(a) * dist};
-        at.y = std::max(w.groundHeight(at.x, at.z), tp.y - 1200) + 400;
-        w.debugFireTorpedo(at, {0, -1, 0}, dmg, kinds[rnd(3)]);
+        at.y = std::max(world.groundHeight(at.x, at.z), tp.y - 1200) + 400;
+        world.debugFireTorpedo(at, {0, -1, 0}, dmg, kinds[rnd(3)]);
         ++fired;
       }
       for (int t = 0, n = rnd(60); t < n; ++t) {
-        w.update(0.02f);
-        maxMines = std::max(maxMines, w.debugMineCount());
-        maxLasers = std::max(maxLasers, w.debugLasers());
+        world.update(0.02f);
+        maxMines = std::max(maxMines, world.debugMineCount());
+        maxLasers = std::max(maxLasers, world.debugLasers());
       }
-      for (size_t i = 0; const torpedo_sim::Flight* f = w.debugTorpedoFlight(i); ++i) {
+      for (size_t i = 0; const torpedo_sim::Flight* f = world.debugTorpedoFlight(i); ++i) {
         mixv(f->pos); mixv(f->dir); mix(int64_t(f->travelled)); mix(int64_t(f->speed));
       }
-      mix(w.debugTorpedoAim());
-      mix(w.policeTorpedoesOnBurst()); mix(w.towerTorpedoes());
-      mix(w.debugMineCount());
-      for (int i = 0; i < w.debugMineCount(); ++i) mix(w.mineFixed(i));
-      mix(w.debugLasers());
+      mix(world.debugTorpedoAim());
+      mix(world.policeTorpedoesOnBurst());
+      mix(world.towerTorpedoes());
+      mix(world.debugMineCount());
+      for (int i = 0; i < world.debugMineCount(); ++i) mix(world.mineFixed(i));
+      mix(world.debugLasers());
       mix(pl.ship.hullPercent());
       for (int s = 0; s < int(pl.ship.slots().size()); ++s) mix(pl.ship.damagePercent(s));
       for (const PoliceBoat& b : boats) { mix(b.active); mix(b.damage); mix(b.state); }
-      mix(w.policeWrecks());
-      mix(w.transportsActive());
-      for (int i = 0; i < w.transportsActive(); ++i) { mix(w.transportDamage(i)); mixv(w.transportPos(i)); }
+      mix(world.policeWrecks());
+      mix(world.transportsActive());
+      for (int i = 0; i < world.transportsActive(); ++i) {
+        mix(world.transportDamage(i));
+        mixv(world.transportPos(i));
+      }
       for (const Animal& an : d.animals()) { mix(an.damage); mix(an.dead); }
-      for (const Outpost& o : w.outposts())
+      for (const Outpost& o : world.outposts())
         for (const OutpostPart& p : o.platforms) { mix(p.box); mix(p.boxDamage); }
-      for (const Refinery& rf : w.refineries().refineries)
+      for (const Refinery& rf : world.refineries().refineries)
         for (const RefineryPlace& p : rf.places) { mix(p.level); mix(p.damage); }
-      const auto fx = w.debugEffects();
+      const auto fx = world.debugEffects();
       mix(int64_t(fx.size()));
       for (const auto& ef : fx) { mix(ef.emit); mix(ef.op); mix(ef.size); mix(ef.frameMs); mix(int64_t(ef.y * 16)); }
-      for (const WeaponGone& g : w.takeWeaponsGone()) { ++gone; mix(g.type); mixv(g.pos); }
-      for (const auto& eh : w.takeEnvHits()) { ++envHits; mix(eh.source); mix(eh.ref); mix(eh.kind); mix(eh.zone); mix(eh.amount); }
-      for (const auto& rh : w.takeRemoteHits()) { ++remoteHits; mix(rh.station); mix(rh.kind); mix(rh.origin); mix(rh.zone); mix(rh.amount); }
-      for (const auto& m : w.takePoliceNet()) { mix(m.kind); mix(m.city); mix(m.boat); mix(m.damage); }
-      for (std::string m; !(m = w.popMessage()).empty();) { ++msgs; mixs(m); }
-      mix(w.harpoonEnds()); mix(w.debugBleeds()); mix(w.carcassCount()); mix(pl.points);
-      for (int c = 0; c < 4; ++c) mix(w.attacker(c));
-      if (w.inCapsule()) w.recoverFromCapsule();
+      for (const WeaponGone& g : world.takeWeaponsGone()) {
+        ++gone;
+        mix(toByte(g.type));
+        mixv(g.pos);
+      }
+      for (const auto& eh : world.takeEnvHits()) {
+        ++envHits;
+        mix(eh.source);
+        mix(eh.ref);
+        mix(toByte(eh.kind));
+        mix(eh.zone);
+        mix(eh.amount);
+      }
+      for (const auto& rh : world.takeRemoteHits()) {
+        ++remoteHits;
+        mix(rh.station);
+        mix(toByte(rh.kind));
+        mix(rh.origin);
+        mix(rh.zone);
+        mix(rh.amount);
+      }
+      for (const auto& m : world.takePoliceNet()) {
+        mix(m.kind);
+        mix(m.city);
+        mix(m.boat);
+        mix(m.damage);
+      }
+      for (std::string m; !(m = world.popMessage()).empty();) {
+        ++msgs;
+        mixs(m);
+      }
+      mix(world.harpoonEnds());
+      mix(world.debugBleeds());
+      mix(world.carcassCount());
+      mix(pl.points);
+      for (int c = 0; c < 4; ++c) mix(world.attacker(c));
+      if (world.inCapsule()) world.recoverFromCapsule();
       pl.ship.repairAll();  // the SARAC stays a target
-      home = e % 40 == 39 ? w.subPos() : home;
+      home = e % 40 == 39 ? world.subPos() : home;
     }
     std::printf("weaponTrack: %d fired, %d gone, %d env hits, %d remote hits, %d messages, mines <= %d, lasers <= %d, "
                 "%016llx\n", fired, gone, envHits, remoteHits, msgs, maxMines, maxLasers, (unsigned long long)h);
@@ -1740,45 +1854,53 @@ void runSeaMore() {
   if (section({"dockTrack"})) {
     FrontEnd fe(*vfs);
     fe.newPlayer();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setShipClass(fe.player.shipClass);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setShipClass(fe.player.shipClass);
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](int64_t x) { h = (h ^ uint64_t(x)) * 1099511628211ull; };
     auto pose = [&]() {
-      const Submarine& s = w.sub();
-      mix(int64_t(s.pos.x * 16)); mix(int64_t(s.pos.y * 16)); mix(int64_t(s.pos.z * 16));
-      mix(std::lround(s.yaw * 10000)); mix(std::lround(s.pitch * 10000)); mix(std::lround(s.roll * 10000));
+      const Submarine& s = world.sub();
+      mix(int64_t(s.pos.x * 16));
+      mix(int64_t(s.pos.y * 16));
+      mix(int64_t(s.pos.z * 16));
+      mix(std::lround(s.yaw * 10000));
+      mix(std::lround(s.pitch * 10000));
+      mix(std::lround(s.roll * 10000));
     };
     int n = 0, docked = 0, glideTicks = 0;
-    for (const World::DebugGate& g : w.debugCityGates()) {
+    for (const TestWorld::DebugGate& gate : world.debugCityGates()) {
       ++n;
-      Vec3 nh = g.normal;
+      Vec3 nh = gate.normal;
       nh.y = 0;
       nh = nh * (1.0f / std::hypot(nh.x, nh.z));
-      const Vec3 p = g.centre + nh * 4000.0f;
-      w.setSubWorldPose(p.x, std::max(g.centre.y, w.groundHeight(p.x, p.z) + 800), p.z, std::atan2(-nh.x, -nh.z));
-      w.subAction(SubAction::ThrottleUp, true);
-      for (int t = 0; t < 600 && !w.canDock(); ++t) {
-        w.update(0.02f);
-        if (t == 30) w.subAction(SubAction::ThrottleUp, false);
+      const Vec3 p = gate.centre + nh * 4000.0f;
+      world.setSubWorldPose(p.x, std::max(gate.centre.y, world.groundHeight(p.x, p.z) + 800), p.z,
+                            std::atan2(-nh.x, -nh.z));
+      world.subAction(SubAction::ThrottleUp, true);
+      for (int t = 0; t < 600 && !world.canDock(); ++t) {
+        world.update(0.02f);
+        if (t == 30) world.subAction(SubAction::ThrottleUp, false);
       }
-      w.subAction(SubAction::ThrottleUp, false);
+      world.subAction(SubAction::ThrottleUp, false);
       pose();
-      if (w.startDockingIfPossible()) {
-        mix(w.debugDockInst());
-        mix(w.debugDockGate());
-        for (int k = 0; w.dockableCity() < 0 && k < 200; ++k, ++glideTicks) {
-          w.update(0.02f);
+      if (world.startDockingIfPossible()) {
+        mix(world.debugDockInst());
+        mix(world.debugDockGate());
+        for (int k = 0; world.dockableCity() < 0 && k < 200; ++k, ++glideTicks) {
+          world.update(0.02f);
           pose();
         }
-        docked += w.dockableCity() == g.city;
+        docked += world.dockableCity() == gate.city;
       }
-      w.undock(g.city);
+      world.undock(gate.city);
       pose();
-      for (int k = 0; k < 10; ++k) { w.update(0.02f); pose(); }
+      for (int k = 0; k < 10; ++k) {
+        world.update(0.02f);
+        pose();
+      }
     }
     std::printf("dockTrack: %d gates, %d docked, %d glide ticks, %016llx\n", n, docked, glideTicks, (unsigned long long)h);
     dockTrackOk = CK(n == 26) && CK(docked == n);
@@ -1786,34 +1908,38 @@ void runSeaMore() {
   if (section({"dockAll"})) {
     FrontEnd fe(*vfs);
     fe.newPlayer();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setShipClass(fe.player.shipClass);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setShipClass(fe.player.shipClass);
     int n = 0, ok = 0;
-    for (const World::DebugGate& g : w.debugCityGates()) {
+    for (const TestWorld::DebugGate& gate : world.debugCityGates()) {
       ++n;
-      Vec3 nh = g.normal;
+      Vec3 nh = gate.normal;
       nh.y = 0;
       nh = nh * (1.0f / std::hypot(nh.x, nh.z));
-      const Vec3 p = g.centre + nh * 4000.0f;
-      w.setSubWorldPose(p.x, std::max(g.centre.y, w.groundHeight(p.x, p.z) + 800), p.z, std::atan2(-nh.x, -nh.z));
-      w.subAction(SubAction::ThrottleUp, true);
+      const Vec3 p = gate.centre + nh * 4000.0f;
+      world.setSubWorldPose(p.x, std::max(gate.centre.y, world.groundHeight(p.x, p.z) + 800), p.z,
+                            std::atan2(-nh.x, -nh.z));
+      world.subAction(SubAction::ThrottleUp, true);
       int t = 0, blocked = 0;
-      for (; t < 600 && !w.canDock(); ++t) {
-        w.update(0.02f);
-        blocked += t > 0 && w.sub().blocked;  // PIRATE2: a barrel touches the start pose in front of Mbuild
-        if (t == 30) w.subAction(SubAction::ThrottleUp, false);
+      for (; t < 600 && !world.canDock(); ++t) {
+        world.update(0.02f);
+        blocked += t > 0 && world.sub().blocked;  // PIRATE2: a barrel touches the start pose in front of Mbuild
+        if (t == 30) world.subAction(SubAction::ThrottleUp, false);
       }
-      w.subAction(SubAction::ThrottleUp, false);
-      const bool started = w.startDockingIfPossible();
-      const int gi = w.debugDockGate(), ii = w.debugDockInst();
-      for (int k = 0; started && w.dockableCity() < 0 && k < 200; ++k) w.update(0.02f);
-      const bool done = started && w.dockableCity() == g.city && ii == g.inst && gi == g.gate && blocked == 0;
+      world.subAction(SubAction::ThrottleUp, false);
+      const bool started = world.startDockingIfPossible();
+      const int gi = world.debugDockGate(), ii = world.debugDockInst();
+      for (int k = 0; started && world.dockableCity() < 0 && k < 200; ++k) world.update(0.02f);
+      const bool done =
+          started && world.dockableCity() == gate.city && ii == gate.inst && gi == gate.gate && blocked == 0;
       ok += done;
-      if (!done) std::printf("dockAll: city %d inst %d gate %d failed (ticks %d, blocked %d, docked at %d/%d)\n", g.city, g.inst, g.gate, t, blocked, ii, gi);
-      w.undock(g.city);
+      if (!done)
+        std::printf("dockAll: city %d inst %d gate %d failed (ticks %d, blocked %d, docked at %d/%d)\n", gate.city,
+                    gate.inst, gate.gate, t, blocked, ii, gi);
+      world.undock(gate.city);
     }
     std::printf("dockAll: %d of %d city gates docked\n", ok, n);
     dockAllOk = CK(n == 26) && CK(ok == n);

@@ -12,6 +12,7 @@
 //   --school                                          SARAC 15 m in front of the nearest school (picture check)
 //   --damage N  (with --state drydock|shop|city: apply N damage points first)
 //   --clicks "x,y;x,y"  --mouse x,y                      headless UI interaction before the screenshot
+//   --event-track  (with --state world: every key through the event handler at sea, prints a fingerprint)
 //   opensarac --midi-wav <in.mid> <out.wav> [s]         render a MIDI file with the built-in synth (listening test)
 //   opensarac --connect <ip:port> [--name <player>] [--arena n]  Multiplayer: "Spiel" in the main menu connects to the
 //                                                       sarac_server (NET_ENT.DLG) with the agent name and the game
@@ -127,6 +128,7 @@ int AppOptions::parse(int argc, char** argv) {
       return 0;
     }
     if (!std::strcmp(argv[i], "--stats")) { shotStats = true; continue; }  // headless: Strg D line
+    if (!std::strcmp(argv[i], "--event-track")) { shotEventTrack = true; continue; }  // headless: key event fingerprint
     if (!std::strcmp(argv[i], "--f12")) { shotHelp = true; continue; }  // headless: F12 help of the shown screen
     if (!std::strcmp(argv[i], "--keyhelp") && i + 1 < argc) { if (!intArg("--keyhelp", argv[++i], 0, 100, shotKeyHelp)) return 2; continue; }  // F1 page
     if (!std::strcmp(argv[i], "--data") && i + 1 < argc) dataArg = argv[++i];

@@ -5,6 +5,10 @@
 #include <optional>
 #include <string>
 
+#include "game/animal_message.h"
+#include "game/damage_kind.h"
+#include "game/transport_message.h"
+#include "game/weapon_type.h"
 #include "net/auth.h"
 #include "net/device_key.h"
 #include "net/message.h"
@@ -83,7 +87,7 @@ struct TimeReply { int64_t clientTime = 0, serverTime = 0; };
 // A moving weapon in the state report (original stepInfo entry, Net_StatusAddWeapon FUN_004ab140: type, running
 // number, position, packed direction; OpenSARAC adds the speeds for the receivers' dead reckoning, A215).
 struct WeaponEntry {
-  uint8_t type = 0;  // 1, 2, 3, 0x13 torpedoes / harpoon, 0x0E net package, 0x0F net
+  WeaponType type = WeaponType::None;
   uint8_t id = 0;    // 1..63
   int32_t pos[3]{};
   int16_t yaw = 0, pitch = 0;  // direction, angle * 32768 / pi
@@ -92,7 +96,7 @@ struct WeaponEntry {
   bool operator==(const WeaponEntry&) const = default;
 };
 constexpr size_t kMaxWeaponEntries = 12;  // original: "Too many weapons in stepInfo packet"
-bool validWeaponType(uint8_t t);
+bool validWeaponType(WeaponType type);
 
 // The kingpin of the winch (original stepInfo entry 0xFF, FUN_004ab220): no position (the receivers hang it at the
 // owner), tow target station, speed, cable distance and the rows forward / side (1024 long). OpenSARAC sends it as an
@@ -163,7 +167,7 @@ struct SubState {
 };
 constexpr int32_t kWorldSize = 0x400000;  // original: 0x400000 units per axis
 int16_t packAngle(float rad);
-float unpackAngle(int16_t a);
+float unpackAngle(int16_t packed);
 
 struct Sighting {
   uint16_t station = 0;
@@ -172,23 +176,24 @@ struct Sighting {
 struct Sightings { std::vector<Sighting> subs; };
 constexpr size_t kMaxSightings = 11;  // original: at most 11 stations per answer
 
-std::vector<uint8_t> encode(const SubState& m);
-std::vector<uint8_t> encode(const Sightings& m);
-std::vector<uint8_t> encodeCorrection(const SubState& m);
-std::optional<SubState> decodeSubState(const std::vector<uint8_t>& d);
-std::optional<Sightings> decodeSightings(const std::vector<uint8_t>& d);
-std::optional<SubState> decodeCorrection(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const SubState& msg);
+std::vector<uint8_t> encode(const Sightings& msg);
+std::vector<uint8_t> encodeCorrection(const SubState& msg);
+std::optional<SubState> decodeSubState(const std::vector<uint8_t>& data);
+std::optional<Sightings> decodeSightings(const std::vector<uint8_t>& data);
+std::optional<SubState> decodeCorrection(const std::vector<uint8_t>& data);
 
 // Original 0x0F (FUN_004ac130, relayed to all): one of the sender's weapons ended at pos; the receivers let their copy
 // explode there (FUN_004a3290). station: 0 from the client, the sender's station when relayed by the server.
 struct WeaponEnded {
   uint16_t station = 0;
-  uint8_t type = 0, id = 0;
+  WeaponType type = WeaponType::None;
+  uint8_t id = 0;
   int32_t pos[3]{};
   bool operator==(const WeaponEnded&) const = default;
 };
-std::vector<uint8_t> encode(const WeaponEnded& m);
-std::optional<WeaponEnded> decodeWeaponEnded(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const WeaponEnded& msg);
+std::optional<WeaponEnded> decodeWeaponEnded(const std::vector<uint8_t>& data);
 
 // Mines (A216): the server owns them. The client reports a launch; the server moves the mine, checks the
 // contact with every submarine and deals the damage (HitsTaken with the layer as the shooter).
@@ -218,8 +223,8 @@ struct MineGone {
   bool exploded = true;
   bool operator==(const MineGone&) const = default;
 };
-std::vector<uint8_t> encode(const MineLay& m);
-std::optional<MineLay> decodeMineLay(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const MineLay& msg);
+std::optional<MineLay> decodeMineLay(const std::vector<uint8_t>& data);
 std::vector<uint8_t> encodeMineIgnite();
 
 // Docking to another player (Player_DockToPlayer FUN_004c0330 -> 0x1C FUN_004ac420, answer 0x1D FUN_004ac480, undocking
@@ -233,24 +238,24 @@ struct DockRequest {
 };
 struct DockAccept { uint16_t station = 0; };
 struct DockRelease { uint16_t station = 0; };
-std::vector<uint8_t> encode(const DockRequest& m);
-std::vector<uint8_t> encode(const DockAccept& m);
-std::vector<uint8_t> encode(const DockRelease& m);
-std::optional<DockRequest> decodeDockRequest(const std::vector<uint8_t>& d);
-std::optional<DockAccept> decodeDockAccept(const std::vector<uint8_t>& d);
-std::optional<DockRelease> decodeDockRelease(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const DockRequest& msg);
+std::vector<uint8_t> encode(const DockAccept& msg);
+std::vector<uint8_t> encode(const DockRelease& msg);
+std::optional<DockRequest> decodeDockRequest(const std::vector<uint8_t>& data);
+std::optional<DockAccept> decodeDockAccept(const std::vector<uint8_t>& data);
+std::optional<DockRelease> decodeDockRelease(const std::vector<uint8_t>& data);
 // Winch tow: the kingpin hooked another SARAC -> 0xA7 (FUN_004adf20) to it; it answers 0xA8 accepted
 // (FUN_004adf40) or 0xA9 refused (FUN_004adf60); the tower unhooks with 0x2D (FUN_004ac8c0, to all). station: the
 // receiver from the client, the sender when relayed by the server.
 struct TowRequest { uint16_t station = 0; };
 struct TowAnswer { uint16_t station = 0; bool accept = false; };
 struct TowRelease { uint16_t station = 0; };
-std::vector<uint8_t> encode(const TowRequest& m);
-std::vector<uint8_t> encode(const TowAnswer& m);
-std::vector<uint8_t> encode(const TowRelease& m);
-std::optional<TowRequest> decodeTowRequest(const std::vector<uint8_t>& d);
-std::optional<TowAnswer> decodeTowAnswer(const std::vector<uint8_t>& d);
-std::optional<TowRelease> decodeTowRelease(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const TowRequest& msg);
+std::vector<uint8_t> encode(const TowAnswer& msg);
+std::vector<uint8_t> encode(const TowRelease& msg);
+std::optional<TowRequest> decodeTowRequest(const std::vector<uint8_t>& data);
+std::optional<TowAnswer> decodeTowAnswer(const std::vector<uint8_t>& data);
+std::optional<TowRelease> decodeTowRelease(const std::vector<uint8_t>& data);
 // Inventory: the server keeps it (original Players.CargoSpace1..4 and Account, 0x05 / 0x04). One entry per
 // item at its anchor bay (game/inventory.h); from the server it replaces the client's cargo, from the client it is
 // checked against the server's copy (server/inventory_check).
@@ -283,11 +288,11 @@ constexpr size_t kMaxCargoItems = 96;  // more than the largest cargo space has 
 // key >= 0: a spawn object (the server knows it from the terrain); key < 0 (A259): a salvage object / carcass
 // of the client's world (dropped goods, meat) with its catalog id
 struct Pickup { int64_t key = 0; int16_t item = -1; };
-std::vector<uint8_t> encode(const CargoState& m);
-std::optional<CargoState> decodeCargoState(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const CargoState& msg);
+std::optional<CargoState> decodeCargoState(const std::vector<uint8_t>& data);
 std::vector<uint8_t> encodeCargoRequest();
-std::vector<uint8_t> encode(const KeyAdd& m);
-std::optional<KeyAdd> decodeKeyAdd(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const KeyAdd& msg);
+std::optional<KeyAdd> decodeKeyAdd(const std::vector<uint8_t>& data);
 // Best list (the original server): the ten players online with the most points, the asker left out; per
 // entry the values of the original server (name, rank, PLAYER +0x2C / +0x30 / +0x34 = downed / kills / crashes, points)
 struct ScoreEntry { std::string name; uint8_t rank = 0; uint16_t kills = 0, downed = 0, crashes = 0; int32_t points = 0; };
@@ -303,27 +308,27 @@ struct ChatNotFound { uint8_t busy = 0; };
 // station: client -> server the receiver, server -> client the sender (the original server)
 struct ChatPrivate { uint16_t station = 0; uint8_t kind = 0; uint16_t room = 0; std::string name; };
 struct ChatMember { uint16_t station = 0; uint8_t joined = 0; std::string name; };
-std::vector<uint8_t> encode(const ChatPrivate& m);
-std::vector<uint8_t> encode(const ChatMember& m);
-std::optional<ChatPrivate> decodeChatPrivate(const std::vector<uint8_t>& d);
-std::optional<ChatMember> decodeChatMember(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const ChatPrivate& msg);
+std::vector<uint8_t> encode(const ChatMember& msg);
+std::optional<ChatPrivate> decodeChatPrivate(const std::vector<uint8_t>& data);
+std::optional<ChatMember> decodeChatMember(const std::vector<uint8_t>& data);
 // original 0x93 {u16 packets, name, subject (0x40)} then 0x94 {u8 lines, u16 bytes, (u16 len, text)...} every 500 ms
 // (FUN_0041f720 / FUN_0041f780); OpenSARAC: one reliable message with the reported station (A239)
 // Trade (original 0x2F..0x34, game/trade.h): station = partner (to the server) / sender (from the server); kind 0 offer
 // item, 1 offer credits, 2 withdrawn, 3 give item, 4 give credits, 5 answer (1 taken, 2 no room, 4 credits taken,
 // 8 too late); amount = credits; item for kinds 0 / 3
 struct Trade { uint16_t station = 0; uint8_t kind = 0, answer = 0; int32_t amount = 0; CargoItem item; };
-std::vector<uint8_t> encode(const Trade& m);
-std::optional<Trade> decodeTrade(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const Trade& msg);
+std::optional<Trade> decodeTrade(const std::vector<uint8_t>& data);
 
 // City prices (original 0x1E / 0x1F): city = SEL_CITY 1..6; buy = what the city pays (CITY +0x310, client table
 // [2..5]), sell = what it charges (+0x314, [7..10]) for the components oxygen, power, compound, food
 struct CityPricesRequest { uint8_t city = 0; };
 struct CityPrices { uint8_t city = 0; std::array<int32_t, 4> buy{}, sell{}; };
-std::vector<uint8_t> encode(const CityPricesRequest& m);
-std::optional<CityPricesRequest> decodeCityPricesRequest(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const CityPrices& m);
-std::optional<CityPrices> decodeCityPrices(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const CityPricesRequest& msg);
+std::optional<CityPricesRequest> decodeCityPricesRequest(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const CityPrices& msg);
+std::optional<CityPrices> decodeCityPrices(const std::vector<uint8_t>& data);
 // Original 0x20 (Net_SendCityTrade FUN_004ac610, 0x18 bytes, 0x1C with an outpost): byte 3 = sold (bit 0) + docked
 // outpost (Player +0x3CD = outpost + 1) << 4, byte 4 city, 4 x 32-bit component amounts, byte ware, 16-bit amount, 32-bit price. Own form: kind 0 bought,
 // 1 sold, 2 refilled; slot = cargo bay of the item (-1 = ship slot: plate / tank), fill and ammo of the item as the
@@ -334,8 +339,8 @@ struct CityTrade {
   int16_t item = -1, slot = -1, ammo = -1;
   int32_t fill = -1, amount = 0, price = 0;
 };
-std::vector<uint8_t> encode(const CityTrade& m);
-std::optional<CityTrade> decodeCityTrade(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const CityTrade& msg);
+std::optional<CityTrade> decodeCityTrade(const std::vector<uint8_t>& data);
 // Original 0x72 (the original server, 0x0D bytes: byte 3 ware, byte 4 city 1-based,
 // 32-bit amount still wanted, 32-bit price per 100 units) and 0x74 (byte 3 ware, byte 4 city: fulfilled / ended).
 // Own form: one message, done = 1 for 0x74 (amount / price 0).
@@ -343,26 +348,26 @@ struct CityMission {
   uint8_t city = 0, item = 0, done = 0;
   int32_t amount = 0, price = 0;
 };
-std::vector<uint8_t> encode(const CityMission& m);
-std::optional<CityMission> decodeCityMission(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const CityMission& msg);
+std::optional<CityMission> decodeCityMission(const std::vector<uint8_t>& data);
 // Original 0x92 (7 bytes: 32-bit hours from byte 3). OpenSARAC: the server counts the time at sea itself (A249).
 struct SalaryRequest { uint32_t hours = 0; };
 // Original 0x90 (byte 3 event 0..0x1E, bit 7 = expelled from the home city; 16-bit index) and 0x91 (32-bit score).
 struct ScoreEvent { uint8_t event = 0; bool expel = false; uint16_t index = 0; };
-std::vector<uint8_t> encode(const ScoreEvent& m);
-std::optional<ScoreEvent> decodeScoreEvent(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const ScoreEvent& msg);
+std::optional<ScoreEvent> decodeScoreEvent(const std::vector<uint8_t>& data);
 struct Score { int32_t score = 0; };
 // Original 0x4F (launch: byte 3 refinery, 4 level, 5 platform) and 0x51
 // (arrival: byte 5 unit damage, 6 platform, 0x0C city); refusals 0x50 / 0x52 to the sender. Own form (A251): stage 0 =
 // launch, 1 = arrival; place = index in the refinery's place list (REFINERY.TX$); refused = the server's answer to the
 // sender. The unit's damage is the server's (the item taken from its inventory at the launch), not the client's.
 struct RefineryBox { uint8_t refinery = 0, place = 0, level = 0, stage = 0; bool refused = false; };
-std::vector<uint8_t> encode(const RefineryBox& m);
-std::optional<RefineryBox> decodeRefineryBox(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryBox& msg);
+std::optional<RefineryBox> decodeRefineryBox(const std::vector<uint8_t>& data);
 // Original 0x53 (byte 3 refinery, 4 platform, 5 damage <= 130).
 struct RefineryDamage { uint8_t refinery = 0, place = 0, damage = 0; };
-std::vector<uint8_t> encode(const RefineryDamage& m);
-std::optional<RefineryDamage> decodeRefineryDamage(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryDamage& msg);
+std::optional<RefineryDamage> decodeRefineryDamage(const std::vector<uint8_t>& data);
 // Original 0x4B (per receiver: byte 4 bit 7 = his own, byte 5 bit 7 = a city's / bit 6 = no
 // city, five units {level, damage, time}, owner name) and 0x54 (a unit's damage / destruction). Own form: owner 0 free,
 // 1 the receiver's, 2 another player's, 3 a city's; city = the owner's home city / the owning city; every place of the
@@ -376,7 +381,7 @@ struct RefineryState {
   std::vector<Place> places;
   std::string refName;  // REFINERY +0x37: the name given by an owner (0x7C), empty = the name of REFINERY.TX$
 };
-std::vector<uint8_t> encode(const RefineryState& m);
+std::vector<uint8_t> encode(const RefineryState& msg);
 // Original 0x26 (the original server, war by supremacy): from byte 3
 // six rows of six bytes, row i = CITY(i) +0x31.. = war of city i with the cities 1..6 (client: city +0x168..).
 struct WarFlags { std::array<std::array<uint8_t, 6>, 6> war{}; };
@@ -384,24 +389,24 @@ struct WarFlags { std::array<std::array<uint8_t, 6>, 6> war{}; };
 // answer to the sender: 0x5B with the new total, refusal 0x5C with the change). Own form: kind 0 = request (amount =
 // change), 1 = done (amount = new total), 2 = refused (amount = the change).
 struct RefineryAccount { uint8_t refinery = 0, kind = 0; int32_t amount = 0; };
-std::vector<uint8_t> encode(const RefineryAccount& m);
+std::vector<uint8_t> encode(const RefineryAccount& msg);
 // Original 0x64 / 0x66 (FUN_004ad0f0 / FUN_004ad120: byte 3 refinery, byte 4 box / platform; echo to the sender and
 // all around, refusal 0x65 / 0x67). Own form: the place index of RefineryState, kind 0 request / 1 done / 2 refused.
 struct RefineryRepair { uint8_t refinery = 0, place = 0, kind = 0; };
-std::vector<uint8_t> encode(const RefineryRepair& m);
-std::optional<RefineryRepair> decodeRefineryRepair(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryRepair& msg);
+std::optional<RefineryRepair> decodeRefineryRepair(const std::vector<uint8_t>& data);
 // Original 0x80 FUN_004ad4e0 (the original server: byte 3 refinery, 4 city; answer 0x4E to all
 // around = RefineryState here) and 0x7D FUN_004ad4b0 (the original server: byte 4 on/off).
 // action 0 = sale to the home city, 1 = automatic transport (value 0/1), 2 = automatic production (0x89 FUN_004ad820,
 // the original server +0x280)
 struct RefineryOwnerAction { uint8_t refinery = 0, action = 0, value = 0; };
-std::vector<uint8_t> encode(const RefineryOwnerAction& m);
-std::optional<RefineryOwnerAction> decodeRefineryOwnerAction(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryOwnerAction& msg);
+std::optional<RefineryOwnerAction> decodeRefineryOwnerAction(const std::vector<uint8_t>& data);
 // Original 0x61 FUN_004ad060 (text from byte 4, at most 255 characters; the original server -> 
 // the original server with the server's player name and time)
 struct RefineryPost { uint8_t refinery = 0; std::string text; };
-std::vector<uint8_t> encode(const RefineryPost& m);
-std::optional<RefineryPost> decodeRefineryPost(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryPost& msg);
+std::optional<RefineryPost> decodeRefineryPost(const std::vector<uint8_t>& data);
 // Original 0x62 FUN_004ad0b0 (request) / 0x63 (the original server: entries u16 length, u8 name length, u32
 // time, name, text; byte 4 bit 7 = last). Own form: the whole mailbox at once (at most 50 lines); request = no lines.
 struct RefineryMailbox {
@@ -410,19 +415,19 @@ struct RefineryMailbox {
   struct Line { int64_t time = 0; std::string name, text; };
   std::vector<Line> lines;
 };
-std::vector<uint8_t> encode(const RefineryMailbox& m);
-std::optional<RefineryMailbox> decodeRefineryMailbox(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryMailbox& msg);
+std::optional<RefineryMailbox> decodeRefineryMailbox(const std::vector<uint8_t>& data);
 // Original 0x97 FUN_004adb20 (byte 3 refinery, 4 packets, subject from 5, 64 characters) + 0x96 FUN_004adac0 (the
 // marked lines; server the original server). Own form: subject and the times of the marked lines; the server takes the
 // lines from its own mailbox (no forged lines).
 struct RefineryReport { uint8_t refinery = 0; std::string subject; std::vector<int64_t> times; };
-std::vector<uint8_t> encode(const RefineryReport& m);
-std::optional<RefineryReport> decodeRefineryReport(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryReport& msg);
+std::optional<RefineryReport> decodeRefineryReport(const std::vector<uint8_t>& data);
 // Original 0x79 FUN_004ad2b0 (byte 3 refinery, 4 = 1 docked / 0 left; the original server: four visitors +0x5E,
 // on arrival 0x5E and 0x86 to the visitor)
 struct RefineryVisit { uint8_t refinery = 0, in = 0; };
-std::vector<uint8_t> encode(const RefineryVisit& m);
-std::optional<RefineryVisit> decodeRefineryVisit(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryVisit& msg);
+std::optional<RefineryVisit> decodeRefineryVisit(const std::vector<uint8_t>& data);
 // Original 0x5E (the original server: byte 3 refinery, int32 account +0x68, 4 x int32 regulators +0x6C, int32
 // stock total +0x7C) to the visitors. Own: plus whether a city owns the refinery (no account / regulators then).
 // A factory order / produced piece (the original server +0x28 queue, +0x1D8 store: item, count, upgrade mask)
@@ -436,13 +441,13 @@ struct RefinerySellInfo {
   int16_t regulators[4] = {0, 0, 0, 0};
   std::vector<FactoryEntry> produced;  // 0x86 (the original server): the pieces for sale
 };
-std::vector<uint8_t> encode(const RefinerySellInfo& m);
-std::optional<RefinerySellInfo> decodeRefinerySellInfo(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefinerySellInfo& msg);
+std::optional<RefinerySellInfo> decodeRefinerySellInfo(const std::vector<uint8_t>& data);
 // Original 0x5D FUN_004acf00 (4 x int32 from byte 4; the original server: stored at +0x6C, 0x5E to the
 // visitors). Own: -100..999 % like the hub buttons (FUN_004faa50)
 struct RefineryRegulators { uint8_t refinery = 0; int16_t regulators[4] = {0, 0, 0, 0}; };
-std::vector<uint8_t> encode(const RefineryRegulators& m);
-std::optional<RefineryRegulators> decodeRefineryRegulators(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryRegulators& msg);
+std::optional<RefineryRegulators> decodeRefineryRegulators(const std::vector<uint8_t>& data);
 // Original 0x77 FUN_004ad220 (byte 3 refinery, 4 goods kind +0x34, u16 amount (bit 15 / 14 flags), int32 payment) and
 // 0x76 FUN_004ad280 (byte 3 refinery, 4 kind, u16 amount). Own form: the action on the cargo - the server repeats it on
 // its copy of the cargo with the client's functions (reftrade::put / get / fill / sellToRefinery), so amount and
@@ -450,8 +455,8 @@ std::optional<RefineryRegulators> decodeRefineryRegulators(const std::vector<uin
 // (customer, 204): 4 produce (owner, factory, then 0x85 FUN_004ad680), 5 take a piece of the store (owner,
 // FUN_0050b0a0 -> 0x87 FUN_004ad7c0, item = store index, field), 6 buy a piece (customer FUN_0050c9c0 -> 0x87)
 struct RefineryGoods { uint8_t refinery = 0, op = 0, bay = 0, all = 0; uint16_t item = 0; int16_t field = -1; };
-std::vector<uint8_t> encode(const RefineryGoods& m);
-std::optional<RefineryGoods> decodeRefineryGoods(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryGoods& msg);
+std::optional<RefineryGoods> decodeRefineryGoods(const std::vector<uint8_t>& data);
 // Original 0x4C (request) / 0x4D (the original server: count, then per kind u8 + u16 units), at login 0x48
 // the original server (account, regulators, units, towers, stock) per own refinery and 0x49 (count). Own form: total,
 // regulators and the goods (catalogue id, units); request = nothing else
@@ -467,13 +472,13 @@ struct RefineryStock {
   int32_t points[4] = {0, 0, 0, 0};
   std::vector<FactoryEntry> queue, produced;
 };
-std::vector<uint8_t> encode(const RefineryStock& m);
-std::optional<RefineryStock> decodeRefineryStock(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryStock& msg);
+std::optional<RefineryStock> decodeRefineryStock(const std::vector<uint8_t>& data);
 // Original 0x82 FUN_004ad530 (count, then per order item, count, mask, u16; the original server,
 // only the owner +0x0C): the whole queue
 struct RefineryQueue { uint8_t refinery = 0; std::vector<FactoryEntry> orders; };
-std::vector<uint8_t> encode(const RefineryQueue& m);
-std::optional<RefineryQueue> decodeRefineryQueue(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryQueue& msg);
+std::optional<RefineryQueue> decodeRefineryQueue(const std::vector<uint8_t>& data);
 // Original 0x88 (the original server: byte 3 -> player +0x238, Players.UpgradeLicense; FUN_00516560 sets the six
 // licences DAT_00643920 from the bits)
 // + the city where the licences are bought (SEL_CITY 1..6, 0 = only the server's answer); the server takes
@@ -487,8 +492,8 @@ struct Purchase {
   int16_t slot = -1;
   int32_t level = 0, x = 0, z = 0;
 };
-std::vector<uint8_t> encode(const Purchase& m);
-std::optional<Purchase> decodePurchase(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const Purchase& msg);
+std::optional<Purchase> decodePurchase(const std::vector<uint8_t>& data);
 // Original 0x25 kind 1 (FUN_004ac6e0: int32 amount, name 0x20 of the receiver; the original server) and 0x24 (unknown
 // name, FUN_004efb10). Own form: client -> server {amount, name}; server -> client result 0 sent (the sender's account
 // -= amount, name = receiver), 1 received (name = sender), 2 unknown name (0x24)
@@ -497,37 +502,37 @@ std::optional<Purchase> decodePurchase(const std::vector<uint8_t>& d);
 // 2 hit (0x6B FUN_004ad170: id, value = damage points), 3 mine (0x99 FUN_004adbe0: id, mine = the server mine),
 // 4 arrived in the city (0x7A FUN_004ad2e0: id, only the owner's client), 5 send me all ships (0x68 FUN_004ad150).
 struct TransportReport {
-  uint8_t kind = 0;
+  TransportReportKind kind = TransportReportKind::Call;
   uint16_t id = 0;
   uint8_t refinery = 0, city = 0;
   int32_t value = 0;
   uint32_t mine = 0;
 };
-std::vector<uint8_t> encode(const TransportReport& m);
-std::optional<TransportReport> decodeTransportReport(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const TransportReport& msg);
+std::optional<TransportReport> decodeTransportReport(const std::vector<uint8_t>& data);
 // Server -> client, kind: 0 started (0x6A), 1 listed (0x69), 2 way time wanted (0x6E: only id), 3 attacked (0x9F: only
 // id), 4 destroyed (0x6C: only id), 5 destroyed by the receiver (0x78: id and the cargo it drops). Flags like the
 // original byte 9: 0x20 automatic, 0x40 the receiver owns it, 0x80 a city's refinery. ageMs = time since the start
 // (own: the original sends the server's start time).
 struct TransportInfo {
-  uint8_t kind = 0;
+  TransportInfoKind kind = TransportInfoKind::Started;
   uint16_t id = 0;
   uint8_t refinery = 0, city = 0, flags = 0;
   uint32_t ageMs = 0;
   std::string name;  // the owner (+0x229)
   std::vector<std::pair<int, int>> goods;  // kind 5: catalogue id, units (0x78: byte id, 16-bit units)
 };
-std::vector<uint8_t> encode(const TransportInfo& m);
-std::optional<TransportInfo> decodeTransportInfo(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const TransportInfo& msg);
+std::optional<TransportInfo> decodeTransportInfo(const std::vector<uint8_t>& data);
 struct MoneyTransfer {
   uint8_t result = 0;
   int32_t amount = 0;
   std::string name;
 };
-std::vector<uint8_t> encode(const MoneyTransfer& m);
-std::optional<MoneyTransfer> decodeMoneyTransfer(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const UpgradeLicence& m);
-std::optional<UpgradeLicence> decodeUpgradeLicence(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const MoneyTransfer& msg);
+std::optional<MoneyTransfer> decodeMoneyTransfer(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const UpgradeLicence& msg);
+std::optional<UpgradeLicence> decodeUpgradeLicence(const std::vector<uint8_t>& data);
 // Original 0x9C FUN_004adc80 -> FUN_004ae9a0 (VECTOR3 position, two packed rows FUN_00576097, time, name 0x1E;
 // stored by the server), 0x9D FUN_004adce0 (name), 0x9E (the player's cameras at the login). Own form: Player::Camera (position, yaw / pitch, the three rows), kind 0 set /
 // 1 delete (name only) / 2 the whole list
@@ -537,23 +542,23 @@ struct CameraEntry {
   int16_t yaw = 0, pitch = 0;  // degrees x 100
   int16_t rows[9] = {0, 0, 1024, 0, 1024, 0, 1024, 0, 0};  // forward, up, side (1024 long)
   int64_t time = 0;  // lTime (set by the server)
-  bool operator==(const CameraEntry& o) const;
+  bool operator==(const CameraEntry& other) const;
 };
 struct Camera { uint8_t kind = 0; std::vector<CameraEntry> cameras; };
-std::vector<uint8_t> encode(const Camera& m);
-std::optional<Camera> decodeCamera(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const Camera& msg);
+std::optional<Camera> decodeCamera(const std::vector<uint8_t>& data);
 // Original 0x8E (byte 3 refinery): FUN_004a88a0 refinery +0x160 = now, Radio_RefreshNews
 struct RefineryAlarm { uint8_t refinery = 0; };
-std::vector<uint8_t> encode(const RefineryAlarm& m);
-std::optional<RefineryAlarm> decodeRefineryAlarm(const std::vector<uint8_t>& d);
-std::optional<RefineryAccount> decodeRefineryAccount(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const WarFlags& m);
-std::optional<WarFlags> decodeWarFlags(const std::vector<uint8_t>& d);
-std::optional<RefineryState> decodeRefineryState(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const Score& m);
-std::optional<Score> decodeScore(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const SalaryRequest& m);
-std::optional<SalaryRequest> decodeSalaryRequest(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryAlarm& msg);
+std::optional<RefineryAlarm> decodeRefineryAlarm(const std::vector<uint8_t>& data);
+std::optional<RefineryAccount> decodeRefineryAccount(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const WarFlags& msg);
+std::optional<WarFlags> decodeWarFlags(const std::vector<uint8_t>& data);
+std::optional<RefineryState> decodeRefineryState(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const Score& msg);
+std::optional<Score> decodeScore(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const SalaryRequest& msg);
+std::optional<SalaryRequest> decodeSalaryRequest(const std::vector<uint8_t>& data);
 // Original 0x25 (byte 3 kind, 32-bit amount; kind 5 = salary) and 0xA5 (the original server: byte 3 type of the
 // MoneyTransactions row, 32-bit amount, 32-bit time, name). Own form: source = 0x25 or 0xA5, kind = byte 3.
 struct Money {
@@ -562,25 +567,29 @@ struct Money {
   int64_t time = 0;
   std::string name;
 };
-std::vector<uint8_t> encode(const Money& m);
+std::vector<uint8_t> encode(const Money& msg);
 // Torpedo towers. Original 0x5F FUN_004ad020 from the victim's client (Refinery_SeaTick FUN_00518d50:
 // byte 3 refinery, 4 tower number 0..3, int32 packed direction FUN_00576097; the original server: 36 shots
 // per tower, 3 s apart, 0x5F to all with the shooter, refused 0x60). Own (A261): the server decides who is shot and
 // sends this to every station; place = index in REFINERY.TX$, upgrades = the tower's level mask (platform +0x50: bit 2
 // range 40000 / speed 9000, bit 4 guided, bit 5 damage 45), last = the last shot (the tower is gone afterwards).
 struct TowerFire { uint8_t refinery = 0, place = 0; uint16_t target = 0; uint8_t upgrades = 0, last = 0; };
-std::vector<uint8_t> encode(const TowerFire& m);
-std::optional<TowerFire> decodeTowerFire(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const TowerFire& msg);
+std::optional<TowerFire> decodeTowerFire(const std::vector<uint8_t>& data);
 // 0x8D FUN_004ad8a0 (Net_SendDestroyed, cause 0x11 with a foreign player's refinery): byte 3 refinery; the server gives
 // the owner his points (the original server) and sends it to him (FUN_004a8890: kills + 1).
 struct TowerKill { uint8_t refinery = 0; uint16_t victim = 0; };
-std::vector<uint8_t> encode(const TowerKill& m);
+std::vector<uint8_t> encode(const TowerKill& msg);
 // own (A291): environment damage the client applied to its own SARAC at once (World::takeEnvHits) - the
 // server books it on its copy (inv::applyDamage) and delivers a hit it is sure of that nobody reported. source 1 =
 // tower torpedo (ref = refinery); kind = damage type (0x11), zone = face, amount = damage points
-struct EnvHit { uint8_t source = 0, ref = 0, kind = 0, zone = 0, amount = 0; };
-std::vector<uint8_t> encode(const EnvHit& m);
-std::optional<EnvHit> decodeEnvHit(const std::vector<uint8_t>& d);
+struct EnvHit {
+  uint8_t source = 0, ref = 0;
+  DamageKind kind = DamageKind::Silent;
+  uint8_t zone = 0, amount = 0;
+};
+std::vector<uint8_t> encode(const EnvHit& msg);
+std::optional<EnvHit> decodeEnvHit(const std::vector<uint8_t>& data);
 // own (A293): the server runs the boats attacking a station and decides their shots (FUN_0046fe20 /
 // FUN_0046ff50 of the client); the attacked client takes the pose and launches the torpedo (World::policeFire)
 struct PoliceFire {
@@ -590,20 +599,20 @@ struct PoliceFire {
   int16_t dir[3]{};            // 1024 long
   bool operator==(const PoliceFire&) const = default;
 };
-std::vector<uint8_t> encode(const PoliceFire& m);
-std::optional<PoliceFire> decodePoliceFire(const std::vector<uint8_t>& d);
-std::optional<TowerKill> decodeTowerKill(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const PoliceFire& msg);
+std::optional<PoliceFire> decodePoliceFire(const std::vector<uint8_t>& data);
+std::optional<TowerKill> decodeTowerKill(const std::vector<uint8_t>& data);
 // 0x7C FUN_004ad480 (byte 3 refinery, name 32 bytes) / 0xA3 to the sender (byte 3: 0 done, 1 name in use, 2 not the
 // owner; FUN_004a8e30 -> camera dialog event 0x17). result: request 0, answer 0 / 1 / 2. The new name goes to all
 // with RefineryState.refName.
 struct RefineryName { uint8_t refinery = 0, result = 0; std::string name; };
-std::vector<uint8_t> encode(const RefineryName& m);
-std::optional<RefineryName> decodeRefineryName(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryName& msg);
+std::optional<RefineryName> decodeRefineryName(const std::vector<uint8_t>& data);
 // 0x83 FUN_004ad600 (byte 3 refinery, six 24-bit prices from byte 4) -> REFINERY +0x394, to the visitors 0x83
 // (FUN_004a82e0 -> refinery +0x148): price per level unit of the upgrades of a made piece (FUN_0042a040)
 struct RefineryUpgradePrices { uint8_t refinery = 0; std::array<int32_t, 6> prices{}; };
-std::vector<uint8_t> encode(const RefineryUpgradePrices& m);
-std::optional<RefineryUpgradePrices> decodeRefineryUpgradePrices(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const RefineryUpgradePrices& msg);
+std::optional<RefineryUpgradePrices> decodeRefineryUpgradePrices(const std::vector<uint8_t>& data);
 constexpr int32_t kMaxUpgradePrice = 0xFFFFFF;
 // ---- outposts (A262) ----
 // 0x40 (FUN_004acc70: byte 3 outpost; never sent by the client) asks, 0x41 (GiveMeShortInfo / start information,
@@ -621,8 +630,8 @@ struct OutpostInfo {
   std::vector<OutpostPlatformInfo> platforms;  // at most 8
 };
 constexpr size_t kOutpostPlatforms = 8;
-std::vector<uint8_t> encode(const OutpostInfo& m);
-std::optional<OutpostInfo> decodeOutpostInfo(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const OutpostInfo& msg);
+std::optional<OutpostInfo> decodeOutpostInfo(const std::vector<uint8_t>& data);
 // 0x42 (FUN_004acc90 from FUN_005121f0, 0x1A bytes: byte 3 outpost, 4 city, 5 platform, start 3 x 32 bit, two packed
 // direction rows) - the server sends it to all (the launcher's client then fires FUN_005120e0, the others fly a copy
 // FUN_004a5c00) or 0x43 to the launcher; 0x44 (FUN_004accf0 from FUN_0051d8c0, 0x29 bytes: byte 3 outpost, 4 city, 5
@@ -638,32 +647,32 @@ struct OutpostBox {
   uint8_t playerCity = 0, rank = 0;
   std::string name;
 };
-std::vector<uint8_t> encode(const OutpostBox& m);
-std::optional<OutpostBox> decodeOutpostBox(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const OutpostBox& msg);
+std::optional<OutpostBox> decodeOutpostBox(const std::vector<uint8_t>& data);
 // 0x46 (FUN_004acd30 from FUN_0051bce0: byte 3 outpost, 4 platform, 5 damage <= 0x82) and 0x70 (to all: byte 5 the
 // new damage, 0xFF destroyed - by the receiver when it comes from his station -, FUN_004a7a20). Own form: shooter =
 // the station whose hit destroyed it (0x70), destroyed instead of 0xFF.
 struct OutpostDamage { uint8_t outpost = 0, platform = 0, damage = 0; bool destroyed = false; uint16_t shooter = 0; };
-std::vector<uint8_t> encode(const OutpostDamage& m);
-std::optional<OutpostDamage> decodeOutpostDamage(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const OutpostDamage& msg);
+std::optional<OutpostDamage> decodeOutpostDamage(const std::vector<uint8_t>& data);
 // 0x73 / 0x75 (the original server: byte 3 outpost, 4 city) -> FUN_004a7b10 / FUN_004a7b70
 struct OutpostMission { uint8_t outpost = 0, city = 0; bool start = false; };
-std::vector<uint8_t> encode(const OutpostMission& m);
-std::optional<OutpostMission> decodeOutpostMission(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const OutpostMission& msg);
+std::optional<OutpostMission> decodeOutpostMission(const std::vector<uint8_t>& data);
 // 0x8F (byte 3 outpost) -> FUN_004a89f0 (+0x70 = now)
 struct OutpostAlarm { uint8_t outpost = 0; };
-std::vector<uint8_t> encode(const OutpostAlarm& m);
-std::optional<OutpostAlarm> decodeOutpostAlarm(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const OutpostAlarm& msg);
+std::optional<OutpostAlarm> decodeOutpostAlarm(const std::vector<uint8_t>& data);
 // 0x7B (the original server: byte 3 outpost, 4 platform, 5 city, 6 rank of the box's player)
 struct OutpostPlayer { uint8_t outpost = 0, platform = 0, city = 0, rank = 0; };
-std::vector<uint8_t> encode(const OutpostPlayer& m);
-std::optional<OutpostPlayer> decodeOutpostPlayer(const std::vector<uint8_t>& d);  // 24 bits on the wire of the original
+std::vector<uint8_t> encode(const OutpostPlayer& msg);
+std::optional<OutpostPlayer> decodeOutpostPlayer(const std::vector<uint8_t>& data);  // 24 bits on the wire of the original
 // Police boats (MAAT, A263). 0x27 (FUN_004ac740: byte 3 city, 4 boat) / 0x9A (FUN_004adc50: byte 3 city,
 // 4 mask of boats): the server sends the stored state (0x28 / 0x9B) and makes the asker an observer of these boats.
 // Own form: one message with the mask (0x27 = one bit).
 struct PoliceRequest { uint8_t city = 0, mask = 0; };
-std::vector<uint8_t> encode(const PoliceRequest& m);
-std::optional<PoliceRequest> decodePoliceRequest(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const PoliceRequest& msg);
+std::optional<PoliceRequest> decodePoliceRequest(const std::vector<uint8_t>& data);
 // MAAT_RECORD (CITY +0x378 + 0x20 n): +0 target station, +4 position, +0x10 packed direction, +0x14 time, +0x18 state,
 // +0x1A damage. 0x28 (0x1B bytes: byte 3 boat | city << 3, target 16 bit, position, direction, time, state) and 0x9B
 // (byte 3 mask, 0x17 bytes per boat, the states at the end) -> FUN_004a4c90 / FUN_004a8aa0; 0x29 / 0x2A (0x1A bytes,
@@ -677,21 +686,21 @@ struct PoliceBoatState {
   int64_t time = 0;     // network time (MAAT_RECORD +0x14)
   bool operator==(const PoliceBoatState&) const = default;
 };
-std::vector<uint8_t> encode(const PoliceBoatState& m);
-std::optional<PoliceBoatState> decodePoliceBoatState(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const PoliceBoatState& msg);
+std::optional<PoliceBoatState> decodePoliceBoatState(const std::vector<uint8_t>& data);
 struct PoliceLeave { uint8_t city = 0, boat = 0; };  // 0x2B (byte 3 boat | city << 3)
-std::vector<uint8_t> encode(const PoliceLeave& m);
-std::optional<PoliceLeave> decodePoliceLeave(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const PoliceLeave& msg);
+std::optional<PoliceLeave> decodePoliceLeave(const std::vector<uint8_t>& data);
 // 0x39 (byte 3 boat | city << 3, byte 4 damage <= 0x82) / 0x98 (+ byte 4 damage <= 0x2D, the mine 5..10). Own form for
 // the mine: the server's mine id and the band of FUN_00533320 (0 full, 1 a quarter, 2 an eighth) - the server knows
 // the blast's damage
 struct PoliceDamage { uint8_t city = 0, boat = 0, damage = 0; bool mine = false; uint8_t band = 0; uint32_t mineId = 0; };
-std::vector<uint8_t> encode(const PoliceDamage& m);
-std::optional<PoliceDamage> decodePoliceDamage(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const PoliceDamage& msg);
+std::optional<PoliceDamage> decodePoliceDamage(const std::vector<uint8_t>& data);
 // 0x3A (byte 3 boat | city << 3 | 0x80 for a mine, 32-bit time; station = the shooter) -> FUN_004a5030
 struct PoliceDestroyed { uint8_t city = 0, boat = 0; bool mine = false; uint16_t shooter = 0; int64_t time = 0; };
-std::vector<uint8_t> encode(const PoliceDestroyed& m);
-std::optional<PoliceDestroyed> decodePoliceDestroyed(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const PoliceDestroyed& msg);
+std::optional<PoliceDestroyed> decodePoliceDestroyed(const std::vector<uint8_t>& data);
 // Animals (A264). The server is the referee per animal (table 12 bytes: time, attacking station, killed).
 // 0x12 (FUN_004ac170: animal 16 bit, station 16 bit) asks; the server grants (0x12 back to the asker and to all ->
 // FUN_004a4090) or refuses (0x22 -> FUN_004a4140); 0x14 (FUN_004ac1a0) ends (-> FUN_004a4210); 0x95 (FUN_004ada90:
@@ -701,7 +710,7 @@ std::optional<PoliceDestroyed> decodePoliceDestroyed(const std::vector<uint8_t>&
 // (the start of the chase the server referees); 5 (own, client -> server only): the chase on the attacked SARAC started
 // at time with this pose (after the grant); the end (3) carries reason 1 = the collision with the SARAC
 struct AnimalAttack {
-  uint8_t kind = 0;
+  AnimalAttackKind kind = AnimalAttackKind::Ask;
   uint16_t animal = 0, station = 0;
   int64_t time = 0;
   int32_t pos[3]{};
@@ -709,8 +718,8 @@ struct AnimalAttack {
   uint8_t reason = 0;
   bool operator==(const AnimalAttack&) const = default;
 };
-std::vector<uint8_t> encode(const AnimalAttack& m);
-std::optional<AnimalAttack> decodeAnimalAttack(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const AnimalAttack& msg);
+std::optional<AnimalAttack> decodeAnimalAttack(const std::vector<uint8_t>& data);
 // 0x13 (FUN_004ac1d0 -> FUN_004ae660, 0x1F bytes: animal, station, 32-bit time, position +0xB (bit 31 of +0xF =
 // shredded), direction and up packed (FUN_00576097)) -> FUN_004a4180 -> FUN_00481970 (dead at the time, the drawn
 // object at the position with these rows). Own form: rows 1024 long
@@ -722,34 +731,34 @@ struct AnimalKilled {
   bool shredded = false;
   bool operator==(const AnimalKilled&) const = default;
 };
-std::vector<uint8_t> encode(const AnimalKilled& m);
-std::optional<AnimalKilled> decodeAnimalKilled(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const AnimalKilled& msg);
+std::optional<AnimalKilled> decodeAnimalKilled(const std::vector<uint8_t>& data);
 // 0x35 (FUN_004acb80: animal, model point 16 bit -> FUN_004a5a10 -> FUN_00481830 bleeding), 0x2C (FUN_004ac890:
 // animal, station -> FUN_004a50a0: the school follows that station's net, state 7), 0xBB (FUN_004ae600: animal, 32-bit
 // time -> FUN_004aa710: vtable +0x44 flee from that time). Own form: kind 0 bleed (value = point), 1 net, 2 flee
 struct AnimalEvent {
-  uint8_t kind = 0;
+  AnimalEventKind kind = AnimalEventKind::Bleed;
   uint16_t animal = 0, station = 0, value = 0;
   int64_t time = 0;
   bool operator==(const AnimalEvent&) const = default;
 };
-std::vector<uint8_t> encode(const AnimalEvent& m);
-std::optional<AnimalEvent> decodeAnimalEvent(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const AnimalEvent& msg);
+std::optional<AnimalEvent> decodeAnimalEvent(const std::vector<uint8_t>& data);
 // 0x37 (FUN_004acbf0: 32-bit first animal id of the square, FUN_00483290; on a change of the player's square) /
 // 0x38 (first id, 32-bit server time, 30 x 16 bit seconds since the kill, 0 = alive -> FUN_004a5a50: vtable +0x30(time
 // - s * 1000) and no carcass). Own form: age 0 = alive (a kill this second counts as 1)
 constexpr int kAnimalsPerSquare = 30;
 struct AnimalSquare { uint16_t first = 0; };
-std::vector<uint8_t> encode(const AnimalSquare& m);
-std::optional<AnimalSquare> decodeAnimalSquare(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const AnimalSquare& msg);
+std::optional<AnimalSquare> decodeAnimalSquare(const std::vector<uint8_t>& data);
 struct AnimalSquareInfo {
   uint16_t first = 0;
   int64_t time = 0;
   std::array<uint16_t, kAnimalsPerSquare> ages{};
   bool operator==(const AnimalSquareInfo&) const = default;
 };
-std::vector<uint8_t> encode(const AnimalSquareInfo& m);
-std::optional<AnimalSquareInfo> decodeAnimalSquareInfo(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const AnimalSquareInfo& msg);
+std::optional<AnimalSquareInfo> decodeAnimalSquareInfo(const std::vector<uint8_t>& data);
 // Terrain cells (A265). The original server keeps per cell of 4096 cm the changes of the cell objects
 // (class, count delta, extra; after the class's restore time) from 0x18
 // (FUN_004ac320: 24-bit cell, class, delta, 2 bytes) and sends the changes of the 61 cells around a position as 0x19
@@ -758,8 +767,8 @@ std::optional<AnimalSquareInfo> decodeAnimalSquareInfo(const std::vector<uint8_t
 // with area = 1 answers a request (every key of the area, the others there are back), area = 0 tells one just taken
 // (own: the original waits for the next 0x19)
 struct TerrainCellsRequest { int32_t pos[3]{}; };
-std::vector<uint8_t> encode(const TerrainCellsRequest& m);
-std::optional<TerrainCellsRequest> decodeTerrainCellsRequest(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const TerrainCellsRequest& msg);
+std::optional<TerrainCellsRequest> decodeTerrainCellsRequest(const std::vector<uint8_t>& data);
 constexpr size_t kMaxTerrainKeys = 2000;
 struct TerrainCells {
   bool area = false;
@@ -768,21 +777,21 @@ struct TerrainCells {
   std::vector<int64_t> keys;
   bool operator==(const TerrainCells&) const = default;
 };
-std::vector<uint8_t> encode(const TerrainCells& m);
-std::optional<TerrainCells> decodeTerrainCells(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const TerrainCells& msg);
+std::optional<TerrainCells> decodeTerrainCells(const std::vector<uint8_t>& data);
 // 0x81 (FUN_004ad510 from FUN_005592e0: byte 3 = chance % -> FUN_004a8150: rising expl.bi at the proxy + 300,
 // FUN_00533800), 0x8A (FUN_004ad850 from FUN_00558fb0: byte 3 = low byte of R -> FUN_004a8820 -> FUN_00533850: smoke
 // within that of the proxy, not the own SARAC), 0xB0 (FUN_004ae0a0 from FUN_00559f30: byte 3 = range / 100 ->
 // FUN_004a9160: at sea within the range the own installed artefacts are destroyed, sparks FUN_00535790). Own form:
 // kind 0 / 1 / 2, value = chance / R / range in cm computed by the server
 struct WeaponEffect { uint8_t kind = 0; uint16_t station = 0, value = 0; bool operator==(const WeaponEffect&) const = default; };
-std::vector<uint8_t> encode(const WeaponEffect& m);
-std::optional<WeaponEffect> decodeWeaponEffect(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const WeaponEffect& msg);
+std::optional<WeaponEffect> decodeWeaponEffect(const std::vector<uint8_t>& data);
 // 0x21 (FUN_004ac690: byte 3 place (city 0..5, >= 6 outpost - 6), 4 object, 5 gate -> FUN_004a4950 -> FUN_005349b0:
 // the gate's animation). Own form: the world instance and its gate (the same world on every client)
 struct DockFlight { uint16_t station = 0, inst = 0; uint8_t gate = 0; bool operator==(const DockFlight&) const = default; };
-std::vector<uint8_t> encode(const DockFlight& m);
-std::optional<DockFlight> decodeDockFlight(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const DockFlight& msg);
+std::optional<DockFlight> decodeDockFlight(const std::vector<uint8_t>& data);
 // 0x3D (FUN_004acc40 from Main 0x47248a when leaving a city online: byte 3 = city +0x3CC; DAT_005c6014 = -1, the
 // client waits) -> the original server: every other SARAC not destroyed inside the city's area, 35 positions per
 // 0x3E (byte 3 city, 4 count, 12 bytes each; FUN_004c0ca0 marks the gates within 3 x radius busy), then 0x3F (byte 3
@@ -790,8 +799,8 @@ std::optional<DockFlight> decodeDockFlight(const std::vector<uint8_t>& d);
 // id (1..6), last = 0x3F with the total and (v53, own: A307) the gate the server chose with the client's rule (world
 // instance and gate, kNoGate: none - the client then picks one itself)
 struct CitySaracsRequest { uint8_t city = 0; };
-std::vector<uint8_t> encode(const CitySaracsRequest& m);
-std::optional<CitySaracsRequest> decodeCitySaracsRequest(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const CitySaracsRequest& msg);
+std::optional<CitySaracsRequest> decodeCitySaracsRequest(const std::vector<uint8_t>& data);
 constexpr size_t kMaxCitySaracs = 35;
 struct CitySaracs {
   uint8_t city = 0;
@@ -803,8 +812,8 @@ struct CitySaracs {
   std::vector<std::array<int32_t, 3>> pos;
   bool operator==(const CitySaracs&) const = default;
 };
-std::vector<uint8_t> encode(const CitySaracs& m);
-std::optional<CitySaracs> decodeCitySaracs(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const CitySaracs& msg);
+std::optional<CitySaracs> decodeCitySaracs(const std::vector<uint8_t>& data);
 // 0x8C: the end of the original server (FUN_004a8880: DAT_006427f4 = 1; Main 0x47602f waits for it)
 std::vector<uint8_t> encodeStartInfoDone();
 // 0xAE (FUN_004ae000 -> FUN_004aea50, 0x23 bytes, from the light / shock / heavy launch FUN_00555790 & co. when the
@@ -815,14 +824,15 @@ std::vector<uint8_t> encodeStartInfoDone();
 // running number of the torpedo (the copy from SubState.weapons), target station, stealth, position, direction (1024)
 struct LauncherShot {
   uint16_t station = 0, target = 0;
-  uint8_t type = 1, id = 0;
+  WeaponType type = WeaponType::LightTorpedo;
+  uint8_t id = 0;
   bool stealth = false;
   std::array<int32_t, 3> pos{};
   std::array<int16_t, 3> dir{};
   bool operator==(const LauncherShot&) const = default;
 };
-std::vector<uint8_t> encode(const LauncherShot& m);
-std::optional<LauncherShot> decodeLauncherShot(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const LauncherShot& msg);
+std::optional<LauncherShot> decodeLauncherShot(const std::vector<uint8_t>& data);
 // 0x18 with +1 (FUN_00543460: a falling carcass piece / dropped object lands and becomes a cell object, Terrain_CellChange
 // param 4 = 0 -> FUN_004ac320) -> the others see it with the next 0x19. Own form (A267): the server keeps the objects a
 // player lost (Server::noteLost) as deposits for everybody; kind 0 = lies at pos (falls to the ground), 1 = gone
@@ -837,39 +847,39 @@ struct Deposit {
   uint16_t home = 0;
   bool operator==(const Deposit&) const = default;
 };
-std::vector<uint8_t> encode(const Deposit& m);
-std::optional<Deposit> decodeDeposit(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const Deposit& msg);
+std::optional<Deposit> decodeDeposit(const std::vector<uint8_t>& data);
 // A276: city entered from the sea (original 0x01 DeleteSubmarine with exit code 3 and the city in byte 4,
 // sent by Game_ExitWorld FUN_00472530 at the end of the docking run). Client -> server: station 0, the city (SEL_CITY id
 // 1..6); server -> all others: the station that entered. The receiver towed by it follows it into the city
 // (FUN_004a33c0: +0x1BC = that station -> FUN_00534950(city - 1)); the towed one's penalty 0x1D / 0x1E is the server's.
 struct CityEntered { uint16_t station = 0; uint8_t city = 0; };
-std::vector<uint8_t> encode(const CityEntered& m);
-std::optional<CityEntered> decodeCityEntered(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const CityEntered& msg);
+std::optional<CityEntered> decodeCityEntered(const std::vector<uint8_t>& data);
 
 // 0x71 FUN_004ad200 (Missions_Refresh FUN_0047f2a0) -> the original server: all running missions (0x72)
 std::vector<uint8_t> encodeMissionsRequest();
 
-std::optional<Money> decodeMoney(const std::vector<uint8_t>& d);
+std::optional<Money> decodeMoney(const std::vector<uint8_t>& data);
 struct ReportPlayer { uint16_t station = 0; std::string about, subject; std::vector<std::string> lines; };
-std::vector<uint8_t> encode(const ReportPlayer& m);
-std::optional<ReportPlayer> decodeReportPlayer(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const ChatFind& m);
-std::vector<uint8_t> encode(const ChatFound& m);
-std::vector<uint8_t> encode(const ChatNotFound& m);
-std::optional<ChatFind> decodeChatFind(const std::vector<uint8_t>& d);
-std::optional<ChatFound> decodeChatFound(const std::vector<uint8_t>& d);
-std::optional<ChatNotFound> decodeChatNotFound(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const ChatChannel& m);
-std::vector<uint8_t> encode(const ChatSay& m);
-std::vector<uint8_t> encode(const ChatRelay& m);
-std::optional<ChatChannel> decodeChatChannel(const std::vector<uint8_t>& d);
-std::optional<ChatSay> decodeChatSay(const std::vector<uint8_t>& d);
-std::optional<ChatRelay> decodeChatRelay(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const ScoreList& m);
-std::optional<ScoreList> decodeScoreList(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const Pickup& m);
-std::optional<Pickup> decodePickup(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const ReportPlayer& msg);
+std::optional<ReportPlayer> decodeReportPlayer(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const ChatFind& msg);
+std::vector<uint8_t> encode(const ChatFound& msg);
+std::vector<uint8_t> encode(const ChatNotFound& msg);
+std::optional<ChatFind> decodeChatFind(const std::vector<uint8_t>& data);
+std::optional<ChatFound> decodeChatFound(const std::vector<uint8_t>& data);
+std::optional<ChatNotFound> decodeChatNotFound(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const ChatChannel& msg);
+std::vector<uint8_t> encode(const ChatSay& msg);
+std::vector<uint8_t> encode(const ChatRelay& msg);
+std::optional<ChatChannel> decodeChatChannel(const std::vector<uint8_t>& data);
+std::optional<ChatSay> decodeChatSay(const std::vector<uint8_t>& data);
+std::optional<ChatRelay> decodeChatRelay(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const ScoreList& msg);
+std::optional<ScoreList> decodeScoreList(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const Pickup& msg);
+std::optional<Pickup> decodePickup(const std::vector<uint8_t>& data);
 
 // Original 0x0E (client FUN_004a80e0 -> city +0x160 / +0x164): per city 1..4 the players online
 // (CITY +0x18) and the members (+0x1C). The start capital of a new agent depends on the members (FUN_00476db0).
@@ -877,19 +887,19 @@ struct CityInfo {
   int32_t online[5]{}, members[5]{};  // index 1..4
   bool operator==(const CityInfo&) const = default;
 };
-std::vector<uint8_t> encode(const CityInfo& m);
-std::optional<CityInfo> decodeCityInfo(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const CityInfo& msg);
+std::optional<CityInfo> decodeCityInfo(const std::vector<uint8_t>& data);
 // State_SelectCityDone FUN_00476db0: (n * 5 + 20) * 1000 credits, n = cities 1..4 with more members than the chosen one
 int startCapital(const int32_t members[5], int city);
 
-std::vector<uint8_t> encode(const MineList& m);
-std::optional<MineList> decodeMineList(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const MineGone& m);
-std::optional<MineGone> decodeMineGone(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const MineList& msg);
+std::optional<MineList> decodeMineList(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const MineGone& msg);
+std::optional<MineGone> decodeMineGone(const std::vector<uint8_t>& data);
 
 // Damage entries as the original batches them (3 bytes: kind, origin bits 5..7 | value bits 0..4, amount).
 struct HitEntry {
-  uint8_t kind = 0;    // damage type of the game's damage function
+  DamageKind kind = DamageKind::Silent;  // the kind of the game's damage function
   uint8_t origin = 0;  // 0 direct, 1 torpedo, 2 guided torpedo, 3 mine (original 0x00 / 0x40 / 0x80 / 0x20)
   uint8_t value = 0;   // 0..31
   uint8_t amount = 0;  // damage points
@@ -911,19 +921,25 @@ struct Destroyed { uint16_t shooter = 0; uint8_t cause = 0; uint8_t city = 0; };
 // FUN_004bf7b0). Foreign shooter: 0x0F for type 10 (collision with him), else 0x10. Without one (or the own
 // station): 4 lying mine -> 0x13, 0xC animal -> 0x12, 0xD -> 0x11 with the city (bits 5..7), 0x10 -> 0x15,
 // 0x11 (torpedo of a non-player, +0x21C) -> 0x14, everything else -> 0x0E.
-inline Destroyed destroyedReport(uint16_t shooter, int damageType, uint8_t city = 0) {
-  Destroyed d;
-  d.shooter = shooter;
-  if (shooter) { d.cause = damageType == 10 ? CauseMutual : CauseKilled; return d; }
-  switch (damageType) {
-    case 4: d.cause = CauseDownedTeam; break;
-    case 0xC: d.cause = CauseCrash2; break;
-    case 0xD: d.cause = CauseDowned; d.city = city <= 6 ? city : 0; break;
-    case 0x10: d.cause = CauseDowned3; break;
-    case 0x11: d.cause = CauseDowned2; break;
-    default: d.cause = CauseCrash; break;
+inline Destroyed destroyedReport(uint16_t shooter, DamageKind damageKind, uint8_t city = 0) {
+  Destroyed report;
+  report.shooter = shooter;
+  if (shooter) {
+    report.cause = damageKind == DamageKind::Collision ? CauseMutual : CauseKilled;
+    return report;
   }
-  return d;
+  switch (damageKind) {
+    case DamageKind::LyingMine: report.cause = CauseDownedTeam; break;
+    case DamageKind::Animal: report.cause = CauseCrash2; break;
+    case DamageKind::City:
+      report.cause = CauseDowned;
+      report.city = city <= 6 ? city : 0;
+      break;
+    case DamageKind::EnergyDrain: report.cause = CauseDowned3; break;
+    case DamageKind::Tower: report.cause = CauseDowned2; break;
+    default: report.cause = CauseCrash; break;
+  }
+  return report;
 }
 struct KillNotice {
   uint8_t cause = 0;
@@ -942,38 +958,38 @@ struct GameInfo {
 // the own city -> red on the sonar), 0x26 BeaconFlags (+0x2BD: bit of the own city -> blue). name "" = station free.
 struct PlayerInfo { uint16_t station = 0; uint8_t city = 0, cityFlags = 0, beaconFlags = 0; std::string name;
                     uint8_t rank = 0; };  // rank: 0x11 byte 0x23 >> 2 (radio player list FUN_0041c440)
-std::vector<uint8_t> encode(const PlayerInfo& m);
-std::optional<PlayerInfo> decodePlayerInfo(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const PlayerInfo& msg);
+std::optional<PlayerInfo> decodePlayerInfo(const std::vector<uint8_t>& data);
 
-std::vector<uint8_t> encode(const Hits& m, bool taken);
-std::optional<Hits> decodeHits(const std::vector<uint8_t>& d, bool taken);
-std::vector<uint8_t> encode(const Destroyed& m);
-std::optional<Destroyed> decodeDestroyed(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const KillNotice& m);
-std::optional<KillNotice> decodeKillNotice(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const TeamScores& m);
-std::optional<TeamScores> decodeTeamScores(const std::vector<uint8_t>& d);
-std::vector<uint8_t> encode(const GameInfo& m);
-std::optional<GameInfo> decodeGameInfo(const std::vector<uint8_t>& d);
+std::vector<uint8_t> encode(const Hits& msg, bool taken);
+std::optional<Hits> decodeHits(const std::vector<uint8_t>& data, bool taken);
+std::vector<uint8_t> encode(const Destroyed& msg);
+std::optional<Destroyed> decodeDestroyed(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const KillNotice& msg);
+std::optional<KillNotice> decodeKillNotice(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const TeamScores& msg);
+std::optional<TeamScores> decodeTeamScores(const std::vector<uint8_t>& data);
+std::vector<uint8_t> encode(const GameInfo& msg);
+std::optional<GameInfo> decodeGameInfo(const std::vector<uint8_t>& data);
 
-std::vector<uint8_t> encode(const Hello& m);
-std::vector<uint8_t> encode(const Welcome& m);
-std::vector<uint8_t> encode(const Reject& m);
-std::vector<uint8_t> encode(const AuthChallenge& m);
-std::vector<uint8_t> encode(const AuthReply& m);
-std::vector<uint8_t> encode(const TimeRequest& m);
-std::vector<uint8_t> encode(const TimeReply& m);
+std::vector<uint8_t> encode(const Hello& msg);
+std::vector<uint8_t> encode(const Welcome& msg);
+std::vector<uint8_t> encode(const Reject& msg);
+std::vector<uint8_t> encode(const AuthChallenge& msg);
+std::vector<uint8_t> encode(const AuthReply& msg);
+std::vector<uint8_t> encode(const TimeRequest& msg);
+std::vector<uint8_t> encode(const TimeReply& msg);
 std::vector<uint8_t> encodeBye();
 
-std::optional<Hello> decodeHello(const std::vector<uint8_t>& d);
-std::optional<Welcome> decodeWelcome(const std::vector<uint8_t>& d);
-std::optional<Reject> decodeReject(const std::vector<uint8_t>& d);
-std::optional<AuthChallenge> decodeAuthChallenge(const std::vector<uint8_t>& d);
-std::optional<AuthReply> decodeAuthReply(const std::vector<uint8_t>& d);
-std::optional<TimeRequest> decodeTimeRequest(const std::vector<uint8_t>& d);
-std::optional<TimeReply> decodeTimeReply(const std::vector<uint8_t>& d);
+std::optional<Hello> decodeHello(const std::vector<uint8_t>& data);
+std::optional<Welcome> decodeWelcome(const std::vector<uint8_t>& data);
+std::optional<Reject> decodeReject(const std::vector<uint8_t>& data);
+std::optional<AuthChallenge> decodeAuthChallenge(const std::vector<uint8_t>& data);
+std::optional<AuthReply> decodeAuthReply(const std::vector<uint8_t>& data);
+std::optional<TimeRequest> decodeTimeRequest(const std::vector<uint8_t>& data);
+std::optional<TimeReply> decodeTimeReply(const std::vector<uint8_t>& data);
 // Type of a message (nullopt if shorter than the type field).
-std::optional<MsgType> peekType(const std::vector<uint8_t>& d);
+std::optional<MsgType> peekType(const std::vector<uint8_t>& data);
 
 // Player names: 1..31 bytes, printable ASCII or UTF-8 letters, no leading/trailing space, no control characters.
 bool validPlayerName(const std::string& name);

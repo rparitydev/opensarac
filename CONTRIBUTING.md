@@ -29,7 +29,18 @@ cmake --build build-rel -j
 - Before a pull request: `python3 -I tools/check_public.py src tests config CMakeLists.txt` must pass.
 
 ## Style
-- C++20, the existing formatting (two-space indent, 120 columns), comments and documentation in English.
+- C++20, the existing formatting (two-space indent, 120 columns), comments and documentation in English. Format the
+  lines you change with `git clang-format` (settings in `.clang-format`); never reformat whole files.
+- Static checks: `python3 -I tools/tidy_report.py --changed origin/main` runs clang-format and clang-tidy
+  (`.clang-tidy`) on the lines you changed (needs a configured build directory). The CI runs the same check on every
+  pull request; in 1.0.5 its findings are warnings, from 1.0.6 they fail the run. Only the changed lines count: older
+  code keeps its style until someone changes it, and whoever changes a line that declares a short name renames it
+  (with its uses). The length and the complexity of a function are reported but never fail the run.
+- **Names say what a value means**, with its unit where it has one (`dtSeconds`, `rangeCm`, `delayMs`, `sender`,
+  `animalType`), in short functions too. Single letters only for loop counters and coordinates (`x`, `y`, `z`). Names
+  of the original (`FUN_…`, `DAT_…`, offsets) are never used as identifiers.
+- **Comments say first what the code does and why**, then where it comes from, in parentheses at the end:
+  `// the leak runs in the same 20-ms ticks as the consumption (FUN_004b66a0)`.
 - Small, focused commits with a message that says what changed and why.
 - Update the documentation (`docs/gameplay/`, `docs/formats/`, `docs/protocol.md`, `docs/server.md`) together with the
   code.

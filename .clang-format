@@ -1,0 +1,16 @@
+# Formatting of OpenSARAC's C++ code: close to the existing style (two-space indent, 120 columns, short statements on
+# one line). Format only the lines you change (`git clang-format`), never whole files: a full reformat would touch
+# lines that the existing code wraps by hand.
+BasedOnStyle: Google
+ColumnLimit: 120
+SortIncludes: Never
+IncludeBlocks: Preserve
+AllowShortIfStatementsOnASingleLine: AllIfsAndElse
+AllowShortLoopsOnASingleLine: true
+AllowShortBlocksOnASingleLine: Empty
+AllowShortFunctionsOnASingleLine: All
+AllowShortLambdasOnASingleLine: All
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: true
+ReflowComments: false
+AlignTrailingComments: {Kind: Leave}

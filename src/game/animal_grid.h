@@ -6,13 +6,19 @@
 #include <vector>
 
 #include "core/object.h"
+#include "game/animal_message.h"
 #include "game/animals.h"
 #include "render/raster.h"
 
 namespace sarac {
 
 // A264: an animal message going out (kinds: World::takeAnimalNet)
-struct AnimalNet { int kind = 0, animal = 0, value = 0, ageMs = 0; Vec3 pos, dir, up; bool shredded = false; };
+struct AnimalNet {
+  AnimalNetKind kind = AnimalNetKind::AttackAsk;
+  int animal = 0, value = 0, ageMs = 0;
+  Vec3 pos, dir, up;
+  bool shredded = false;
+};
 
 struct AnimalGrid {
   static constexpr int kSquares = 32;

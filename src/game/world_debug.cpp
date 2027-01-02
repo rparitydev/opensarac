@@ -75,7 +75,8 @@ void World::cheat(int id) {  // FUN_00473800 (ECX = word id)
       break;
     default:
       // cases 3..9: Player vtable +0x48 (FUN_004bf7b0)(0, type 0, 100, face 0..6) - no sound, no flash
-      if (dbg && id >= CheatWords::kHitFirst && id <= CheatWords::kHitLast) damageShip(100, id - CheatWords::kHitFirst, 0);
+      if (dbg && id >= CheatWords::kHitFirst && id <= CheatWords::kHitLast)
+        damageShip(100, id - CheatWords::kHitFirst, DamageKind::Silent);
       break;  // 10, 0xC, 0xD, 0xF, 0x11, 0x13, 0x18, 0x19: registered without a case
   }
 }

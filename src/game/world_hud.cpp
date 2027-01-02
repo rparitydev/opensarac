@@ -1,4 +1,5 @@
 // World (game/world.h), target information, the harvest list, sonar and the maps.
+#include "core/math_constants.h"
 #include "game/world.h"
 #include "game/world_internal.h"
 
@@ -308,28 +309,25 @@ void World::cycleSonarRange() { sonar_.cycleRange(); }  // FUN_0043bc50(0)
 void World::cycleSonarView() { sonar_.cycleView(); }  // FUN_004bef00
 
 // FUN_0054d670 (one picture every > 0x200 ms, FUN_0043ba80). Integer re-implementation, see docs/gameplay/16_cockpit_hud_sonar.md.
+namespace {
+// RGB565 of a colour whose channels are clipped at 255 (the sonar's Gfx_Rgb)
+uint16_t rgb(int redLevel, int greenLevel, int blueLevel) {
+  return uint16_t(((std::min(redLevel, 255) & 0xf8) << 8) | ((std::min(greenLevel, 255) & 0xfc) << 3) |
+                  (std::min(blueLevel, 255) >> 3));
+}
+}  // namespace
+
 void World::renderSonar() {
-  const int w = sonar_.width, h = sonar_.height;
-  sonar_.pix.assign(size_t(w) * size_t(h), 0);
+  const int width = sonar_.width, height = sonar_.height;
+  sonar_.pix.assign(size_t(width) * size_t(height), 0);
   sonar_.texts.clear();
   sonar_.remotes = 0;
-  if (!terrain_ || w < 8 || h < 8) return;
+  if (!terrain_ || width < 8 || height < 8) return;
   const Terrain& t = *terrain_;
-  auto rgb = [](int r, int g, int b) {
-    return uint16_t(((std::min(r, 255) & 0xf8) << 8) | ((std::min(g, 255) & 0xfc) << 3) | (std::min(b, 255) >> 3));
-  };
-  // palette (FUN_0043b950): 32 steps of (i,i,i) (i,i,i+8) (i,i+8,i+8), i = 8k; entry 0 = (0,0,8)
-  uint16_t pal[96];
-  for (int k = 0; k < 32; ++k) {
-    const int i = 8 * k;
-    pal[3 * k] = rgb(i, i, i);
-    pal[3 * k + 1] = rgb(i, i, i + 8);
-    pal[3 * k + 2] = rgb(i, i + 8, i + 8);
-  }
-  pal[0] = rgb(0, 0, 8);
+  const std::array<uint16_t, 96> pal = sonarPalette();
   constexpr int kBase = 0x2e;  // +0x3C
   auto palIdx = [](int v) { return v < 0 ? 0 : v > 0x5c ? 0x5c : v; };
-  const int hw = (w + 3) >> 1, hh = (h + 3) >> 1, half = std::max(hw, hh);
+  const int hw = (width + 3) >> 1, hh = (height + 3) >> 1, half = std::max(hw, hh);
   const int range = sonar_.range;
   // heading Player+0x80/+0x88, horizontal part renormalised to 1024 (FUN_00553290(10)); < 10 -> (0, 1024)
   int dx = int(std::lround(std::sin(sub_.yaw) * 1024.0)), dz = int(std::lround(std::cos(sub_.yaw) * 1024.0));
@@ -368,13 +366,13 @@ void World::renderSonar() {
   const int r = range / 50000;
   const int sh = r - hs + 8 + S;
   auto put = [&](int x, int y, uint16_t c) {
-    if (x >= 0 && y >= 0 && x < w && y < h) sonar_.pix[size_t(y) * w + x] = c;
+    if (x >= 0 && y >= 0 && x < width && y < height) sonar_.pix[size_t(y) * width + x] = c;
   };
   if (reliefActive()) {  // FUN_004be720 != 0
-    for (int y = 0; y < h; ++y)
-      for (int x = 0; x < w; ++x) {
+    for (int y = 0; y < height; ++y)
+      for (int x = 0; x < width; ++x) {
         const int c = B[size_t(y + 1) * bw + x + 1] >> sh, d = (B[size_t(y + 2) * bw + x + 2] >> sh) - (B[size_t(y) * bw + x] >> sh);
-        sonar_.pix[size_t(y) * w + x] = pal[palIdx(kBase + c + d * 4)];
+        sonar_.pix[size_t(y) * width + x] = pal[palIdx(kBase + c + d * 4)];
       }
   }
   // static objects (DAT_00643bfc, types 3/4, |dx|+|dz| <= 150000, box > 500 x 500): FUN_0054ee50 stamps the box
@@ -382,28 +380,7 @@ void World::renderSonar() {
   // owner markers (FUN_00533600 -> FUN_0054ee50 0x54f082..): refinery main object = square 5x5 (free (8,8,8), own
   // blue, else the city colour FUN_004223b0), torpedo platform with a tower = plus (only with an owner), outpost
   // platform with a control box = plus in the box city's colour, outpost building = double frame 7x7 (owner city)
-  std::unordered_map<int, std::pair<int, uint16_t>> marks;
-  {
-    auto cityColour = [&](int sel) { return cityColour565(sel); };
-    const auto& refs = refineries_.refineries;
-    for (size_t r = 0; r < refs.size(); ++r) {
-      const Refinery& rf = refs[r];
-      const int owner = rf.state == 1 ? homeSelId_ : (rf.state == 2 || rf.state == 3) ? rf.ownerCity : -1;  // FUN_00517520
-      const uint16_t col = owner == -1 ? rgb(8, 8, 8) : rf.state == 1 ? rgb(0, 0, 0xff) : cityColour(owner);
-      if (r < refineryLinks_.mainInst.size()) marks[refineryLinks_.mainInst[r]] = {2, col};
-      if (owner != -1 && r < refineryLinks_.placeInst.size())
-        for (size_t k = 0; k < rf.places.size() && k < refineryLinks_.placeInst[r].size(); ++k)
-          if (rf.places[k].torpedo && rf.places[k].level > 0) marks[refineryLinks_.placeInst[r][k]] = {1, col};  // +0x4C
-    }
-    for (size_t i = 0; i < outposts_.size(); ++i) {
-      const Outpost& o = outposts_[i];
-      if (i < outpostLinks_.platformInst.size())
-        for (size_t k = 0; k < o.platforms.size() && k < outpostLinks_.platformInst[i].size(); ++k)
-          if (o.platforms[k].box != 0) marks[outpostLinks_.platformInst[i][k]] = {1, cityColour(o.platforms[k].box)};
-      if (i < outpostLinks_.buildingInst.size())
-        if (const int own = sarac::outpostOwner(o); own != 0) marks[outpostLinks_.buildingInst[i]] = {3, cityColour(own)};
-    }
-  }
+  const std::unordered_map<int, std::pair<int, uint16_t>> marks = sonarOwnerMarks();
   for (const Instance& in : instances_) {
     const ObModel& ob = in.model->ob;
     const int ox = int(std::lround(in.pos.x)), oz = int(std::lround(in.pos.z)), oy = int(std::lround(in.pos.y));
@@ -430,32 +407,12 @@ void World::renderSonar() {
     for (int a = ob.minX >> 8; big && a <= ob.maxX >> 8; ++a)
       for (int b = ob.minZ >> 8; b <= ob.maxZ >> 8; ++b) {
         const int32_t qx = add(sub(mul(a7, b), mul(a6, a)) >> 12, cxl), qy = add(add(mul(a6, b), mul(a7, a)) >> 12, cyl);
-        if (qx <= 0 || qx >= w || qy <= 0 || qy >= h) continue;
+        if (qx <= 0 || qx >= width || qy <= 0 || qy >= height) continue;
         if (reliefActive()) put(int(qx), int(qy), col);
         B[size_t(qy) * bw + size_t(qx)] = stamp;  // line-of-sight buffer of the moving objects
       }
     if (mk == marks.end()) continue;
-    const int mx = int(cxl), my = int(cyl);
-    const uint16_t mc = mk->second.second;
-    switch (mk->second.first) {  // FUN_0057668c (picture only)
-      case 1:
-        if (1 < mx && mx <= w - 2 && 1 < my && my <= h - 2) {
-          put(mx, my, mc); put(mx - 1, my, mc); put(mx + 1, my, mc); put(mx, my - 1, mc); put(mx, my + 1, mc);
-        }
-        break;
-      case 2:
-        if (2 < mx && mx <= w - 3 && 2 < my && my <= h - 3) {
-          for (int i = mx - 2; i <= mx + 2; ++i) { put(i, my - 2, mc); put(i, my + 2, mc); }
-          for (int j = my - 1; j <= my + 1; ++j) { put(mx - 2, j, mc); put(mx + 2, j, mc); }
-        }
-        break;
-      default:
-        if (3 < mx && mx <= w - 4 && 3 < my && my <= h - 4) {
-          for (int i = mx - 3; i <= mx + 3; ++i) { put(i, my - 3, mc); put(i, my - 2, mc); put(i, my + 2, mc); put(i, my + 3, mc); }
-          for (int j = my - 1; j <= my + 1; ++j) { put(mx - 3, j, mc); put(mx - 2, j, mc); put(mx + 2, j, mc); put(mx + 3, j, mc); }
-        }
-        break;
-    }
+    drawSonarMark(mk->second.first, int(cxl), int(cyl), mk->second.second);
   }
   int selId = -1, selCode = -1;
   if (sonar_.relief && (!ship_ || ship_->damagePercent(0x1c) <= 99)) {  // FUN_00415ee0 > 0
@@ -488,7 +445,7 @@ void World::renderSonar() {
       if (fx::length3(ddx, py - ay, ddz) > (limit >= 0 ? limit : sens)) return false;
       const long long qx = ((long long)ddz * sx - (long long)ddx * sz) / s2 + hw;
       const long long qy = ((long long)ddz * sz + (long long)ddx * sx) / s2 + hh;
-      if (qx < 2 || qx >= w - 1 || qy < 2 || qy >= h - 1) return false;
+      if (qx < 2 || qx >= width - 1 || qy < 2 || qy >= height - 1) return false;
       if ((long long)ddx * ddx + (long long)ddz * ddz > 50000LL * 50000LL) {
         const int steps = int(std::max(std::abs(qx - hw), std::abs(qy - hh)));
         const long long target = ((long long)ay << (S - hs)) - yRef;
@@ -575,7 +532,8 @@ void World::renderSonar() {
       if (selId >= 1) frame = ty.trupIndex == selId;
       else if (selId == 0)
         if (const CatalogItem* c = catalog_.find(ty.trupIndex)) frame = goodsCode(*c) == selCode;
-      if (frame && ix > 2 && ix < w - 4 && iy > 2 && iy < h - 4) {  // asm 0x54e156: rounded frame, colour (0,255,255)
+      // asm 0x54e156: rounded frame, colour (0,255,255)
+      if (frame && ix > 2 && ix < width - 4 && iy > 2 && iy < height - 4) {
         for (int i = 0; i < 2; ++i) {
           put(ix + i, iy - 2, cyan); put(ix + i, iy + 3, cyan);  // FUN_00465570 rows y-2 / y+3, x..x+1
           put(ix - 2, iy + i, cyan); put(ix + 3, iy + i, cyan);  // FUN_00465470 columns x-2 / x+3, y..y+1
@@ -606,7 +564,7 @@ void World::renderSonar() {
       const int ddx = px - int(std::lround(s.pos.x)), ddz = pz - int(std::lround(s.pos.z));
       const long long qx = ((long long)ddz * sx - (long long)ddx * sz) / s2 + hw;
       const long long qy = ((long long)ddz * sz + (long long)ddx * sx) / s2 + hh;
-      if (qx > 1 && qx < w - 1 && qy > 1 && qy < h - 1) put(int(qx), int(qy), cyan);
+      if (qx > 1 && qx < width - 1 && qy > 1 && qy < height - 1) put(int(qx), int(qy), cyan);
     }
     if (ac > 0x9f) {
       const Vec3 d = s.pos - sub_.pos;
@@ -621,29 +579,9 @@ void World::renderSonar() {
   for (int i = -2; i <= 2; ++i) { put(hw, hh + i, red); put(hw + i, hh, red); }
   // range circles (Player +0x280, FUN_0054ec20): two radii per range, (0,150,0), label "%d" metres in (0,255,0)
   const uint16_t green = rgb(0, 0xff, 0);
-  if (sonar_.circles) {
-    const int r1 = range <= 25000 ? 10000 : range <= 50000 ? 20000 : 40000;
-    const int len = int(std::sqrt(double(s2)));
-    for (int R : {r1, 2 * r1}) {
-      const int rp = int((long long)len * R / s2);
-      if (rp >= hw || rp >= hh) continue;
-      const uint16_t cc = rgb(0, 0x96, 0);
-      int lx = 0, ly = 0;
-      for (int k = 1; k < 0x3ff; ++k) {  // quarter circle, 4096 = 360 deg (FUN_004c5900 / FUN_004c58b0)
-        const double a = k * 2.0 * 3.14159265358979 / 4096.0;
-        const int x = int(std::sin(a) * 1024.0) * rp >> 10, y = int(std::cos(a) * 1024.0) * rp >> 10;
-        if (x == lx && y == ly) continue;
-        if (x > 8) { put(hw + x, hh - y, cc); put(hw - x, hh - y, cc); }  // gap at the top for the label
-        put(hw + x, hh + y, cc);
-        put(hw - x, hh + y, cc);
-        lx = x;
-        ly = y;
-      }
-      sonar_.texts.push_back({sonar_.left + hw, sonar_.top + hh - rp - 1, std::to_string(R / 100), green, true});
-    }
-  }
+  if (sonar_.circles) drawSonarCircles(hw, hh, range, s2, green);
   // map square of the player (FUN_0054f3a0): "%c%d%d" at (7, h - 13)
-  sonar_.texts.push_back({sonar_.left + 7, sonar_.top + h - 13, mapSquare(float(px), float(pz)), green, false});
+  sonar_.texts.push_back({sonar_.left + 7, sonar_.top + height - 13, mapSquare(float(px), float(pz)), green, false});
   // autopilot target (+0x30C, +0x314..+0x31C): cross (0,255,0) when |dx|+|dz| <= 150000 and |dy| <= 100000, distance
   // "%6ld" m at (w/2 - 30, h - 10) (FUN_0054d670 asm 0x54eb86: FUN_00465470 x, y-2..y+2 / FUN_00465570 x-2..x+2, y)
   if (navSet_ && terrain_) {
@@ -653,16 +591,112 @@ void World::renderSonar() {
     if (std::abs(ddx) + std::abs(ddz) < 0x249f1 && std::abs(ty - py) < 0x186a1) {
       const long long qx = ((long long)ddz * sx - (long long)ddx * sz) / s2 + hw;
       const long long qy = ((long long)ddz * sz + (long long)ddx * sx) / s2 + hh;
-      if (qx > 2 && qx < w - 2 && qy > 2 && qy < h - 2) {
+      if (qx > 2 && qx < width - 2 && qy > 2 && qy < height - 2) {
         for (int i = -2; i <= 2; ++i) { put(int(qx) + i, int(qy), green); put(int(qx), int(qy) + i, green); }
         const int dist = fx::length3(-ddx, ty - py, -ddz);  // FUN_00575e72, / 100 towards zero
         char buf[16];
         std::snprintf(buf, sizeof buf, "%6ld", long(dist / 100));
-        sonar_.texts.push_back({sonar_.left + w / 2 - 30, sonar_.top + h - 10, buf, green, false});
+        sonar_.texts.push_back({sonar_.left + width / 2 - 30, sonar_.top + height - 10, buf, green, false});
       }
     }
   }
   sonar_.stampTexts();  // the texts are part of the picture (FUN_0054d670) and are shifted with it
+}
+
+// the sonar palette (FUN_0043b950): 32 steps of (i,i,i) (i,i,i+8) (i,i+8,i+8), i = 8k; entry 0 = (0,0,8)
+std::array<uint16_t, 96> World::sonarPalette() {
+  std::array<uint16_t, 96> pal{};
+  for (int k = 0; k < 32; ++k) {
+    const int level = 8 * k;
+    pal[3 * k] = rgb(level, level, level);
+    pal[3 * k + 1] = rgb(level, level, level + 8);
+    pal[3 * k + 2] = rgb(level, level + 8, level + 8);
+  }
+  pal[0] = rgb(0, 0, 8);
+  return pal;
+}
+
+// the owner markers of the sonar (FUN_00533600 -> FUN_0054ee50 0x54f082..) by instance: shape 1 plus, 2 square 5x5,
+// 3 double frame 7x7, and the colour
+std::unordered_map<int, std::pair<int, uint16_t>> World::sonarOwnerMarks() const {
+  std::unordered_map<int, std::pair<int, uint16_t>> marks;
+  auto cityColour = [&](int sel) { return cityColour565(sel); };
+  const auto& refs = refineries_.refineries;
+  for (size_t r = 0; r < refs.size(); ++r) {
+    const Refinery& rf = refs[r];
+    const int owner = rf.state == 1 ? homeSelId_ : (rf.state == 2 || rf.state == 3) ? rf.ownerCity : -1;  // FUN_00517520
+    const uint16_t col = owner == -1 ? rgb(8, 8, 8) : rf.state == 1 ? rgb(0, 0, 0xff) : cityColour(owner);
+    if (r < refineryLinks_.mainInst.size()) marks[refineryLinks_.mainInst[r]] = {2, col};
+    if (owner != -1 && r < refineryLinks_.placeInst.size())
+      for (size_t k = 0; k < rf.places.size() && k < refineryLinks_.placeInst[r].size(); ++k)
+        if (rf.places[k].torpedo && rf.places[k].level > 0) marks[refineryLinks_.placeInst[r][k]] = {1, col};  // +0x4C
+  }
+  for (size_t i = 0; i < outposts_.size(); ++i) {
+    const Outpost& outpost = outposts_[i];
+    if (i < outpostLinks_.platformInst.size())
+      for (size_t k = 0; k < outpost.platforms.size() && k < outpostLinks_.platformInst[i].size(); ++k)
+        if (outpost.platforms[k].box != 0)
+          marks[outpostLinks_.platformInst[i][k]] = {1, cityColour(outpost.platforms[k].box)};
+    if (i < outpostLinks_.buildingInst.size())
+      if (const int own = sarac::outpostOwner(outpost); own != 0)
+        marks[outpostLinks_.buildingInst[i]] = {3, cityColour(own)};
+  }
+  return marks;
+}
+
+// a pixel of the sonar picture, if inside
+void World::sonarPut(int x, int y, uint16_t colour) {
+  if (x >= 0 && y >= 0 && x < sonar_.width && y < sonar_.height) sonar_.pix[size_t(y) * sonar_.width + x] = colour;
+}
+
+// an owner marker at (mx, my) in the colour mc (FUN_0057668c, picture only)
+void World::drawSonarMark(int shape, int mx, int my, uint16_t mc) {
+  const int width = sonar_.width, height = sonar_.height;
+  auto put = [this](int x, int y, uint16_t colour) { sonarPut(x, y, colour); };
+  switch (shape) {
+    case 1:
+      if (1 < mx && mx <= width - 2 && 1 < my && my <= height - 2) {
+        put(mx, my, mc); put(mx - 1, my, mc); put(mx + 1, my, mc); put(mx, my - 1, mc); put(mx, my + 1, mc);
+      }
+      break;
+    case 2:
+      if (2 < mx && mx <= width - 3 && 2 < my && my <= height - 3) {
+        for (int i = mx - 2; i <= mx + 2; ++i) { put(i, my - 2, mc); put(i, my + 2, mc); }
+        for (int j = my - 1; j <= my + 1; ++j) { put(mx - 2, j, mc); put(mx + 2, j, mc); }
+      }
+      break;
+    default:
+      if (3 < mx && mx <= width - 4 && 3 < my && my <= height - 4) {
+        for (int i = mx - 3; i <= mx + 3; ++i) { put(i, my - 3, mc); put(i, my - 2, mc); put(i, my + 2, mc); put(i, my + 3, mc); }
+        for (int j = my - 1; j <= my + 1; ++j) { put(mx - 3, j, mc); put(mx - 2, j, mc); put(mx + 2, j, mc); put(mx + 3, j, mc); }
+      }
+      break;
+  }
+}
+
+// the range circles (Player +0x280, FUN_0054ec20): two radii per range, (0,150,0), label "%d" metres in the colour
+// of the texts
+void World::drawSonarCircles(int hw, int hh, int range, long long s2, uint16_t green) {
+  auto put = [this](int x, int y, uint16_t colour) { sonarPut(x, y, colour); };
+  const int r1 = range <= 25000 ? 10000 : range <= 50000 ? 20000 : 40000;
+  const int len = int(std::sqrt(double(s2)));
+  for (int radiusCm : {r1, 2 * r1}) {
+    const int rp = int((long long)len * radiusCm / s2);
+    if (rp >= hw || rp >= hh) continue;
+    const uint16_t cc = rgb(0, 0x96, 0);
+    int lx = 0, ly = 0;
+    for (int k = 1; k < 0x3ff; ++k) {  // quarter circle, 4096 = 360 deg (FUN_004c5900 / FUN_004c58b0)
+      const double angle = k * 2.0 * kPiShort / 4096.0;
+      const int x = int(std::sin(angle) * 1024.0) * rp >> 10, y = int(std::cos(angle) * 1024.0) * rp >> 10;
+      if (x == lx && y == ly) continue;
+      if (x > 8) { put(hw + x, hh - y, cc); put(hw - x, hh - y, cc); }  // gap at the top for the label
+      put(hw + x, hh + y, cc);
+      put(hw - x, hh + y, cc);
+      lx = x;
+      ly = y;
+    }
+    sonar_.texts.push_back({sonar_.left + hw, sonar_.top + hh - rp - 1, std::to_string(radiusCm / 100), green, true});
+  }
 }
 
 // FUN_0043ba80: blit the last picture; with artifact disturbance (+0x48 > 0) rows 1..h-2 are shifted by
@@ -708,7 +742,7 @@ void World::drawMapDisplay(uint16_t* fb) {
   if (cosTable_.empty()) {
     cosTable_.resize(0x401);
     if (!vfs_.readExe(0x5C7B04, cosTable_.data(), cosTable_.size() * 2))
-      for (int a = 0; a <= 0x400; ++a) cosTable_[size_t(a)] = int16_t(1024.0 * std::cos(a * 6.283185307179586 / 4096.0));
+      for (int a = 0; a <= 0x400; ++a) cosTable_[size_t(a)] = int16_t(1024.0 * std::cos(a * kTwoPi / 4096.0));
   }
   auto ellipse = [&](int x, int y, int w, int h, int rings, uint16_t k) {  // FUN_00443ce0 (first quadrant only)
     int ry = h >> 1;
@@ -814,7 +848,7 @@ void World::drawNavMap(uint16_t* fb, int ox, int oy, int mode, int selCamera, bo
   if (cosTable_.empty()) {
     cosTable_.resize(0x401);
     if (!vfs_.readExe(0x5C7B04, cosTable_.data(), cosTable_.size() * 2))
-      for (int a = 0; a <= 0x400; ++a) cosTable_[size_t(a)] = int16_t(1024.0 * std::cos(a * 6.283185307179586 / 4096.0));
+      for (int a = 0; a <= 0x400; ++a) cosTable_[size_t(a)] = int16_t(1024.0 * std::cos(a * kTwoPi / 4096.0));
   }
   {  // cities (as FUN_00443e40: own blue, banned red, others green = not drawn)
     static const int kSelId[] = {2, 3, 4, 1};

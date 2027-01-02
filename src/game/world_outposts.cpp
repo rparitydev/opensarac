@@ -101,8 +101,8 @@ void World::sellRefineryToCity(int refinery, int homeCity) {
   if (player_) rememberRefinery(refinery);
 }
 
-void World::noteRefineryLevel(int ri) {  // tail of FUN_00516e90 / FUN_005148d0
-  refineryLinks_.sell.note(refineries_.refineries, ri, wallS());
+void World::noteRefineryLevel(int refinery) {  // tail of FUN_00516e90 / FUN_005148d0
+  refineryLinks_.sell.note(refineries_.refineries, refinery, wallS());
 }
 
 void World::updateSellQuestion() {
@@ -265,10 +265,10 @@ void World::updateBoxFlights(float dt) {
   }
 }
 
-std::string World::controlBoxPlaced(int oi) {
-  Outpost& o = outposts_[size_t(oi)];
-  refreshOutpost(oi);
-  if (player_) recordOutpostBoxes(player_->outposts, oi, o);  // savegame
+std::string World::controlBoxPlaced(int outpost) {
+  Outpost& o = outposts_[size_t(outpost)];
+  refreshOutpost(outpost);
+  if (player_) recordOutpostBoxes(player_->outposts, outpost, o);  // savegame
   // FUN_0051d8c0: owner recomputed (FUN_0051cbb0); with an owner "%s %s" (city, text 281 "außen") +
   // kind (FUN_0051cca0: 47 / 282 / 283) "ist aktiviert" (239)
   if (const int own = sarac::outpostOwner(o)) {

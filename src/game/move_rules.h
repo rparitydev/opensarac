@@ -10,6 +10,7 @@
 #include "game/cargo.h"
 #include "game/shop.h"
 #include "game/sub.h"
+#include "game/tick.h"
 
 namespace sarac::move {
 
@@ -41,9 +42,9 @@ struct SpeedBound {
     const int t = std::max({tPrev, tNow, 0});
     const int tr = std::min(tPrev, tNow);
     const double rev = tr < 0 ? std::fabs(Submarine::throttleSpeedOf(tr, vmax, vrev)) * 1000.0 : 0.0;
-    for (int64_t k = 0; k < (std::clamp<int64_t>(dtMs, 0, 60000) + 19) / 20; ++k) {
+    for (int64_t k = 0; k < (std::clamp<int64_t>(dtMs, 0, 60000) + kTickMs - 1) / kTickMs; ++k) {
       const double nv = std::max(Submarine::speedStepOf(v, t, vmax, vrev), rev);
-      reach += std::max(v, nv) * 0.02 / 1000.0;
+      reach += std::max(v, nv) * kTickSecondsDouble / 1000.0;
       v = nv;
     }
   }

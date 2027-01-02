@@ -1,4 +1,5 @@
 // Self test: the other SARACs online
+#include "core/math_constants.h"
 #include "selftest/common.h"
 
 void runNetSubs() {
@@ -14,17 +15,17 @@ void runNetSubs() {
     const bool codec = pi && pi->city == 2 && pi->cityFlags == 5 && pi->beaconFlags == 2 && pi->name == "Ada" &&
                        pi->rank == 7 && sb &&
                        sb->noise == 77 && toReport(1, *sb).noise == 77;
-    World w(*vfs);
+    TestWorld world(*vfs);
     FrontEnd fa(*vfs);
     fa.newPlayer();
     fa.installStartTanks();
-    w.setCargo(&fa.player.cargo);
-    w.setPlayer(&fa.player);
-    w.setShip(&fa.player.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
-    w.update(0.02f);
-    const RemoteReport own = w.ownReport();
-    const int* fw = w.debugSub().fwdRow();
+    world.setCargo(&fa.player.cargo);
+    world.setPlayer(&fa.player);
+    world.setShip(&fa.player.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
+    world.update(0.02f);
+    const RemoteReport own = world.ownReport();
+    const int* fw = world.debugSub().fwdRow();
     const Vec3 fwd{fw[0] / 1024.0f, fw[1] / 1024.0f, fw[2] / 1024.0f};
     // sonar: noise 100 -> reach clamp(sens, 25, 150) * 500; noise 1 -> 12500; a quiet one at 20000 is not shown
     RemoteSubs::View v;
@@ -37,30 +38,30 @@ void runNetSubs() {
     q.station = 8;
     q.pos = own.pos + fwd * 20000.0f + Vec3{0, 0, 0};
     q.noise = 1;
-    w.setRemoteSubs({v, q});
+    world.setRemoteSubs({v, q});
     std::vector<uint16_t> fb(640 * 480, 0);
-    w.debugRenderSonar();
-    const int shown = w.remoteOnSonar();
+    world.debugRenderSonar();
+    const int shown = world.remoteOnSonar();
     // colours: same main city blue, pirate red, beacon bit of the own city blue, city bit red, else green; FFA red
-    w.setHomeCity("Gabriel", 2);
-    const int home = w.homeSelId();
+    world.setHomeCity("Gabriel", 2);
+    const int home = world.homeSelId();
     RemoteSubs::View c = v;
     const int other = home == 1 ? 2 : 1;
     c.city = home;
-    const bool same = w.debugRemoteSonarColour(c) == 0x001F;
+    const bool same = world.debugRemoteSonarColour(c) == 0x001F;
     c.city = 5;
-    const bool pirate = w.debugRemoteSonarColour(c) == 0xF800;
+    const bool pirate = world.debugRemoteSonarColour(c) == 0xF800;
     c.city = other;
-    const bool neutral = w.debugRemoteSonarColour(c) == 0x07E0;
+    const bool neutral = world.debugRemoteSonarColour(c) == 0x07E0;
     c.beaconFlags = 1 << (home - 1);
-    const bool beacon = w.debugRemoteSonarColour(c) == 0x001F;
+    const bool beacon = world.debugRemoteSonarColour(c) == 0x001F;
     c.beaconFlags = 0;
     c.cityFlags = 1 << (home - 1);
-    const bool flagged = w.debugRemoteSonarColour(c) == 0xF800;
+    const bool flagged = world.debugRemoteSonarColour(c) == 0xF800;
     // ramming: full speed into the foreign SARAC ahead
     v.pos = own.pos + fwd * 4000.0f;
-    w.setRemoteSubs({v});
-    w.takeRemoteHits();
+    world.setRemoteSubs({v});
+    world.takeRemoteHits();
     auto damageSum = [&] {  // every device's damage (units of 1/10000)
       long long t = 0;
       for (int sl = 0; sl < 64; ++sl)
@@ -68,27 +69,27 @@ void runNetSubs() {
       return t;
     };
     const long long hull0 = damageSum();
-    w.debugSub().setAction(SubAction::ThrottleUp, true);
+    world.debugSub().setAction(SubAction::ThrottleUp, true);
     std::vector<World::RemoteHit> rams;
     int steps = 0;
     for (; steps < 1500 && rams.empty(); ++steps) {
-      w.update(0.02f);
-      for (const auto& h : w.takeRemoteHits()) rams.push_back(h);
+      world.update(0.02f);
+      for (const auto& h : world.takeRemoteHits()) rams.push_back(h);
     }
-    const bool rammed = rams.size() == 1 && rams[0].station == 7 && rams[0].kind == 10 && rams[0].amount > 0 &&
-                        damageSum() > hull0;
+    const bool rammed = rams.size() == 1 && rams[0].station == 7 && rams[0].kind == DamageKind::Collision &&
+                        rams[0].amount > 0 && damageSum() > hull0;
     // the same station again within 3000 ms: no damage either side
     const long long hull1 = damageSum();
     int again = 0;
     for (int i = 0; i < 100; ++i) {
-      w.update(0.02f);
-      again += int(w.takeRemoteHits().size());
+      world.update(0.02f);
+      again += int(world.takeRemoteHits().size());
     }
     const bool locked = again == 0 && damageSum() == hull1;
-    w.setCombatWars(2, 1);
+    world.setCombatWars(2, 1);
     c.cityFlags = 0;
     c.city = home;
-    const bool ffa = w.debugRemoteSonarColour(c) == 0xF800;
+    const bool ffa = world.debugRemoteSonarColour(c) == 0xF800;
     // state bits and docking messages through the codec
     SubState fs;
     fs.flags = SubState::Quiet | SubState::DockDevice | SubState::Capsule;
@@ -106,16 +107,16 @@ void runNetSubs() {
                         CK(decodeDockRelease(encode(DockRelease{4}))->station == 4);
     // sonar (FUN_00528af0): an escape capsule (+0x270) and the sonar artifact (+0x278) are never shown
     {
-      const Vec3 p0 = w.ownReport().pos;
+      const Vec3 p0 = world.ownReport().pos;
       RemoteSubs::View cv = v, qv = v;
       cv.pos = qv.pos = p0 + fwd * 6000.0f;
       cv.capsule = true;
       qv.quiet = true;
       qv.station = 9;
-      w.setRemoteSubs({cv, qv});
-      w.debugRenderSonar();
+      world.setRemoteSubs({cv, qv});
+      world.debugRenderSonar();
     }
-    const int hidden = w.remoteOnSonar();
+    const int hidden = world.remoteOnSonar();
     // the shared rules (game/ram_sim.h): FUN_004bf6b0, relative speed, faces, the docking nose, the docking pose
     const int fz[3] = {0, 0, 1024}, bz[3] = {0, 0, -1024};
     const bool rules = CK(impactDamage(750, 1) == 0) && CK(impactDamage(1150, 1) == 2) && CK(impactDamage(1150, 2) == 8) &&
@@ -140,7 +141,7 @@ void runNetSubs() {
                       CK(dpz.up[1] == 1024);
     // head-on (FUN_004b66a0 0x4b7552..): standing still, it comes at 2000 cm/s -> impact 2000 for both, nose point (mode
     // 1) and its front face (mode 1): (2000 - 750) / 200 = 6 each
-    World wa(*vfs), wb(*vfs);
+    TestWorld wa(*vfs), wb(*vfs);
     wa.setPose(300.5f, 300.5f, 1500, 0, 0);
     wb.setPose(300.5f, 300.5f, 1500, 0, 0);
     wa.update(0.02f);
@@ -152,7 +153,7 @@ void runNetSubs() {
     RemoteSubs::View hv;
     hv.station = 7;
     hv.pos = ra.pos + af * 3000.0f;
-    hv.yaw = ra.yaw + 3.14159265f;
+    hv.yaw = ra.yaw + kPiF;
     hv.vel = af * -2000.0f;
     hv.fresh = true;
     wa.setRemoteSubs({hv});
@@ -160,7 +161,8 @@ void runNetSubs() {
     const auto hh = wa.takeRemoteHits();
     const std::string hmsg = wa.popMessage();
     const bool headOn = CK(hh.size() == 1 && hh[0].station == 7 && hh[0].amount == 6 && hh[0].zone == 1 &&
-                           hh[0].kind == 10) && CK(hmsg.find("Schaden 6") != std::string::npos);
+                           hh[0].kind == DamageKind::Collision) &&
+                        CK(hmsg.find("Schaden 6") != std::string::npos);
     // docking to another player: A (station 3) touches B (station 5) nose first, both devices out, no damage
     wa.setOwnStation(3);
     wb.setOwnStation(5);
@@ -168,7 +170,7 @@ void runNetSubs() {
     RemoteSubs::View bv;
     bv.station = 5;
     bv.pos = ra.pos + af * 1700.0f;
-    bv.yaw = ra.yaw + 3.14159265f;
+    bv.yaw = ra.yaw + kPiF;
     bv.fresh = true;
     bv.dockDevice = true;
     RemoteSubs::View av;

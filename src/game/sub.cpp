@@ -1,4 +1,6 @@
 #include "game/sub.h"
+#include "core/math_constants.h"
+#include "game/tick.h"
 #include "game/torpedo_sim.h"
 #include "game/joystick.h"
 
@@ -106,7 +108,6 @@ std::vector<ShipClass> loadShipClasses(const Vfs& vfs) {
 }
 
 namespace {
-constexpr double kPi = 3.14159265358979323846;
 int ftol(double v) { return int(v); }  // MSVC __ftol: truncation toward zero
 int stepFor(int ms) { return ms < 0x14 ? 1 : ms / 0x14; }
 }  // namespace
@@ -362,10 +363,10 @@ void Submarine::update(float dt, const CollisionEnv& env) {
   tickLog.clear();
   frameInput(int(std::lround(dt * 1000.0f)));
   acc_ += dt;
-  while (acc_ >= 0.02f) {
+  while (acc_ >= kTickSeconds) {
     tick(env);
     tickLog.push_back({tickContact_, speedI_});
-    acc_ -= 0.02f;
+    acc_ -= kTickSeconds;
   }
   syncFloats();
 }
@@ -647,7 +648,7 @@ void subAxesRad(float yaw, float pitch, float roll, int side[3], int up[3], int 
 
 int asin4096(int c) {
   const int a = c < 0 ? -c : c;
-  const int t = a >= 1024 ? 1024 : int(std::asin(double(a) / 1024.0) * 4096.0 / 6.283185307179586);
+  const int t = a >= 1024 ? 1024 : int(std::asin(double(a) / 1024.0) * 4096.0 / kTwoPi);
   return c < 0 ? -t : t;
 }
 
@@ -872,9 +873,9 @@ void Submarine::tick(const CollisionEnv& env) {
   velI_[0] = (dx * speedI_) >> 10;
   velI_[1] = ((dy * speedI_) >> 10) + vSpeedI_;
   velI_[2] = (dz * speedI_) >> 10;
-  pos.x += float(velI_[0] * 20 / 1000);
-  pos.y += float(velI_[1] * 20 / 1000);
-  pos.z += float(velI_[2] * 20 / 1000);
+  pos.x += float(perTick(velI_[0]));
+  pos.y += float(perTick(velI_[1]));
+  pos.z += float(perTick(velI_[2]));
 
   bool contact = false;  // iStack_31c in FUN_004b66a0
   // ---- terrain (Player vtable +0x38 = FUN_004b92c0): lift so that every test point is >= 1 above ground
@@ -1013,7 +1014,7 @@ int Submarine::brakeDistance() const {  // FUN_004bc6a0
   int s = speedI_;
   while (s != 0) {
     v = speedStep(v, 0);
-    acc += s * 0.02;
+    acc += s * kTickSecondsDouble;
     s = ftol(v * 0.001 + (v < 0 ? -0.4 : 0.4));
   }
   return ftol(acc);
@@ -1026,9 +1027,9 @@ int Submarine::timeToCover(int dist, int t) const {  // FUN_004bc7e0
   while ((s != 0 || first) && d < dist) {
     first = false;
     v = speedStep(v, t);
-    ms += 20;
+    ms += kTickMs;
     s = ftol(v * 0.001 + (v < 0 ? -0.4 : 0.4));
-    d = ftol(s * 20 * 0.001 + d);
+    d = ftol(s * kTickMs * 0.001 + d);
   }
   return ms;
 }
@@ -1051,13 +1052,9 @@ int wrapDiff(int d, int size) {
   if (d < -(size / 2)) return d + size;
   return d;
 }
-void norm2(int v[2]) {  // FUN_005536d0(10)
-  const int l = fx::length2(v[0], v[1]);
-  if (l != 0) { v[0] = fx::shiftDiv(v[0], 10, l); v[1] = fx::shiftDiv(v[1], 10, l); }
-}
 int acos4096(int c) {  // FUN_004c59c0 = 0x400 - FUN_004c59a0 (arcsine table 0x5C8308, trunc(asin * 4096 / 2pi), odd)
   const int a = c < 0 ? -c : c;
-  const int t = a >= 1024 ? 1024 : int(std::asin(double(a) / 1024.0) * 4096.0 / 6.283185307179586);
+  const int t = a >= 1024 ? 1024 : int(std::asin(double(a) / 1024.0) * 4096.0 / kTwoPi);
   return 0x400 - (c < 0 ? -t : t);
 }
 // the segment a -> b (object coordinates) against the box lo..hi: entry parameter 0..1, or -1 (FUN_004b15a0)
@@ -1096,7 +1093,7 @@ void Submarine::apObstacles(const AutopilotEnv& ap, std::vector<ApObstacle>& out
   std::vector<ApObstacle> all;
   if (ap.obstacles) ap.obstacles(all);
   int n[2] = {mFwd_[0], mFwd_[2]};
-  norm2(n);
+  fx::norm1024(n[0], n[1]);
   const int minZ = box_[5], minX = box_[1], maxX = box_[0];
   int start[3][2];
   const int sides[3] = {minX, maxX, 0};
@@ -1126,7 +1123,7 @@ int Submarine::apDistance(const ApObstacle& o, const AutopilotEnv& ap) const {
   // distance to the entry point (FUN_00575e72), 0 without a hit
   const int px = int(std::lround(pos.x)), pz = int(std::lround(pos.z));
   int n[2] = {mFwd_[0], mFwd_[2]};
-  norm2(n);
+  fx::norm1024(n[0], n[1]);
   const int r = radius_;
   const double lo[3] = {double(o.box[1] - r), double(o.box[3] - r), double(o.box[5] - r)};
   const double hi[3] = {double(o.box[0] + r), double(o.box[2] + r), double(o.box[4] + r)};
@@ -1158,10 +1155,10 @@ bool Submarine::apSteer(int dx, int dz) {
   // when |acos(c)| <= 0x32; else heading' = n2(perp * sin(3) + heading * cos(3)) with perp = (hz, -hx) or (-hz, hx)
   // (sign of hz * nx - nz * hx), +0x84 = 0, side = n(up x heading) (FUN_00553370), +0x174 = acos(hz), negative for hx < 0
   int n[2] = {dx, dz};
-  norm2(n);
+  fx::norm1024(n[0], n[1]);
   const int hx = mFwd_[0], hz = mFwd_[2];
   int c = n[1] * hz + n[0] * hx;
-  c = (c + ((c >> 31) & 0x3FF)) >> 10;
+  c = fx::div1024(c);
   if (std::abs(c) > 0x400) c = c >= 0 ? 0x400 : -0x400;
   if (std::abs(acos4096(c)) <= 0x32) return true;
   int perp[2];
@@ -1169,7 +1166,7 @@ bool Submarine::apSteer(int dx, int dz) {
   else { perp[0] = hz; perp[1] = -hx; }
   const int sn = fx::sin4096(3), cs = fx::cos4096(3);
   int v[2] = {perp[0] * sn + cs * hx, perp[1] * sn + cs * hz};
-  norm2(v);
+  fx::norm1024(v[0], v[1]);
   mFwd_[0] = v[0];
   mFwd_[1] = 0;
   mFwd_[2] = v[1];

@@ -126,7 +126,7 @@ bool World::animalTargetPos(uint16_t station, int out[3]) const {
   return false;
 }
 
-void World::applyAnimalAttack(int kind, int animal, uint16_t station, int startAgeMs) {
+void World::applyAnimalAttack(AnimalAttackKind kind, int animal, uint16_t station, int startAgeMs) {
   if (animal < 0 || animal >= int(animals_.animals().size())) return;
   Animal& an = animals_.animals()[size_t(animal)];
   if (an.dead || !animals_.types()[size_t(an.type)].attack) return;
@@ -134,24 +134,26 @@ void World::applyAnimalAttack(int kind, int animal, uint16_t station, int startA
   const bool own = station == ownStation_;
   int q[3];
   switch (kind) {
-    case 1:  // FUN_004a4090: own -> vtable +0x48(now, 0, 0); a known foreign SARAC -> +0x48(now, proxy, 0)
+    // FUN_004a4090: own -> vtable +0x48(now, 0, 0); a known foreign SARAC -> +0x48(now, proxy, 0)
+    case AnimalAttackKind::Granted:
       if (own) {
         startAttack(animal, t, 0);
         // A283: the start of the chase for the server's referee (the animal went on along its path while
         // the answer was under way)
         if (an.state == 1)
-          animalNet_.push_back({10, animal, 0, 0, {float(an.pos[0]), float(an.pos[1]), float(an.pos[2])},
+          animalNet_.push_back({AnimalNetKind::ChaseStarted, animal, 0, 0,
+                                {float(an.pos[0]), float(an.pos[1]), float(an.pos[2])},
                                 {float(an.dir[0]), float(an.dir[1]), float(an.dir[2])}, {}, false});
       }
       else if (animalTargetPos(station, q)) startAttack(animal, t, 0, station);
       break;
-    case 2:  // FUN_004a4140: own -> vtable +0x50(0, 1): state 0, +0x9E = 1
+    case AnimalAttackKind::Refused:  // FUN_004a4140: own -> vtable +0x50(0, 1): state 0, +0x9E = 1
       if (own) {
         an.state = 0;
         an.noAttack = true;
       }
       break;
-    case 3:  // FUN_004a4210: a foreign station, the animal attacking -> +0x4C(now, 0)
+    case AnimalAttackKind::Ended:  // FUN_004a4210: a foreign station, the animal attacking -> +0x4C(now, 0)
       if (!own && an.state == 1 && an.target == station) endAttack(an, t);
       // A283: the server ended an attack on the own SARAC (its referee found the collision) - no own 0x14
       if (own && an.state == 1 && an.target == 0) {
@@ -160,7 +162,7 @@ void World::applyAnimalAttack(int kind, int animal, uint16_t station, int startA
         animalEndQuiet_ = false;
       }
       break;
-    case 4:  // FUN_004a8a20: a foreign station -> +0x48(start, proxy, now)
+    case AnimalAttackKind::Secondary:  // FUN_004a8a20: a foreign station -> +0x48(start, proxy, now)
       if (!own && animalTargetPos(station, q))
         startAttack(animal, t, t - uint32_t(std::clamp(startAgeMs, 0, 150000)), station);
       break;
@@ -185,17 +187,17 @@ void World::applyAnimalKilled(int animal, bool shredded, int ageMs) {
     if (const CatalogItem* it = catalog_.find(ty.trupIndex)) dropPieces(animal, *it);
 }
 
-void World::applyAnimalEvent(int kind, int animal, uint16_t station, int value, int ageMs) {
+void World::applyAnimalEvent(AnimalEventKind kind, int animal, uint16_t station, int value, int ageMs) {
   if (animal < 0 || animal >= int(animals_.animals().size()) || station == ownStation_) return;
   Animal& an = animals_.animals()[size_t(animal)];
   if (an.dead) return;
   const uint32_t t = uint32_t(clockMs_) - uint32_t(std::clamp(ageMs, 0, 100000));
   const AnimalType& ty = animals_.types()[size_t(an.type)];
-  if (kind == 0) {  // FUN_00481830(id, 0, 0, point): bleeding from now
+  if (kind == AnimalEventKind::Bleed) {  // FUN_00481830(id, 0, 0, point): bleeding from now
     const Model* am = animalModels_[size_t(an.type)];
     if (am && bleedPointValid(value, animalPoints(animal, *am).size()))  // A322: a point of the model only
       bleeds_.push_back(startBleedAt(animal, uint32_t(clockMs_), 0, value));
-  } else if (kind == 1) {  // FUN_004a50a0: a school (vtable +0x2C == 1) in the net of that station (FUN_00406670)
+  } else if (kind == AnimalEventKind::Net) {  // FUN_004a50a0: a school (vtable +0x2C == 1) in that station's net
     // only with the station's net copy (class 0x4E2B, +0x20E = station; none -> nothing, asm 0x4a50ff), the
     // members placed from their real positions relative to it (FUN_00405360 -> FUN_00405810)
     Vec3 np, nd;
@@ -210,7 +212,7 @@ void World::applyAnimalEvent(int kind, int animal, uint16_t station, int value, 
       ns.local = membersInNet(animal, station);
       netted_.push_back(ns);
     }
-  } else if (!ty.attack && !ty.group) {  // FUN_004aa710: vtable +0x44(time, 0)
+  } else if (!ty.attack && !ty.group) {  // Flee - FUN_004aa710: vtable +0x44(time, 0)
     an.state = 8;
     an.t46 = t;
   }
@@ -275,7 +277,7 @@ void World::applyWeaponEffect(int kind, uint16_t station, int value) {
     bursts_.push_back(bu);
     if (!burstModel_) burstModel_ = model("object\\tools\\box\\box.ob");
     const size_t before = sprites_.list.size();
-    spawnEffect("OBJECT\\EXPL\\EXPL.BI", bu.pos, 400, 200);
+    spawnEffect("OBJECT\\EXPL\\EXPL.BI", bu.pos, {.frameMs = 400, .sizeCm = 200});
     if (sprites_.list.size() > before) {
       Effect& e = sprites_.list.back();
       const int frames = std::max(1, int(e.anim->frames.size()));

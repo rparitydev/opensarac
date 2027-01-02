@@ -1,4 +1,5 @@
 // World (game/world.h), screen fill, weapon keys, the winch, the kingpin and towing.
+#include "core/math_constants.h"
 #include "game/world.h"
 #include "game/world_internal.h"
 
@@ -375,7 +376,7 @@ float speedOf(const RemoteSubs::View& v) { return std::sqrt(v.vel.x * v.vel.x + 
 // proxy vtable +0x90 FUN_00528c80: FUN_00521e30 (not destroyed, throttle +0x15C 0), not the capsule (+0x270), the
 // docking device in (+0x274)
 bool proxyTowable(const RemoteSubs::View& v) { return !v.throttle && !v.capsule && !v.dockDevice; }
-constexpr double kTurnUnits = 4096.0 / (2.0 * 3.14159265358979323846);  // angle units of FUN_0051eb30 (4096 / turn)
+constexpr double kTurnUnits = 4096.0 / (2.0 * kPi);  // angle units of FUN_0051eb30 (4096 / turn)
 }  // namespace
 
 // FUN_004c3190 (Kingpin_Tick before 0xA7): standing still (+0x15C throttle, +0x154 speed, +0x21C vertical), not

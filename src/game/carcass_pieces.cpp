@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include "game/tick.h"
 
 namespace sarac {
 
@@ -53,11 +54,11 @@ void carcassPieceFall(CarcassPiece& p, const std::function<float(float, float)>&
     default: p.up = p.up + p.side * k; gram(p.up, p.dir, p.side); break;
   }
   if (p.hs > 0) p.hs -= 5;
-  const int step = p.hs * 20 / 1000;
+  const int step = perTick(p.hs);
   p.pos.x += float((step * p.hx) >> 10);
   p.pos.z += float((step * p.hz) >> 10);
   if (p.vs > -500) p.vs -= 5;
-  p.pos.y += float(p.vs * 20 / 1000);
+  p.pos.y += float(perTick(p.vs));
   if (p.vs < 1 && p.model) {
     // FUN_005414c0: the 8 corners of the turned box (+0xB8..+0xCC along the rows), max(terrain (vtable +0x6C) - y)
     const ObModel& b = p.model->ob;

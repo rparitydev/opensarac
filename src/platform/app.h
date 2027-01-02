@@ -74,6 +74,7 @@ struct AppOptions {
   std::string langArg;  // --lang: the edition of the game data (core/edition.h), else detected
   std::string resArg;   // --res: the screen size (A314), else "Resolution = .." of the user configuration
   bool shotStats = false;
+  bool shotEventTrack = false;  // --event-track (headless, --state world)
   int shotKeyHelp = 0;
   bool shotHelp = false;  // headless: F1 overview, page 1..3
   // the options; returns -1 to go on, else the exit code (--help, --version, errors)
@@ -83,6 +84,20 @@ struct AppOptions {
 struct App : AppOptions {
   App(AppOptions o, std::unique_ptr<Vfs> v, OwnTexts t, screen::Size s);
   int shot();  // --shot: one picture into shotPath (app_shot.cpp)
+  int eventTrack();  // --event-track: fingerprint of the sea key events (app_shot.cpp)
+  // the parts of onEvent and frame (app_loop.cpp)
+  void feedCheats(const SDL_Event& ev);
+  void viewerKey(const SDL_Event& ev);
+  bool seaEvent(SDL_Event& ev);
+  void answerSeaQuestion(bool yes);
+  void seaKey(const SDL_Event& ev);
+  bool seaCommand(int cmd, World::View view, bool special);
+  void dialogEvent(SDL_Event& ev);
+  void frontEndRequests();
+  void seaScreenTimer();
+  void seaTransitions();
+  void seaFrame();
+  void dialogFrame();
   int run();   // the window (app_loop.cpp)
 
   std::unique_ptr<Vfs> vfs;
@@ -155,6 +170,10 @@ struct App : AppOptions {
   FrontEnd::RefineryInfo refineryInfo(int r);
   void prepareBackdrop(uint64_t ms);
   void drawWorld();
+  // parts of drawWorld (app_world.cpp)
+  void createWorld();
+  void drawOnScreenHud();
+  void drawStatsLine();
   void drawServer();
   void drawNotice();
   void drawLogin();
