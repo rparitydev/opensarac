@@ -430,8 +430,8 @@ Ui::Rect Ui::widgetRect(const DialogView& v, const Widget& w) const {
   return r;
 }
 
-void Ui::drawDialog(Framebuffer& fb, const DialogView& v, int mx, int my, uint32_t timeMs) {
-  const int hover = hitTest(v, mx, my);
+void Ui::drawDialog(Framebuffer& fb, const DialogView& v, int mouseX, int mouseY, uint32_t timeMs) {
+  const int hover = hitTest(v, mouseX, mouseY);
   if (v.externalBackground) {
     std::copy(v.externalBackground->begin(), v.externalBackground->end(), fb.px.begin());
   } else if (!v.dlg.background.empty()) {

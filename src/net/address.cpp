@@ -16,9 +16,9 @@
 namespace sarac::net {
 namespace {
 
-bool isIp(int family, const std::string& s) {
+bool isIp(int family, const std::string& text) {
   unsigned char buf[16];
-  return inet_pton(family, s.c_str(), buf) == 1;
+  return inet_pton(family, text.c_str(), buf) == 1;
 }
 
 }  // namespace
@@ -29,46 +29,48 @@ std::string Address::str() const {
 }
 
 std::optional<Address> parseAddress(const std::string& text) {
-  Address a;
+  Address address;
   std::string port;
   bool hasPort = false, v6 = false;
   if (!text.empty() && text[0] == '[') {
-    const size_t e = text.find(']');
-    if (e == std::string::npos) return std::nullopt;
-    a.host = text.substr(1, e - 1);
+    const size_t closeBracket = text.find(']');
+    if (closeBracket == std::string::npos) return std::nullopt;
+    address.host = text.substr(1, closeBracket - 1);
     v6 = true;
-    if (e + 1 < text.size()) {
-      if (text[e + 1] != ':') return std::nullopt;
+    if (closeBracket + 1 < text.size()) {
+      if (text[closeBracket + 1] != ':') return std::nullopt;
       hasPort = true;
-      port = text.substr(e + 2);
+      port = text.substr(closeBracket + 2);
     }
   } else if (std::count(text.begin(), text.end(), ':') > 1) {
-    a.host = text;
+    address.host = text;
     v6 = true;
-  } else if (const size_t c = text.find(':'); c != std::string::npos) {
-    a.host = text.substr(0, c);
+  } else if (const size_t colon = text.find(':'); colon != std::string::npos) {
+    address.host = text.substr(0, colon);
     hasPort = true;
-    port = text.substr(c + 1);
+    port = text.substr(colon + 1);
   } else {
-    a.host = text;
+    address.host = text;
   }
   if (hasPort) {
-    if (port.empty() || port.size() > 5 || !std::all_of(port.begin(), port.end(), [](char c) { return c >= '0' && c <= '9'; }))
+    if (port.empty() || port.size() > 5 ||
+        !std::all_of(port.begin(), port.end(), [](char digit) { return digit >= '0' && digit <= '9'; }))
       return std::nullopt;
-    const int n = std::stoi(port);
-    if (n < 1 || n > 65535) return std::nullopt;
-    a.port = static_cast<uint16_t>(n);
+    const int portNumber = std::stoi(port);
+    if (portNumber < 1 || portNumber > 65535) return std::nullopt;
+    address.port = static_cast<uint16_t>(portNumber);
   }
   if (v6) {
-    if (!isIp(AF_INET6, a.host)) return std::nullopt;
-    a.numeric = true;
-    return a;
+    if (!isIp(AF_INET6, address.host)) return std::nullopt;
+    address.numeric = true;
+    return address;
   }
-  if (a.host.empty() || a.host.size() > 253) return std::nullopt;
-  for (unsigned char c : a.host)
-    if (c <= ' ' || c == 0x7F || c == '/' || c == '@' || c == '[' || c == ']') return std::nullopt;
-  a.numeric = isIp(AF_INET, a.host);
-  return a;
+  if (address.host.empty() || address.host.size() > 253) return std::nullopt;
+  for (unsigned char hostChar : address.host)
+    if (hostChar <= ' ' || hostChar == 0x7F || hostChar == '/' || hostChar == '@' || hostChar == '[' || hostChar == ']')
+      return std::nullopt;
+  address.numeric = isIp(AF_INET, address.host);
+  return address;
 }
 
 struct Lookup::Shared {
@@ -77,10 +79,10 @@ struct Lookup::Shared {
 };
 
 Lookup::Lookup(const std::string& host, Fn fn) : s_(std::make_shared<Shared>()) {
-  std::thread([s = s_, host, fn = std::move(fn)] {
-    std::vector<std::string> r = fn(host);
-    std::lock_guard lock(s->m);
-    s->result = std::move(r);
+  std::thread([shared = s_, host, fn = std::move(fn)] {
+    std::vector<std::string> resolved = fn(host);
+    std::lock_guard lock(shared->m);
+    shared->result = std::move(resolved);
   }).detach();
 }
 

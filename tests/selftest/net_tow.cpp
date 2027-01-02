@@ -1,4 +1,5 @@
 // Self test: towing online
+#include "core/math_constants.h"
 #include "selftest/common.h"
 
 void runNetTow() {
@@ -29,11 +30,11 @@ void runNetTow() {
       f->installStartTanks();
     }
     const Catalog& cat = fa.catalog();
-    World wa(*vfs), wb(*vfs);
-    auto setup = [](World& w, FrontEnd& f) {
-      w.setCargo(&f.player.cargo);
-      w.setPlayer(&f.player);
-      w.setShip(&f.player.ship);
+    TestWorld wa(*vfs), wb(*vfs);
+    auto setup = [](TestWorld& world, FrontEnd& front) {
+      world.setCargo(&front.player.cargo);
+      world.setPlayer(&front.player);
+      world.setShip(&front.player.ship);
     };
     setup(wa, fa);
     setup(wb, fb);
@@ -62,18 +63,34 @@ void runNetTow() {
     // after moving code, it must not change
     uint64_t towHash = 1469598103934665603ull;
     auto mixT = [&](int64_t x) { towHash = (towHash ^ uint64_t(x)) * 1099511628211ull; };
-    auto snap = [&](World& w, uint16_t other) {
-      const Submarine& s = w.sub();
-      mixT(int64_t(s.pos.x * 16)); mixT(int64_t(s.pos.y * 16)); mixT(int64_t(s.pos.z * 16));
-      mixT(std::lround(s.yaw * 10000)); mixT(std::lround(s.pitch * 10000)); mixT(std::lround(s.roll * 10000));
-      mixT(w.towing()); mixT(w.towHooked()); mixT(w.towedBy()); mixT(w.towAttached()); mixT(w.towTarget());
-      mixT(w.towPending()); mixT(w.winchOn()); mixT(w.kingpinOut()); mixT(w.kingpinSpeed()); mixT(w.kingpinDistance());
+    auto snap = [&](TestWorld& world, uint16_t other) {
+      const Submarine& s = world.sub();
+      mixT(int64_t(s.pos.x * 16));
+      mixT(int64_t(s.pos.y * 16));
+      mixT(int64_t(s.pos.z * 16));
+      mixT(std::lround(s.yaw * 10000));
+      mixT(std::lround(s.pitch * 10000));
+      mixT(std::lround(s.roll * 10000));
+      mixT(world.towing());
+      mixT(world.towHooked());
+      mixT(world.towedBy());
+      mixT(world.towAttached());
+      mixT(world.towTarget());
+      mixT(world.towPending());
+      mixT(world.winchOn());
+      mixT(world.kingpinOut());
+      mixT(world.kingpinSpeed());
+      mixT(world.kingpinDistance());
       int ax = 0, ay = 0;
-      w.winchAim(ax, ay);
-      mixT(ax); mixT(ay);
-      if (auto tv = w.towView(other)) {
-        mixT(int64_t(tv->pos.x * 16)); mixT(int64_t(tv->pos.y * 16)); mixT(int64_t(tv->pos.z * 16));
-        mixT(std::lround(tv->yaw * 10000)); mixT(tv->attached);
+      world.winchAim(ax, ay);
+      mixT(ax);
+      mixT(ay);
+      if (auto tv = world.towView(other)) {
+        mixT(int64_t(tv->pos.x * 16));
+        mixT(int64_t(tv->pos.y * 16));
+        mixT(int64_t(tv->pos.z * 16));
+        mixT(std::lround(tv->yaw * 10000));
+        mixT(tv->attached);
       }
     };
     int snaps = 0;
@@ -137,7 +154,7 @@ void runNetTow() {
     RemoteSubs::View hv;
     hv.station = 7;
     hv.pos = ra.pos + af * 3000.0f;
-    hv.yaw = ra.yaw + 3.14159265f;
+    hv.yaw = ra.yaw + kPiF;
     hv.vel = af * -2000.0f;
     hv.fresh = true;
     wa.setRemoteSubs({viewOf(wb.ownReport(), 5), hv});
@@ -148,7 +165,8 @@ void runNetTow() {
     bool toB = false, to7 = false;
     for (const auto& h : hh) {
       // the unit rows of the test round the impact to 1999..2000 -> 24..25
-      toB = toB || (h.station == 5 && (h.amount == 24 || h.amount == 25) && h.zone == 2 && h.kind == 10);
+      toB = toB ||
+            (h.station == 5 && (h.amount == 24 || h.amount == 25) && h.zone == 2 && h.kind == DamageKind::Collision);
       to7 = to7 || h.station == 7;
     }
     const bool redirect = CK(hh.size() == 2) && CK(toB) && CK(to7) && CK(fa.player.ship.hullPercent() == hull0);
@@ -205,7 +223,7 @@ void runNetTow() {
     // report); unhooked, the angles come anew from the rows (FUN_004bc060: pitch kept, roll with the other sign)
     bool towLift = false, liftStays = false, releaseAngles = false;
     {
-      World wc(*vfs);
+      TestWorld wc(*vfs);
       FrontEnd fc(*vfs);
       setup(wc, fc);
       wc.setPose(300.5f, 300.5f, 1300, 0, 0);

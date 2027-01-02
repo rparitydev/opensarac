@@ -11,7 +11,7 @@
 
 namespace sarac {
 namespace {
-constexpr double kPi = 3.1415926;        // DAT_005a55d0
+constexpr double kPiRough = 3.1415926;   // DAT_005a55d0 (the original's rounded pi)
 constexpr double kFreqScale = 16384.0;   // DAT_005a55c8
 constexpr int kSquareShift = 17;         // 2^17 cm per square, 32 x 32 squares
 constexpr float kCityExclusion = 110000; // 0x1ADB0 (FUN_0047ffe0)
@@ -224,7 +224,7 @@ void Animals::distribute(const Ground& ground, float worldSize, const std::vecto
 void Animals::localPath(const Animal& an, double t, double& x, double& y, double& z) const {
   const AnimalType& a = types_[size_t(an.type)];
   const AnimalMovement& m = moves_[size_t(an.movement)];
-  const double sp = double(a.multiplySpeed) * kPi * 0.001953125 / double(a.divideSpeed);
+  const double sp = double(a.multiplySpeed) * kPiRough * 0.001953125 / double(a.divideSpeed);
   auto w = [&](double f) { return f / kFreqScale * sp; };
   // FUN_00401680 / 004016a0 / 004016f0 / 00401730 (X), 004018f0 / 00401930 / 00401990 / 004019b0 (Z)
   const double ax2 = a.zigzag[0] != 0 ? a.zigzag[0] : m.x[2], wx2 = w(a.zigzag[1] != 0 ? a.zigzag[1] : m.x[3]);
@@ -234,12 +234,12 @@ void Animals::localPath(const Animal& an, double t, double& x, double& y, double
   const double lz = az1 * std::cos(wz1 * t) + m.z[2] * std::sin(w(m.z[3]) * t);
   y = ay1 * std::cos(wy1 * t) + m.y[2] * std::sin(w(m.y[3]) * t);
   // rotation by Angle (FUN_00401630: Angle * pi / 512)
-  const double r = kPi * m.angle * 0.001953125;
+  const double r = kPiRough * m.angle * 0.001953125;
   x = m.xBase + lx * std::cos(r) - lz * std::sin(r);
   z = m.zBase + lz * std::cos(r) + lx * std::sin(r);
   // Fluctuation: circle of radius +0x54 with frequency +0x5C (FUN_00401a00 / FUN_00401a20)
   if (a.fluct[0] != 0) {
-    const double wf = a.fluct[1] / kFreqScale * kPi * 0.001953125;
+    const double wf = a.fluct[1] / kFreqScale * kPiRough * 0.001953125;
     x -= a.fluct[0] * std::sin(wf * t);
     z += a.fluct[0] * std::cos(wf * t);
   }
@@ -249,7 +249,7 @@ void Animals::localPathDeriv(const Animal& an, double t, double& x, double& y, d
   // first block of FUN_00401f50: the same terms as localPath, differentiated (sin / cos pairs times the frequency)
   const AnimalType& a = types_[size_t(an.type)];
   const AnimalMovement& m = moves_[size_t(an.movement)];
-  const double sp = double(a.multiplySpeed) * kPi * 0.001953125 / double(a.divideSpeed);
+  const double sp = double(a.multiplySpeed) * kPiRough * 0.001953125 / double(a.divideSpeed);
   auto w = [&](double f) { return f / kFreqScale * sp; };
   const double ax2 = a.zigzag[0] != 0 ? a.zigzag[0] : m.x[2], wx2 = w(a.zigzag[1] != 0 ? a.zigzag[1] : m.x[3]);
   const double az1 = a.zigzag[0] != 0 ? a.zigzag[0] : m.z[0], wz1 = w(a.zigzag[1] != 0 ? a.zigzag[1] : m.z[1]);
@@ -258,11 +258,11 @@ void Animals::localPathDeriv(const Animal& an, double t, double& x, double& y, d
   const double lx = -m.x[0] * w1 * std::sin(w1 * t) + ax2 * wx2 * std::cos(wx2 * t);
   const double lz = -az1 * wz1 * std::sin(wz1 * t) + m.z[2] * wz3 * std::cos(wz3 * t);
   y = -ay1 * wy1 * std::sin(wy1 * t) + m.y[2] * wy3 * std::cos(wy3 * t);
-  const double r = kPi * m.angle * 0.001953125;
+  const double r = kPiRough * m.angle * 0.001953125;
   x = lx * std::cos(r) - lz * std::sin(r);
   z = lz * std::cos(r) + lx * std::sin(r);
   if (a.fluct[0] != 0) {
-    const double wf = a.fluct[1] / kFreqScale * kPi * 0.001953125;
+    const double wf = a.fluct[1] / kFreqScale * kPiRough * 0.001953125;
     x -= a.fluct[0] * wf * std::cos(wf * t);
     z -= a.fluct[0] * wf * std::sin(wf * t);
   }
@@ -344,8 +344,8 @@ void Animals::members(const Animal& an, double ms, const Ground& ground, std::ve
   }
 }
 
-bool Animals::damage(Animal& an, int amount, int type) const {
-  if (an.dead || type == 0xE || type == 0xF || type == 10) return false;
+bool Animals::damage(Animal& an, int amount, DamageKind kind) const {
+  if (an.dead || isNetDamage(kind) || kind == DamageKind::Collision) return false;
   const int max = an.hp / 10000;
   if (max == 0) return false;
   an.damage += amount * 10000;

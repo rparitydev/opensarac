@@ -1,4 +1,5 @@
 // World (game/world.h), outpost guns, life support, capsules, bubbles, particles, depth and artifacts.
+#include "game/tick.h"
 #include "game/world.h"
 #include "game/world_internal.h"
 
@@ -122,7 +123,7 @@ void World::updateGunFlags() {
 }
 
 void World::updateOutpostGuns() {
-  const float tick = 0.02f;
+  const float tick = kTickSeconds;
   for (size_t i = 0; i < lasers_.size();) {  // lasers (game/outpost_lasers.h)
     Laser& l = lasers_[i];
     bool end = laserStep(l, tick);
@@ -223,7 +224,7 @@ void World::startCapsule(bool oxygen) {
   // Multiplayer: FUN_004bf7b0 -> Net_SendDestroyed with the shooter of the destroying hit (0 = none)
   destroyedPending_ = true;
   destroyedBy_ = lastRemoteHit_;
-  destroyedType_ = oxygen ? 0xB : lastDamageType_;  // FUN_004b66a0 (asm 0x4b681d): suffocation with type 0xB
+  destroyedType_ = oxygen ? DamageKind::Oxygen : lastDamageType_;  // FUN_004b66a0 (asm 0x4b681d): suffocation 0xB
   if (ffOption_) { ffStopAll(); ffCmd(0x80, 1); }  // FUN_004be760: FUN_004c4720 + effect 0x80
   capsuleTimer_ = 0;
   wreckPos_ = sub_.pos;  // FUN_004be760 copies position + matrix into the wreck; FUN_004bb330 the capsule
@@ -487,7 +488,7 @@ void World::updateArtifacts() {
       // flag +0x400 (sonar) / +0x404 (sight). Both together keep the police from attacking (FUN_0046f530)
       int& t = cloakMs_[a.bay];
       if (fired) t = 60000;
-      else if (t > 0) t -= 20;
+      else if (t > 0) t -= kTickMs;
       else if (!damper) (a.it->artifact == A::Sonar ? artFlags_.sonar : artFlags_.sight) = true;
       continue;
     }

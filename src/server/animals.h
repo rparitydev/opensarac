@@ -35,7 +35,7 @@ struct AnimalRecord {
 
 class AnimalBoard {
  public:
-  void resize(size_t n) { a_.assign(n, {}); }
+  void resize(size_t count) { a_.assign(count, {}); }
   size_t size() const { return a_.size(); }
   bool valid(int id) const { return id >= 0 && size_t(id) < a_.size(); }
   const AnimalRecord& at(int id) const { return a_[size_t(id)]; }
@@ -47,18 +47,18 @@ class AnimalBoard {
   bool secondary(int id, uint16_t station, int64_t nowMs);  // the original server (not killed, his animal)
   int freeStation(uint16_t station);  // OpenSARAC: the station left / was destroyed -> its attacks end
   // the original server: seconds since the kill of first..first+n-1 (0 = alive; a kill this second -> 1)
-  std::vector<uint16_t> ages(int first, int n, int64_t nowMs, int64_t forgetMs);
+  std::vector<uint16_t> ages(int first, int count, int64_t nowMs, int64_t forgetMs);
   bool dead(int id, int64_t nowMs, int64_t forgetMs) const;
   uint64_t changes() const { return changes_; }
 
  private:
-  void expire(AnimalRecord& r, int64_t nowMs, int64_t forgetMs);
+  void expire(AnimalRecord& record, int64_t nowMs, int64_t forgetMs);
   std::vector<AnimalRecord> a_;
   uint64_t changes_ = 0;
 };
 
 // table Animals (Id, AgeMs): the kills younger than forgetMs, as their age at the save; loaded relative to nowMs
-bool loadAnimals(db::Connection& c, AnimalBoard& board, int64_t nowMs);
-void saveAnimals(db::Connection& c, const AnimalBoard& board, int64_t nowMs, int64_t forgetMs);
+bool loadAnimals(db::Connection& conn, AnimalBoard& board, int64_t nowMs);
+void saveAnimals(db::Connection& conn, const AnimalBoard& board, int64_t nowMs, int64_t forgetMs);
 
 }  // namespace sarac::server

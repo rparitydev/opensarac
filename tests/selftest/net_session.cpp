@@ -112,6 +112,209 @@ void runNetSession() {
     onlineSessionOk = login && joined && exitOnce && accepted && docked;
     std::printf("onlineSession: login, join, first exit (start gate, one gate request), dock %s\n", onlineSessionOk ? "ok" : "FAIL");
   }
+  // fingerprint of the online session (--verbose): the message types sent at the login and at sea, and one frame with
+  // every front-end queue filled and server messages put into the inbox, its messages byte for byte (time-bearing
+  // ones by type and size) and what the front end took from them; compared before and after splitting
+  // OnlineSession::frame, it must not change
+  if (section({"sessionTrack"})) {
+    constexpr int kCity = 3;
+    using namespace sarac::net;
+    using namespace sarac::server;
+    std::string err;
+    bool login = false, atSea = false, oneFrame = false;
+    uint64_t loginHash = 0, seaHash = 0, frameHash = 0, stateHash = 0;
+    size_t frameMessages = 0;
+    auto fnv = [](uint64_t hash, const void* data, size_t size) {
+      const auto* bytes = static_cast<const uint8_t*>(data);
+      for (size_t i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 0x100000001b3ULL;
+      return hash;
+    };
+    constexpr uint64_t kFnvStart = 0xcbf29ce484222325ULL;
+    if (initNetworking(&err)) {
+      {
+        Config cfg;
+        cfg.gameDir = vfs->gameDir().string();
+        auto db = sarac::db::open("sqlite::memory:");
+        std::unique_ptr<Transport> stp;
+        std::unique_ptr<Server> srv;
+        bool up = false;
+        for (int k = 0; k < 32 && !up; ++k) {
+          cfg.port = static_cast<uint16_t>(36000 + (sysPid() % 500) * 16 + k);
+          stp = createTransport();
+          srv = std::make_unique<Server>(cfg, *db, *stp);
+          up = srv->start(1000000, k == 31 ? &err : nullptr);
+        }
+        if (CK(up)) {
+          int64_t now = 0;
+          FrontEnd fe(*vfs);
+          std::unique_ptr<World> world;
+          OnlineSession::Hooks hooks;
+          hooks.now = [&] { return now; };
+          OnlineSession net(fe, world, hooks);
+          std::set<int> sentTypes;
+          std::vector<std::vector<uint8_t>> sent;
+          auto observe = [&] {
+            if (net.client() && !net.client()->sendObserver)
+              net.client()->sendObserver = [&](const std::vector<uint8_t>& msg) {
+                if (const auto type = peekType(msg)) sentTypes.insert(int(*type));
+                sent.push_back(msg);
+              };
+          };
+          auto pump = [&](auto done, int limit) {
+            for (int i = 0; i < limit && !done(); ++i) {
+              ++now;
+              srv->tick(now, 1000000);
+              if (fe.takeNetRequest()) net.start();
+              observe();
+              if (net.active()) net.frame();
+              std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return done();
+          };
+          auto typesHash = [&] {
+            uint64_t hash = kFnvStart;
+            for (int type : sentTypes) hash = fnv(hash, &type, sizeof type);
+            sentTypes.clear();
+            sent.clear();
+            return hash;
+          };
+          fe.netAddress = "127.0.0.1:" + std::to_string(cfg.port);
+          fe.playerName = "Ada";
+          fe.mode = GameMode::Full;
+          fe.jumpTo(FrontEnd::State::NetEnter);
+          login = CK(pump([&] { return net.entered(); }, 8000));
+          const Server::Session* ada = net.client() ? srv->station(net.client()->welcome().station) : nullptr;
+          if (login && CK(ada != nullptr)) {
+            fe.newPlayer();
+            fe.homeCity = 1;
+            fe.cityJoins.push_back(kCity);
+            pump([&] { return ada->player.city == kCity; }, 3000);
+            loginHash = typesHash();
+            world = std::make_unique<World>(*vfs);
+            world->setCargo(&fe.player.cargo);
+            world->setPlayer(&fe.player);
+            world->setShip(&fe.player.ship);
+            world->setShipClass(fe.player.shipClass);
+            world->setHomeCity(fe.cityNameBySel(1), 1);
+            int janus = -1;
+            for (int c = 0; c < 6 && janus < 0; ++c) {
+              fe.enterCity(c);
+              if (fe.currentCitySel() == kCity) janus = c;
+            }
+            fe.enterCity(janus);
+            for (int k = 0; k < 4 && fe.state() != FrontEnd::State::World; ++k) {
+              fe.tryLeaveCity();
+              if (fe.questionOpen()) fe.answerQuestion(true);
+            }
+            bool undocked = false;
+            pump([&] {
+              if (!undocked) undocked = net.leaveCity() == OnlineSession::CityExit::Undocked;
+              return undocked;
+            }, 6000);
+            pump([&] { return ada->hasState; }, 3000);
+            pump([] { return false; }, 300);
+            atSea = CK(undocked) && CK(ada->hasState);
+            seaHash = typesHash();
+            // one frame: every front-end queue, server messages of many kinds
+            fe.cityJoins = {2};
+            FrontEnd::CityTrade trade;
+            trade.city = kCity;
+            trade.t.kind = 1;
+            trade.t.item = 12;
+            trade.t.amount = 3;
+            trade.t.price = 40;
+            fe.cityTrades = {trade};
+            fe.refineryAccountOut = {{1, 500}};
+            fe.refineryVisits = {{2, true}};
+            fe.stockRequests = {3};
+            fe.regulatorsOut = {{4, {1, 2, 3, 4}}};
+            FrontEnd::GoodsOut goods;
+            goods.refinery = 5;
+            goods.op.op = 1;
+            goods.op.bay = 2;
+            goods.op.item = 7;
+            fe.goodsOut = {goods};
+            fe.queueOut = {{5, {{7, 2, 1}}}};
+            fe.upgradePricesOut = {{6, {1, 2, 3, 4, 5, 6}}};
+            fe.licenceOut = {{0x15, kCity}};
+            FrontEnd::PurchaseOut purchase;
+            purchase.kind = 1;
+            purchase.city = kCity;
+            purchase.slot = 2;
+            purchase.items = sarac::inv::itemsOf(fe.player);
+            purchase.ship = sarac::inv::shipOf(fe.player);
+            purchase.credits = fe.player.credits + 1;
+            purchase.shipClass = fe.player.shipClass;
+            fe.purchaseOut = {purchase};
+            fe.transferOut = {{100, "Bob"}};
+            fe.transportCalls = {{7, 2}};
+            fe.refineryActions = {{8, 1, 1}};
+            fe.mailboxRequests = {9};
+            fe.mailboxPosts = {{10, "hello"}};
+            fe.mailboxReports = {{11, "subject", {5, 6}}};
+            fe.salaryRequests = {3};
+            Client& client = *net.client();
+            WarFlags war;
+            war.war[1][2] = 1;
+            Money money;
+            money.kind = 5;
+            money.amount = 300;
+            money.name = "Bob";
+            CityInfo cityInfo;
+            for (int k = 1; k <= 4; ++k) cityInfo.members[k] = 4 + k;
+            TransportInfo wayTime;
+            wayTime.kind = sarac::TransportInfoKind::WayTimeWanted;
+            wayTime.id = 3;
+            ScoreList scores;
+            scores.entries.push_back({"Bob", 2, 3, 4, 5, 600});
+            TeamScores teams;
+            teams.team[1].kills = 7;
+            KillNotice kill;
+            kill.cause = 0x0E;
+            kill.victim = 9;
+            kill.victimName = "Bob";
+            for (auto msg : {encode(RefineryAccount{1, 2, 50}), encode(war), encode(Score{1234}), encode(money),
+                             encode(sarac::net::CityMission{2, 5, 0, 3, 40}), encode(cityInfo), encode(UpgradeLicence{0x0B, 0}),
+                             encode(MoneyTransfer{1, 50, "Bob"}), encode(wayTime),
+                             encode(ChatRelay{1, 9, "Bob", "hi"}), encode(ChatFound{9}), encode(ChatNotFound{1}),
+                             encode(scores), encode(teams), encode(kill), encode(RefineryAlarm{0}),
+                             encode(OutpostAlarm{0}), encode(WeaponEffect{1, 9, 0})})
+              client.debugInject(std::move(msg));
+            sent.clear();
+            ++now;
+            net.frame();
+            frameHash = kFnvStart;
+            for (const auto& msg : sent) {
+              const auto type = peekType(msg);
+              const bool timed = type && (*type == MsgType::AnimalAttack || *type == MsgType::AnimalKilled ||
+                                          *type == MsgType::AnimalEvent || *type == MsgType::PoliceBoatState);
+              if (timed) {
+                const int typeCode = int(*type);
+                const size_t size = msg.size();
+                frameHash = fnv(fnv(frameHash, &typeCode, sizeof typeCode), &size, sizeof size);
+              } else {
+                frameHash = fnv(frameHash, msg.data(), msg.size());
+              }
+            }
+            frameMessages = sent.size();
+            const int64_t state[] = {fe.player.points, fe.player.credits, fe.licences(), fe.cityMembers[1],
+                                 fe.cityMembers[2], fe.cityMembers[3], fe.cityMembers[4], int64_t(fe.cityTrades.size()),
+                                 int64_t(fe.salaryRequests.size()), int64_t(fe.purchaseOut.size())};
+            stateHash = fnv(kFnvStart, state, sizeof state);
+            oneFrame = CK(frameMessages > 20);
+          }
+          net.shutdown();
+          pump([] { return false; }, 50);
+        }
+        srv.reset();
+      }
+      shutdownNetworking();
+    }
+    sessionTrackOk = login && atSea && oneFrame;
+    std::printf("sessionTrack: login %016llx, sea %016llx, one frame %zu messages %016llx, front end %016llx %s\n",
+                (unsigned long long)loginHash, (unsigned long long)seaHash, frameMessages,
+                (unsigned long long)frameHash, (unsigned long long)stateHash, sessionTrackOk ? "ok" : "FAIL");
+  }
   // A308: the connection breaks while playing (the server stops): NET_EX.DLG with texts 183 / 184, "Exit" leads
   // back to the login, "Spiel" connects again to the restarted server
   if (section({"netLost"})) {

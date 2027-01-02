@@ -1,4 +1,5 @@
 #include "game/flow.h"
+#include "core/math_constants.h"
 #include "game/flow_internal.h"
 #include "core/portable.h"
 #include "game/private_chat.h"
@@ -66,10 +67,10 @@ std::string FrontEnd::cityNameBySel(int sel) const {
 }
 
 // city +0x120 (Name of the .CIT, '_' -> ' ') of the world city index c
-std::string FrontEnd::cityName(int c) const {
+std::string FrontEnd::cityName(int worldCity) const {
   if (cityNames_.empty())
     for (const City& ci : loadAllCities(vfs_)) cityNames_.push_back(ci.name);
-  return c >= 0 && size_t(c) < cityNames_.size() ? cityNames_[size_t(c)] : std::string();
+  return worldCity >= 0 && size_t(worldCity) < cityNames_.size() ? cityNames_[size_t(worldCity)] : std::string();
 }
 
 // Start equipment: one main oxygen balloon and one main power storage installed and full. The original creation of
@@ -219,42 +220,9 @@ void FrontEnd::enter(State s) {
     case State::Credits:
       openDialog("DLG\\LOGIN\\CREDITS.DLG");
       break;
-    case State::RadioScreen: {
-      // Dept_OpenAgents FUN_004795e0: at sea (+0x3CC == 0) CHAT_SUB.DLG; A54 online in a city the agents'
-      // room CHAT_CIT.DLG (1..4) / CHAT_PIR.DLG (> 4) - all three with Chat_Handler FUN_004e8ad0, DAT_005dbd44 != 0
-      const std::string dlg = !radioLink_.inCity ? std::string("DLG\\CHAT\\CHAT_SUB.DLG")
-                              : citySelId() > 4  ? std::string("DLG\\CHAT\\CHAT_PIR.DLG")
-                                                 : std::string(kAgentsDialog);
-      if (openDialog(dlg.c_str())) {
-        if (radioLink_.inCity) {
-          view_->backgroundFallback = "DLG\\BUYSELL\\BSPODL";
-          // FUN_004e8ad0 0xD with DAT_005dbd44: 47 "Privater Chat" off and locked (+0x14 / +0x18 0); no mini sonar 399 /
-          // lamp 398 (FUN_004447f0 only at sea); 100 = name of the current city (+0x3CC -> city +0x120), centred by
-          // spaces (FUN_00560c20)
-          view_->hidden.insert(47);
-          view_->disabled.insert(47);
-          view_->textOverride[100] = centredBySpaces(*view_, 100, cityNameBySel(citySelId()));
-        }
-        radioInput_.clear();
-        radioMemEdit_ = -1;
-        radioMenuFreq_ = -1;
-        radioMenuPerson_ = -1;
-        radioSearch_.clear();
-        radioSearchState_ = 0;
-        view_->focusInput = 50;
-        view_->textOverride[50] = "";
-        // FUN_004e8ad0 0xD: lists 31/32 and heads 34/35 off; no private chat (45/55) and no booking (44/54) here
-        // 45 "Beende privaten Chat" only with a private chat (FUN_004e7180: DAT_00603724), the grey 55 instead;
-        // **assumption** A229: "Buche Kanal" 44 comes with the channel list (later part), the grey 54 meanwhile
-        for (int id : {31, 32, 34, 35, 44, 45}) view_->hidden.insert(id);
-        if (radioLink_.combat) {  // DAT_0063971c & 0x80: memories 2..4 fixed, no "Kanäle" page, search grey
-          for (int id : {12, 13, 14, 38}) view_->disabled.insert(id);
-          view_->textColor[60] = uint16_t(((150 & 0xf8) << 8) | ((150 & 0xfc) << 3) | (150 >> 3));
-        }
-        radioPageSet(30);
-      }
+    case State::RadioScreen:
+      openRadioDialog();
       break;
-    }
     case State::Scores:  // Game_ExitWorld FUN_00472530 (combat): SCORES.DLG, handler FUN_004c9d50, next FUN_00479f90
       if (openDialog("DLG\\LOGIN\\SCORES.DLG")) refreshScores();
       break;
@@ -311,191 +279,254 @@ void FrontEnd::enter(State s) {
       }
       break;
     case State::Department:
-      shopActive_ = dockActive_ = yardActive_ = meetActive_ = false;
-      if (openDialog(departmentFile().c_str())) {
-        view_->backgroundFallback = "DLG\\BUYSELL\\BSPODL";
-        // SEL_CITY id (1 Passage, 2 Gabriel, 3 Janus, 4 Demeter, 5 / 6 pirates); foreign = not the home city
-        const bool foreign = !inHomeCity();
-        const std::string city = currentCity >= 0 ? cityName(currentCity) : "";
-        if (seaCargo_ && departmentDlg_ == kGMoneyDialog) {  // FUN_004efc50 0xD (as FUN_004f04b0)
-          moneyName_.clear();
-          moneyAmount_.clear();
-          fillMoneyPage();
-        } else if (seaCargo_) {  // FUN_004ec240 0xD (trade: FUN_004ed820 0xD, DAT_006433f0 = 2)
-          dock_.sea = true;
-          dock_.attach(*view_, "", false, 0);
-          dockActive_ = true;
-          tradeRefresh();
-        } else if (departmentDlg_ == shopDialog()) {
-          shop_.cityId = citySelId() ? citySelId() : player.lastHome;  // +0x3CC, else +0x3CE (FUN_004f1320)
-          shop_.attach(*view_, city, foreign);
-          shopActive_ = true;
-        } else if (departmentDlg_ == repairDialog()) {
-          dock_.sea = false;
-          dock_.attach(*view_, city, foreign, citySelId());
-          dockActive_ = true;
-        } else if (departmentDlg_ == kAgentsDialog) {
-          meet_.attach(*view_, city);
-          meetActive_ = true;
-        } else if (departmentDlg_ == kMoneyDialog) {  // FUN_004f04b0 case 0xD
-          moneyName_.clear();
-          moneyAmount_.clear();
-          fillMoneyPage();
-        } else if (departmentDlg_ == kShipyardDialog) {
-          yard_.attach(*view_, city, foreign);
-          yardActive_ = true;
-        }
-      }
+      openDepartmentDialog();
       break;
-    case State::Refinery: {
-      const ShipClass c = classes_.empty() ? ShipClass{} : classes_[size_t(player.shipClass)];
-      std::string dlg = refinery.own ? RefineryScreens::dialogFor(refScreen_, c.refOwnerDialog, c.refManPlantDialog)
-                                     : c.refCustomerDialog;
-      if (refRemote_ && refScreen_ == RefineryScreens::Screen::Hub) dlg = "DLG\\MANPL\\OWNBOR_1.DLG";
-      if (openDialog(dlg.c_str())) {
-        view_->textOverride[401] = refinery.name;                   // refinery name
-        view_->textOverride[402] = std::to_string(refinery.level);  // FUN_004fc480: FUN_00516ce0(1)
-        view_->textOverride[453] = std::to_string(player.credits);
-        if (refinery.own && refScreen_ == RefineryScreens::Screen::Hub)
-          view_->textOverride[490] = std::to_string(player.credits);  // OWNERBOR "Deine Credits"
-        if (refRemote_ && refScreen_ == RefineryScreens::Screen::Hub && refineryInfoFor) {
-          // FUN_00501140: one line per own refinery (+0x54 = 1), its name (+4); cursor on the current one
-          std::vector<std::string> names;
-          for (int r : refRemoteList_) names.push_back(refineryInfoFor(r).name);
-          view_->linesOverride[660] = names;
-          view_->lineHighlight[660] = refRemoteSel_;
-        }
-        view_->textOverride[712] = refinery.owner;                  // owner (player / city)
-        {  // DLG default e.g. "Stadt:Passage": its label up to ':' (the edition's language) + the city
-          std::string label;
-          for (const Widget& w : view_->dlg.widgets)
-            if (w.id == 713 && !w.texts.empty()) label = w.texts.front().substr(0, w.texts.front().find(':') + 1);
-          view_->textOverride[713] = refinery.city.empty() ? "" : label + refinery.city;
-        }
-        // runtime widgets not filled yet: messages, descriptions, prices, rank; hub: towers, transport, account
-        for (int id : {765, 303, 601, 602, 603, 604, 605, 606, 714, 704}) view_->hidden.insert(id);
-        if (refScreen_ == RefineryScreens::Screen::Messages) view_->hidden.erase(704);  // refmess: EDIT "Schreibe Nachricht"
-        if (refinery.own && refScreen_ == RefineryScreens::Screen::Map) {
-          // FUN_0050ecc0 0xD: per city "%s:" (652 + 10 i) and "%ld %s" distance / 100 with text 60 "m" (653 + 10 i)
-          for (int i = 0; i < 4; ++i) {
-            const float dx = refinery.cities[size_t(i)][0] - refinery.x, dz = refinery.cities[size_t(i)][1] - refinery.z;
-            // FUN_00576028(ECX = refinery +0x10 - city +0, EDX = refinery +0x14 - city +4): 2D length to the city's
-            // rectangle corner (asm 0x50ee61)
-            const long d = long(std::sqrt(dx * dx + dz * dz));
-            view_->textOverride[652 + 10 * i] = cityNameBySel(i + 1) + ":";
-            view_->textOverride[653 + 10 * i] = std::to_string(d / 100) + " " + catalog_.text(60);
-          }
-        }
-        if (refinery.own) {
-          refUi_.activeLevel = refinery.level;
-          refUi_.online = online;
-          refUi_.ownUpgradePrices = &player.refinery(refinery.index).upgradePrices;  // +0x128..
-          refUi_.priceEdit = -1;
-          if (online && refScreen_ == RefineryScreens::Screen::Hub) stockRequests.push_back(refinery.index);  // 0x4C
-          refUi_.attach(*view_, refScreen_, player.refinery(refinery.index).eco);
-          if (refScreen_ == RefineryScreens::Screen::Hub) fillRefineryHub();
-          if (refScreen_ == RefineryScreens::Screen::Messages) {  // FUN_005038f0 0x0D: list 501 (0x1F5)
-            if (mailboxOf_ != refinery.index) {
-              mailbox_.clear();
-              mailMarked_.clear();
-              mailboxOf_ = refinery.index;
-            }
-            if (online) mailboxRequests.push_back(refinery.index);  // 0x62 FUN_004ad0b0(0x32)
-            fillMailbox();
-          }
-        } else {  // customer screen FUN_0050c9c0: produced pieces +0x144 of a foreign refinery are only filled by the
-                  // network (FUN_004ad220); offline the list stays empty
-          foreignEco_ = {};
-          // online the screen opens only after the server's answer (DAT_006427fc), its pieces came first
-          if (customerProducedOf_ == refinery.index) foreignEco_.produced = customerProduced_;
-          refUi_.cityOwned = !refinery.city.empty();
-          refUi_.activeLevel = refinery.level;
-          refUi_.online = online;
-          refUi_.stockTotal = -1;  // until the server's 0x5E of this refinery
-          refUi_.customerAccount = 0;
-          refUi_.upgradePricesKnown = online && visitPrices_.first == refinery.index;  // 0x83 (FUN_004a82e0)
-          if (refUi_.upgradePricesKnown) refUi_.upgradePrices = visitPrices_.second;
-          for (int& v : refUi_.regulators) v = 0;
-          if (online && visitingRef_ != refinery.index && !refRemote_) {  // FUN_004ad2b0: 0x79 byte 4 = 1
-            refineryVisits.push_back({refinery.index, true});
-            visitingRef_ = refinery.index;
-          }
-          refUi_.attach(*view_, RefineryScreens::Screen::Customer, foreignEco_);
-          applySellInfo();
-        }
-      }
+    case State::Refinery:
+      openRefineryDialog();
       break;
-    }
     case State::Navigation:
-      if (nav.dormant) {  // GO_DORM.DLG: question 20/21, or the depth warning 29..34 (FUN_004d6e30 case 0xd)
-        if (openDialog("DLG\\NAVIG\\GO_DORM.DLG")) {
-          for (int id = 20; id <= 35; ++id) view_->hidden.insert(id);
-          for (int id : nav.tooDeep ? std::vector<int>{29, 30, 31, 32, 33, 34} : std::vector<int>{20, 21}) view_->hidden.erase(id);
-        }
-        break;
-      }
-      if (openDialog(nav.camera ? "DLG\\NAVIG\\PHOTO.DLG"
-                     : nav.teleport ? "DLG\\NAVIG\\TELEPORT.DLG" : "DLG\\NAVIG\\AUTOPILO.DLG")) {
-        if (nav.camera) {
-          view_->textOverride[32] = cameraAddName;
-          if (nav.newCamera || nav.cameras.empty()) view_->focusInput = 32;  // FUN_004d60b0 case 0x13
-        } else {
-          view_->textOverride[26] = navHeightText_;
-        }
-        if (nav.teleport) {
-          view_->hidden.insert(27);  // English label
-          refreshTeleportInfo();
-        }
-        setCameras(nav.cameras);
-        if (!nav.teleport && !nav.camera) {
-          // FUN_004d97d0 case 0xD: 36 = text 67 "AN" / 68 "AUS" (autopilot +0x30C); the camera list opens when a photo
-          // was chosen before (DAT_006432b8) and no point is set, otherwise the height input (FUN_004daf70)
-          view_->textOverride[36] = catalog_.text(nav.autopilotOn ? 67 : 68);
-          setNavListView(navPhotoIdx_ != 0 && !nav.navSet);
-        }
-      }
+      openNavigationDialog();
       break;
-    case State::Options: {
-      static const char* kDlg[] = {"DLG\\OPTIONS\\OPTIONS.DLG", "DLG\\OPTIONS\\PERIPH.DLG", "DLG\\OPTIONS\\MUS_SOU.DLG",
-                                   "DLG\\OPTIONS\\GRAPHIC.DLG", "DLG\\OPTIONS\\KEY_SET\\KEY_SET.DLG"};
-      openDialog(kDlg[optionsPage_]);
-      if (optionsPage_ == 2) {
-        audioBackup_ = audio;
-        comboOpen_ = 0;  // combo 16 = sound setting DAT_0060f2a8 (FUN_004cd540: FUN_00567650(filter + 1))
-      }
-      if (optionsPage_ == 1) periphOpen();  // FUN_004cf520 0x0D
-      if (optionsPage_ == 4) {  // FUN_00462fb0 0xD
-        comboOpen_ = 0;
-        keySetOpen();
-      }
-      if (optionsPage_ == 3) {
-        graphicsBackup_ = graphics;
-        // FUN_004ce070 start: greyed duplicates 15 / 21 hidden, and the mapping row (label 13, combo 14 disabled) too
-        comboOpen_ = 0;
-        if (view_) for (int id : {13, 14, 15, 21}) view_->hidden.insert(id);
-        if (view_ && !screenChoices.empty()) {  // A316: the other sizes as further lines of the list (20)
-          // with the scroller of the key scheme list (KEY_SET.DLG combo 2: DLG\arrdu, arrdd, slided); the three rows
-          // of the original stay
-          std::vector<int> sf;
-          std::vector<std::string> si;
-          if (auto ks = loadDialog(vfs_, "DLG\\OPTIONS\\KEY_SET\\KEY_SET.DLG", nullptr))
-            for (const Widget& k : ks->widgets)
-              if (k.tag == 'j' && k.id == 2) { sf = k.scrollFields; si = k.scrollImages; }
-          for (Widget& w : view_->dlg.widgets)
-            if (w.tag == 'j' && w.id == 20 && w.texts.size() >= 2) {
-              for (const ScreenChoice& c : screenChoices) w.texts.push_back(c.line);
-              if (w.scrollFields.empty()) { w.scrollFields = sf; w.scrollImages = si; }
-            }
-        }
-      }
+    case State::Options:
+      openOptionsDialog();
       break;
-    }
     case State::World:
     case State::Quit:
       view_.reset();
       break;
   }
   if (s == State::Department || s == State::Refinery) startDescribe();  // handler 0xD (vtable +4 with 1001..1003)
+}
+
+// the radio screen: CHAT_SUB.DLG at sea, the agents' room of a city online (A54)
+void FrontEnd::openRadioDialog() {
+  // Dept_OpenAgents FUN_004795e0: at sea (+0x3CC == 0) CHAT_SUB.DLG; A54 online in a city the agents'
+  // room CHAT_CIT.DLG (1..4) / CHAT_PIR.DLG (> 4) - all three with Chat_Handler FUN_004e8ad0, DAT_005dbd44 != 0
+  const std::string dlg = !radioLink_.inCity ? std::string("DLG\\CHAT\\CHAT_SUB.DLG")
+                          : citySelId() > 4  ? std::string("DLG\\CHAT\\CHAT_PIR.DLG")
+                                             : std::string(kAgentsDialog);
+  if (openDialog(dlg.c_str())) {
+    if (radioLink_.inCity) {
+      view_->backgroundFallback = "DLG\\BUYSELL\\BSPODL";
+      // FUN_004e8ad0 0xD with DAT_005dbd44: 47 "Privater Chat" off and locked (+0x14 / +0x18 0); no mini sonar 399 /
+      // lamp 398 (FUN_004447f0 only at sea); 100 = name of the current city (+0x3CC -> city +0x120), centred by
+      // spaces (FUN_00560c20)
+      view_->hidden.insert(47);
+      view_->disabled.insert(47);
+      view_->textOverride[100] = centredBySpaces(*view_, 100, cityNameBySel(citySelId()));
+    }
+    radioInput_.clear();
+    radioMemEdit_ = -1;
+    radioMenuFreq_ = -1;
+    radioMenuPerson_ = -1;
+    radioSearch_.clear();
+    radioSearchState_ = 0;
+    view_->focusInput = 50;
+    view_->textOverride[50] = "";
+    // FUN_004e8ad0 0xD: lists 31/32 and heads 34/35 off; no private chat (45/55) and no booking (44/54) here
+    // 45 "Beende privaten Chat" only with a private chat (FUN_004e7180: DAT_00603724), the grey 55 instead;
+    // **assumption** A229: "Buche Kanal" 44 comes with the channel list (later part), the grey 54 meanwhile
+    for (int id : {31, 32, 34, 35, 44, 45}) view_->hidden.insert(id);
+    if (radioLink_.combat) {  // DAT_0063971c & 0x80: memories 2..4 fixed, no "Kanäle" page, search grey
+      for (int id : {12, 13, 14, 38}) view_->disabled.insert(id);
+      view_->textColor[60] = uint16_t(((150 & 0xf8) << 8) | ((150 & 0xfc) << 3) | (150 >> 3));
+    }
+    radioPageSet(30);
+  }
+}
+
+// a department of the city, of an outpost or the cargo / money screen at sea
+void FrontEnd::openDepartmentDialog() {
+  shopActive_ = dockActive_ = yardActive_ = meetActive_ = false;
+  if (openDialog(departmentFile().c_str())) {
+    view_->backgroundFallback = "DLG\\BUYSELL\\BSPODL";
+    // SEL_CITY id (1 Passage, 2 Gabriel, 3 Janus, 4 Demeter, 5 / 6 pirates); foreign = not the home city
+    const bool foreign = !inHomeCity();
+    const std::string city = currentCity >= 0 ? cityName(currentCity) : "";
+    if (seaCargo_ && departmentDlg_ == kGMoneyDialog) {  // FUN_004efc50 0xD (as FUN_004f04b0)
+      moneyName_.clear();
+      moneyAmount_.clear();
+      fillMoneyPage();
+    } else if (seaCargo_) {  // FUN_004ec240 0xD (trade: FUN_004ed820 0xD, DAT_006433f0 = 2)
+      dock_.sea = true;
+      dock_.attach(*view_, "", false, 0);
+      dockActive_ = true;
+      tradeRefresh();
+    } else if (departmentDlg_ == shopDialog()) {
+      shop_.cityId = citySelId() ? citySelId() : player.lastHome;  // +0x3CC, else +0x3CE (FUN_004f1320)
+      shop_.attach(*view_, city, foreign);
+      shopActive_ = true;
+    } else if (departmentDlg_ == repairDialog()) {
+      dock_.sea = false;
+      dock_.attach(*view_, city, foreign, citySelId());
+      dockActive_ = true;
+    } else if (departmentDlg_ == kAgentsDialog) {
+      meet_.attach(*view_, city);
+      meetActive_ = true;
+    } else if (departmentDlg_ == kMoneyDialog) {  // FUN_004f04b0 case 0xD
+      moneyName_.clear();
+      moneyAmount_.clear();
+      fillMoneyPage();
+    } else if (departmentDlg_ == kShipyardDialog) {
+      yard_.attach(*view_, city, foreign);
+      yardActive_ = true;
+    }
+  }
+}
+
+// a refinery screen: the own refinery's sub screens, the hub of the remote list or the customer screen
+void FrontEnd::openRefineryDialog() {
+  const ShipClass classInfo = classes_.empty() ? ShipClass{} : classes_[size_t(player.shipClass)];
+  std::string dlg =
+      refinery.own ? RefineryScreens::dialogFor(refScreen_, classInfo.refOwnerDialog, classInfo.refManPlantDialog)
+                   : classInfo.refCustomerDialog;
+  if (refRemote_ && refScreen_ == RefineryScreens::Screen::Hub) dlg = "DLG\\MANPL\\OWNBOR_1.DLG";
+  if (openDialog(dlg.c_str())) {
+    view_->textOverride[401] = refinery.name;                   // refinery name
+    view_->textOverride[402] = std::to_string(refinery.level);  // FUN_004fc480: FUN_00516ce0(1)
+    view_->textOverride[453] = std::to_string(player.credits);
+    if (refinery.own && refScreen_ == RefineryScreens::Screen::Hub)
+      view_->textOverride[490] = std::to_string(player.credits);  // OWNERBOR "Deine Credits"
+    if (refRemote_ && refScreen_ == RefineryScreens::Screen::Hub && refineryInfoFor) {
+      // FUN_00501140: one line per own refinery (+0x54 = 1), its name (+4); cursor on the current one
+      std::vector<std::string> names;
+      for (int refineryIndex : refRemoteList_) names.push_back(refineryInfoFor(refineryIndex).name);
+      view_->linesOverride[660] = names;
+      view_->lineHighlight[660] = refRemoteSel_;
+    }
+    view_->textOverride[712] = refinery.owner;                  // owner (player / city)
+    {  // DLG default e.g. "Stadt:Passage": its label up to ':' (the edition's language) + the city
+      std::string label;
+      for (const Widget& widget : view_->dlg.widgets)
+        if (widget.id == 713 && !widget.texts.empty())
+          label = widget.texts.front().substr(0, widget.texts.front().find(':') + 1);
+      view_->textOverride[713] = refinery.city.empty() ? "" : label + refinery.city;
+    }
+    // runtime widgets not filled yet: messages, descriptions, prices, rank; hub: towers, transport, account
+    for (int id : {765, 303, 601, 602, 603, 604, 605, 606, 714, 704}) view_->hidden.insert(id);
+    if (refScreen_ == RefineryScreens::Screen::Messages) view_->hidden.erase(704);  // refmess: EDIT "Schreibe Nachricht"
+    if (refinery.own && refScreen_ == RefineryScreens::Screen::Map) {
+      // FUN_0050ecc0 0xD: per city "%s:" (652 + 10 i) and "%ld %s" distance / 100 with text 60 "m" (653 + 10 i)
+      for (int i = 0; i < 4; ++i) {
+        const float dx = refinery.cities[size_t(i)][0] - refinery.x, dz = refinery.cities[size_t(i)][1] - refinery.z;
+        // FUN_00576028(ECX = refinery +0x10 - city +0, EDX = refinery +0x14 - city +4): 2D length to the city's
+        // rectangle corner (asm 0x50ee61)
+        const long distanceCm = long(std::sqrt(dx * dx + dz * dz));
+        view_->textOverride[652 + 10 * i] = cityNameBySel(i + 1) + ":";
+        view_->textOverride[653 + 10 * i] = std::to_string(distanceCm / 100) + " " + catalog_.text(60);
+      }
+    }
+    if (refinery.own) {
+      refUi_.activeLevel = refinery.level;
+      refUi_.online = online;
+      refUi_.ownUpgradePrices = &player.refinery(refinery.index).upgradePrices;  // +0x128..
+      refUi_.priceEdit = -1;
+      if (online && refScreen_ == RefineryScreens::Screen::Hub) stockRequests.push_back(refinery.index);  // 0x4C
+      refUi_.attach(*view_, refScreen_, player.refinery(refinery.index).eco);
+      if (refScreen_ == RefineryScreens::Screen::Hub) fillRefineryHub();
+      if (refScreen_ == RefineryScreens::Screen::Messages) {  // FUN_005038f0 0x0D: list 501 (0x1F5)
+        if (mailboxOf_ != refinery.index) {
+          mailbox_.clear();
+          mailMarked_.clear();
+          mailboxOf_ = refinery.index;
+        }
+        if (online) mailboxRequests.push_back(refinery.index);  // 0x62 FUN_004ad0b0(0x32)
+        fillMailbox();
+      }
+    } else {  // customer screen FUN_0050c9c0: produced pieces +0x144 of a foreign refinery are only filled by the
+              // network (FUN_004ad220); offline the list stays empty
+      foreignEco_ = {};
+      // online the screen opens only after the server's answer (DAT_006427fc), its pieces came first
+      if (customerProducedOf_ == refinery.index) foreignEco_.produced = customerProduced_;
+      refUi_.cityOwned = !refinery.city.empty();
+      refUi_.activeLevel = refinery.level;
+      refUi_.online = online;
+      refUi_.stockTotal = -1;  // until the server's 0x5E of this refinery
+      refUi_.customerAccount = 0;
+      refUi_.upgradePricesKnown = online && visitPrices_.first == refinery.index;  // 0x83 (FUN_004a82e0)
+      if (refUi_.upgradePricesKnown) refUi_.upgradePrices = visitPrices_.second;
+      for (int& regulator : refUi_.regulators) regulator = 0;
+      if (online && visitingRef_ != refinery.index && !refRemote_) {  // FUN_004ad2b0: 0x79 byte 4 = 1
+        refineryVisits.push_back({refinery.index, true});
+        visitingRef_ = refinery.index;
+      }
+      refUi_.attach(*view_, RefineryScreens::Screen::Customer, foreignEco_);
+      applySellInfo();
+    }
+  }
+}
+
+// the navigation screens: dormant question, camera, teleport, autopilot
+void FrontEnd::openNavigationDialog() {
+  if (nav.dormant) {  // GO_DORM.DLG: question 20/21, or the depth warning 29..34 (FUN_004d6e30 case 0xd)
+    if (openDialog("DLG\\NAVIG\\GO_DORM.DLG")) {
+      for (int id = 20; id <= 35; ++id) view_->hidden.insert(id);
+      for (int id : nav.tooDeep ? std::vector<int>{29, 30, 31, 32, 33, 34} : std::vector<int>{20, 21}) view_->hidden.erase(id);
+    }
+    return;
+  }
+  if (openDialog(nav.camera ? "DLG\\NAVIG\\PHOTO.DLG"
+                 : nav.teleport ? "DLG\\NAVIG\\TELEPORT.DLG" : "DLG\\NAVIG\\AUTOPILO.DLG")) {
+    if (nav.camera) {
+      view_->textOverride[32] = cameraAddName;
+      if (nav.newCamera || nav.cameras.empty()) view_->focusInput = 32;  // FUN_004d60b0 case 0x13
+    } else {
+      view_->textOverride[26] = navHeightText_;
+    }
+    if (nav.teleport) {
+      view_->hidden.insert(27);  // English label
+      refreshTeleportInfo();
+    }
+    setCameras(nav.cameras);
+    if (!nav.teleport && !nav.camera) {
+      // FUN_004d97d0 case 0xD: 36 = text 67 "AN" / 68 "AUS" (autopilot +0x30C); the camera list opens when a photo
+      // was chosen before (DAT_006432b8) and no point is set, otherwise the height input (FUN_004daf70)
+      view_->textOverride[36] = catalog_.text(nav.autopilotOn ? 67 : 68);
+      setNavListView(navPhotoIdx_ != 0 && !nav.navSet);
+    }
+  }
+}
+
+// the options pages
+void FrontEnd::openOptionsDialog() {
+  static const char* kDlg[] = {"DLG\\OPTIONS\\OPTIONS.DLG", "DLG\\OPTIONS\\PERIPH.DLG", "DLG\\OPTIONS\\MUS_SOU.DLG",
+                               "DLG\\OPTIONS\\GRAPHIC.DLG", "DLG\\OPTIONS\\KEY_SET\\KEY_SET.DLG"};
+  openDialog(kDlg[optionsPage_]);
+  if (optionsPage_ == 2) {
+    audioBackup_ = audio;
+    comboOpen_ = 0;  // combo 16 = sound setting DAT_0060f2a8 (FUN_004cd540: FUN_00567650(filter + 1))
+  }
+  if (optionsPage_ == 1) periphOpen();  // FUN_004cf520 0x0D
+  if (optionsPage_ == 4) {  // FUN_00462fb0 0xD
+    comboOpen_ = 0;
+    keySetOpen();
+  }
+  if (optionsPage_ == 3) {
+    graphicsBackup_ = graphics;
+    // FUN_004ce070 start: greyed duplicates 15 / 21 hidden, and the mapping row (label 13, combo 14 disabled) too
+    comboOpen_ = 0;
+    if (view_) for (int id : {13, 14, 15, 21}) view_->hidden.insert(id);
+    if (view_ && !screenChoices.empty()) {  // A316: the other sizes as further lines of the list (20)
+      // with the scroller of the key scheme list (KEY_SET.DLG combo 2: DLG\arrdu, arrdd, slided); the three rows
+      // of the original stay
+      std::vector<int> sf;
+      std::vector<std::string> si;
+      if (auto ks = loadDialog(vfs_, "DLG\\OPTIONS\\KEY_SET\\KEY_SET.DLG", nullptr))
+        for (const Widget& keySetWidget : ks->widgets)
+          if (keySetWidget.tag == 'j' && keySetWidget.id == 2) {
+            sf = keySetWidget.scrollFields;
+            si = keySetWidget.scrollImages;
+          }
+      for (Widget& widget : view_->dlg.widgets)
+        if (widget.tag == 'j' && widget.id == 20 && widget.texts.size() >= 2) {
+          for (const ScreenChoice& choice : screenChoices) widget.texts.push_back(choice.line);
+          if (widget.scrollFields.empty()) {
+            widget.scrollFields = sf;
+            widget.scrollImages = si;
+          }
+        }
+    }
+  }
 }
 
 bool FrontEnd::save() const {
@@ -514,8 +545,8 @@ bool FrontEnd::save() const {
   return writeSave(saveDir / saveFileName(playerName), s);
 }
 
-void FrontEnd::enterCity(int c) {
-  currentCity = c;
+void FrontEnd::enterCity(int worldCityIndex) {
+  currentCity = worldCityIndex;
   currentOutpost = -1;
   leaveCityRequested = false;
   if (player.capsule && inHomeCity()) {  // without a SARAC only the shipyard (also after loading a save)
@@ -806,7 +837,7 @@ void FrontEnd::draw(Framebuffer& fb) {
     if (cosTable_.empty()) {
       cosTable_.resize(0x401);
       if (!vfs_.readExe(0x5C7B04, cosTable_.data(), cosTable_.size() * 2))
-        for (int a = 0; a <= 0x400; ++a) cosTable_[size_t(a)] = int16_t(1024.0 * std::cos(a * 6.283185307179586 / 4096.0));
+        for (int a = 0; a <= 0x400; ++a) cosTable_[size_t(a)] = int16_t(1024.0 * std::cos(a * kTwoPi / 4096.0));
     }
     for (int i = 0; i < 4; ++i) {
       const int sel = i + 1;

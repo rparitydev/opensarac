@@ -40,12 +40,12 @@ struct CrashEnv {
 };
 
 // the lower bound of the damage (0: none proven); vmax / vrev: the highest speeds the server allows the class
-int objectCrashLower(const CrashReport& a, const CrashReport& b, const std::array<int, 6>& box, int vmax, int vrev,
-                     const CrashEnv& env, const CrashTolerance& tol);
+int objectCrashLower(const CrashReport& before, const CrashReport& after, const std::array<int, 6>& box, int vmax,
+                     int vrev, const CrashEnv& env, const CrashTolerance& tol);
 // lastGroundMs: the last ground damage known (reported or proven) - the client takes one at most every 1000 ms
 // (FUN_004bf700 cooldown), so none is proven within kGroundCooldownMs of it
 constexpr int kGroundCooldownMs = 1300;
-int groundCrashLower(const CrashReport& a, const CrashReport& b, const std::array<int, 6>& box, const CrashEnv& env,
-                     const CrashTolerance& tol, int64_t lastGroundMs);
+int groundCrashLower(const CrashReport& before, const CrashReport& after, const std::array<int, 6>& box,
+                     const CrashEnv& env, const CrashTolerance& tol, int64_t lastGroundMs);
 
 }  // namespace sarac::server

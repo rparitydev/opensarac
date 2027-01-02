@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include "core/math_constants.h"
 #include "core/terrain.h"
 #include "game/audio.h"
 
@@ -100,7 +101,7 @@ void SeaAmbient::updateBubbles(bool visualEffects, const Vec3& cam, uint32_t fra
   // tries of one frame (own safety net against a hang, never reached in practice)
   for (int tries = 0; bubbles.size() < 4 && tries < 10000; ++tries) {
     const int dist = range(3000, 6000), ang = range(0, 0x3FF);
-    const float a = float(ang) * 6.2831853f / 1024.0f;
+    const float a = float(ang) * kTwoPiF / 1024.0f;
     Vec3 p{cam.x + float(int(std::sin(a) * 1024.0f) * dist >> 10), 0,
            cam.z + float(int(std::cos(a) * 1024.0f) * dist >> 10)};  // FUN_0047b0e0 / FUN_0047b060
     // the map index is masked (+0x30 / +0x34) - the map wraps

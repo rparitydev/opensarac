@@ -200,57 +200,60 @@ enum class RejectReason : uint8_t { Version = 2, Database = 3, Full = 4, BadMess
 
 class Writer {
 public:
-  explicit Writer(MsgType t) { u16(static_cast<uint16_t>(t)); }
-  Writer& u8(uint8_t v) { buf_.push_back(v); return *this; }
-  Writer& u16(uint16_t v) { return le(v, 2); }
-  Writer& u32(uint32_t v) { return le(v, 4); }
-  Writer& u64(uint64_t v) { return le(v, 8); }
-  Writer& i32(int32_t v) { return u32(static_cast<uint32_t>(v)); }
-  Writer& i64(int64_t v) { return u64(static_cast<uint64_t>(v)); }
-  Writer& f32(float v) {
-    uint32_t u;
-    std::memcpy(&u, &v, 4);
-    return u32(u);
-  }
-  Writer& str(std::string_view s);  // throws std::length_error above 65535 bytes
-  Writer& blob(const std::vector<uint8_t>& b);
-  template <size_t N>
-  Writer& raw(const std::array<uint8_t, N>& a) {  // fixed size, no length
-    buf_.insert(buf_.end(), a.begin(), a.end());
-    return *this;
-  }
+ explicit Writer(MsgType msgType) { u16(static_cast<uint16_t>(msgType)); }
+ Writer& u8(uint8_t value) {
+   buf_.push_back(value);
+   return *this;
+ }
+ Writer& u16(uint16_t value) { return le(value, 2); }
+ Writer& u32(uint32_t value) { return le(value, 4); }
+ Writer& u64(uint64_t value) { return le(value, 8); }
+ Writer& i32(int32_t value) { return u32(static_cast<uint32_t>(value)); }
+ Writer& i64(int64_t value) { return u64(static_cast<uint64_t>(value)); }
+ Writer& f32(float value) {
+   uint32_t bits;
+   std::memcpy(&bits, &value, 4);
+   return u32(bits);
+ }
+ Writer& str(std::string_view text);  // throws std::length_error above 65535 bytes
+ Writer& blob(const std::vector<uint8_t>& bytes);
+ template <size_t N>
+ Writer& raw(const std::array<uint8_t, N>& bytes) {  // fixed size, no length
+   buf_.insert(buf_.end(), bytes.begin(), bytes.end());
+   return *this;
+ }
   const std::vector<uint8_t>& data() const { return buf_; }
 
 private:
-  Writer& le(uint64_t v, int n) {
-    for (int i = 0; i < n; ++i) buf_.push_back(static_cast<uint8_t>(v >> (8 * i)));
-    return *this;
-  }
+ Writer& le(uint64_t value, int byteCount) {
+   for (int i = 0; i < byteCount; ++i) buf_.push_back(static_cast<uint8_t>(value >> (8 * i)));
+   return *this;
+ }
   std::vector<uint8_t> buf_;
 };
 
 class Reader {
 public:
-  Reader(const uint8_t* p, size_t n) : p_(p), n_(n) { type_ = static_cast<MsgType>(u16()); }
-  explicit Reader(const std::vector<uint8_t>& v) : Reader(v.data(), v.size()) {}
-  MsgType type() const { return type_; }
-  uint8_t u8() { return static_cast<uint8_t>(le(1)); }
-  uint16_t u16() { return static_cast<uint16_t>(le(2)); }
-  uint32_t u32() { return static_cast<uint32_t>(le(4)); }
-  uint64_t u64() { return le(8); }
-  int32_t i32() { return static_cast<int32_t>(u32()); }
-  int64_t i64() { return static_cast<int64_t>(u64()); }
-  float f32() {
-    const uint32_t u = u32();
-    float v;
-    std::memcpy(&v, &u, 4);
-    return v;
-  }
+ Reader(const uint8_t* data, size_t size) : p_(data), n_(size) { type_ = static_cast<MsgType>(u16()); }
+ explicit Reader(const std::vector<uint8_t>& bytes) : Reader(bytes.data(), bytes.size()) {}
+ MsgType type() const { return type_; }
+ uint8_t u8() { return static_cast<uint8_t>(le(1)); }
+ uint16_t u16() { return static_cast<uint16_t>(le(2)); }
+ uint32_t u32() { return static_cast<uint32_t>(le(4)); }
+ uint64_t u64() { return le(8); }
+ int32_t i32() { return static_cast<int32_t>(u32()); }
+ int64_t i64() { return static_cast<int64_t>(u64()); }
+ float f32() {
+   const uint32_t bits = u32();
+   float value;
+   std::memcpy(&value, &bits, 4);
+   return value;
+ }
   std::string str(size_t maxLen = 1024);  // longer than maxLen -> fail
   std::vector<uint8_t> blob(size_t maxLen = 1 << 20);
   template <size_t N>
-  void raw(std::array<uint8_t, N>& a) {
-    for (uint8_t& b : a) b = u8();
+  void raw(std::array<uint8_t, N>& bytes) {
+    for (uint8_t& byte : bytes) byte = u8();
   }
   bool fail() const { return fail_; }
   bool atEnd() const { return pos_ == n_; }
@@ -258,11 +261,11 @@ public:
   bool complete() const { return !fail_ && atEnd(); }
 
 private:
-  uint64_t le(int n);
-  const uint8_t* p_;
-  size_t n_, pos_ = 0;
-  bool fail_ = false;
-  MsgType type_{};
+ uint64_t le(int byteCount);
+ const uint8_t* p_;
+ size_t n_, pos_ = 0;
+ bool fail_ = false;
+ MsgType type_{};
 };
 
 }  // namespace sarac::net

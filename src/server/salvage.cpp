@@ -7,35 +7,35 @@
 namespace sarac::server {
 
 bool SalvageRules::load(const std::string& dir, std::string* err) {
-  const std::filesystem::path p = std::filesystem::path(dir) / "salvage.cfg";
-  std::ifstream in(p);
+  const std::filesystem::path path = std::filesystem::path(dir) / "salvage.cfg";
+  std::ifstream in(path);
   if (!in) {
-    if (err) *err = "salvage rules missing: " + p.string();
+    if (err) *err = "salvage rules missing: " + path.string();
     return false;
   }
-  SalvageRules r;
+  SalvageRules rules;
   std::string line;
   while (std::getline(in, line)) {
-    if (const size_t c = line.find(';'); c != std::string::npos) line.resize(c);
+    if (const size_t comment = line.find(';'); comment != std::string::npos) line.resize(comment);
     std::istringstream ss(line);
     std::string key;
-    int v = 0;
-    if (!(ss >> key >> v)) continue;
-    if (key == "SalvageReach") r.salvageReach = v;
-    else if (key == "LostKept") r.lostKept = v;
-    else if (key == "LostSeconds") r.lostSeconds = v;
+    int value = 0;
+    if (!(ss >> key >> value)) continue;
+    if (key == "SalvageReach") rules.salvageReach = value;
+    else if (key == "LostKept") rules.lostKept = value;
+    else if (key == "LostSeconds") rules.lostSeconds = value;
     else if (key == "CarcassItems") {
-      r.carcassFirst = v;
-      if (!(ss >> r.carcassLast)) r.carcassLast = v;
-    } else if (key == "CarcassPerMinute") r.carcassPerMinute = v;
-    else if (key == "CombatRenewMs") r.combatRenewMs = v;
+      rules.carcassFirst = value;
+      if (!(ss >> rules.carcassLast)) rules.carcassLast = value;
+    } else if (key == "CarcassPerMinute") rules.carcassPerMinute = value;
+    else if (key == "CombatRenewMs") rules.combatRenewMs = value;
   }
-  if (r.salvageReach <= 0 || r.lostKept <= 0 || r.lostSeconds <= 0 || r.carcassPerMinute < 0 || r.combatRenewMs <= 0 ||
-      r.carcassLast < r.carcassFirst) {
-    if (err) *err = "salvage rules incomplete: " + p.string();
+  if (rules.salvageReach <= 0 || rules.lostKept <= 0 || rules.lostSeconds <= 0 || rules.carcassPerMinute < 0 ||
+      rules.combatRenewMs <= 0 || rules.carcassLast < rules.carcassFirst) {
+    if (err) *err = "salvage rules incomplete: " + path.string();
     return false;
   }
-  *this = r;
+  *this = rules;
   return true;
 }
 

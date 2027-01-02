@@ -1,4 +1,5 @@
 // World (game/world.h), lights, the camera display, the beam weapon, firing, warnings and targeting.
+#include "game/tick.h"
 #include "game/world.h"
 #include "game/world_internal.h"
 #include "game/blast_rules.h"
@@ -543,8 +544,8 @@ int World::updateWarning() {
 void World::engineBubbles(int& t, int& d, bool on, int speed, const Vec3& pos, const int side[3], const int up[3],
                           const int fwd[3], const std::array<std::array<int, 3>, 2>& pts, int zShift) {
   if (!on) { t = d = 0; return; }
-  t += 20;
-  d += speed * 20 / 1000;
+  t += kTickMs;
+  d += perTick(speed);
   if (d < debrisRng_.range(60, 100) && t < 200) return;
   for (const auto& p : pts) {
     const int z = p[2] - zShift;
@@ -552,9 +553,9 @@ void World::engineBubbles(int& t, int& d, bool on, int speed, const Vec3& pos, c
     Vec3 at;
     float* o[3] = {&at.x, &at.y, &at.z};
     for (int k = 0; k < 3; ++k) *o[k] = float(P[k] + ((fwd[k] * z + up[k] * p[1] + side[k] * p[0]) >> 10));
-    if (Effect* e = spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", at, 250, 100)) {
-      e->maxSpeed = 1000;
-      e->inc = (1000 * 20) / std::max(1, int(e->anim->frames.size()) * 250);
+    if (Effect* effect = spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", at, {.frameMs = 250, .sizeCm = 100})) {
+      effect->maxSpeed = 1000;
+      effect->inc = (1000 * 20) / std::max(1, int(effect->anim->frames.size()) * 250);
     }
   }
   t = d = 0;
@@ -625,7 +626,7 @@ int World::fireBurst(int bay) {
   bursts_.push_back(bu);
   if (!burstModel_) burstModel_ = model("object\\tools\\box\\box.ob");
   const size_t before = sprites_.list.size();
-  spawnEffect("OBJECT\\EXPL\\EXPL.BI", bu.pos, 400, 200);
+  spawnEffect("OBJECT\\EXPL\\EXPL.BI", bu.pos, {.frameMs = 400, .sizeCm = 200});
   if (sprites_.list.size() > before) {
     Effect& e = sprites_.list.back();
     const int frames = std::max(1, int(e.anim->frames.size()));
@@ -685,14 +686,14 @@ int World::fireEmitter() {
   }
   for (PoliceBoat& b : police_.boats())
     if (b.active && band(b.pos, int(policeRadius_)) > 0) {
-      hitPolice(b, band(b.pos, int(policeRadius_)), true, 5);
+      hitPolice(b, band(b.pos, int(policeRadius_)), true, DamageKind::SonicBlast);
       ++hits;
     }
   for (size_t i = 0; i < remote_.size(); ++i) {  // foreign SARACs: type 5 (SONICHIT at the owner)
     if (!remote_[i].fresh) continue;
     const Model* rm = remoteModel(remote_[i].shipClass);
     if (const int dmg = band(remote_[i].pos, rm ? rm->ob.radius : 500); dmg > 0) {
-      hitRemote(i, dmg, 5, 0, 0);
+      hitRemote(i, dmg, DamageKind::SonicBlast, 0, 0);
       ++hits;
     }
   }
@@ -726,26 +727,25 @@ int World::fireEmitter() {
   return hits;
 }
 
-void World::damageShip(int amount, int zone, int type) {
+void World::damageShip(int amount, int zone, DamageKind kind) {
   if (!ship_ || invulnerable_) return;  // FUN_004bf7b0: DAT_00639764 (cheat word wryipxvn) - nothing at all
   // FUN_004bf7b0 (Player vtable +0x48): sound at the player before the damage - type 5 SONICHIT (0x14), 0x10 HIT,
   // 0 none, others HIT with the channel volume v = 0x310 (no amount), 6 * amount + 0x34C below 30, else 0x400
   // (FUN_00495750: +0x24 = 10000 (v - 1024) / 1024 mB)
-  if (type == 5) playOwn(Sfx::SonicHit, 0.8f);
-  else if (type == 0x10) playOwn(Sfx::Hit, 0.8f);
-  else if (type != 0) {
+  if (kind == DamageKind::SonicBlast) playOwn(Sfx::SonicHit, 0.8f);
+  else if (kind == DamageKind::EnergyDrain) playOwn(Sfx::Hit, 0.8f);
+  else if (kind != DamageKind::Silent) {
     playOwn(Sfx::Hit, 0.8f * float(std::pow(10.0, channelMb(damageSoundVolume(amount)) / 2000.0)));
   }
   // FUN_004bf7b0 before the damage: case 0x10 FUN_004168b0(5), else 4, .., 1 (the first the energy allows); case 0x13
   // (shock torpedo) FUN_004168b0(amount), else amount - 1, .., 1 - Cargo_DecreasePower takes nothing when the
   // storages hold less than asked
-  if (type == 0x10 || type == 0x13)
-    for (int n = type == 0x10 ? 5 : amount; n > 0 && !ship_->usePower(n); --n) {
-    }
-  lastDamageType_ = type;  // FUN_004bf7b0 hands it to Net_SendDestroyed when this call destroys the SARAC
+  if (kind == DamageKind::EnergyDrain || kind == DamageKind::ShockTorpedo)
+    for (int n = kind == DamageKind::EnergyDrain ? 5 : amount; n > 0 && !ship_->usePower(n); --n) {}
+  lastDamageType_ = kind;  // FUN_004bf7b0 hands it to Net_SendDestroyed when this call destroys the SARAC
   // the damage itself: shared with the server's damage book (inv::applyDamage); ship_ is the player's ship
-  if (player_ && ship_ == &player_->ship) inv::applyDamage(*player_, catalog_, amount, zone, type);
-  else ship_->takeDamage(amount, zone, type, nullptr);
+  if (player_ && ship_ == &player_->ship) inv::applyDamage(*player_, catalog_, amount, zone, kind);
+  else ship_->takeDamage(amount, zone, kind, nullptr);
   // FUN_004bf7b0: with an amount and the option, FUN_0048e030(0x100 up to 50 / 0x200 above, direction of the face)
   if (amount != 0 && ffOption_) ffCmd(amount <= 0x32 ? 0x100 : 0x200, 1, joy::ffHitDirection(zone));
 }

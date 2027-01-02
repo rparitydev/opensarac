@@ -17,7 +17,7 @@
 namespace sarac::server {
 
 // a reported state as a collision body, positions relative to ref (wrapping world, x / z)
-RamBody bodyOf(const net::SubState& s, const ShipInfo& si, const int32_t ref[3]);
+RamBody bodyOf(const net::SubState& state, const ShipInfo& si, const int32_t ref[3]);
 
 // FUN_004b66a0 for the rammer's report against the victim's: impact from both reported speeds (|vel|) and forward rows,
 // the victim's face (NetSub_HitFace) and the damage FUN_004bf6b0(impact + slack, face). contact = the centres are near
@@ -41,7 +41,7 @@ RamVerdict ramVerdict(const net::SubState& rammer, const ShipInfo& ri, const net
                       int64_t atNet = 0, const RamTolerance& tol = {}, const std::vector<RamTrace>* ha = nullptr,
                       const std::vector<RamTrace>* hb = nullptr);
 // a report moved on with its reported velocity to atNet (at most capMs, never backwards)
-net::SubState advanced(const net::SubState& s, int64_t atNet, int capMs);
+net::SubState advanced(const net::SubState& state, int64_t atNet, int capMs);
 
 // World::sensorValues: silent running gives the least noise (NoisePercent * 25 / 100), full speed with the relief sonar
 // and accelerating ducts the most ((thrust 100 + 25) * 1.2 = 150 -> NoisePercent * 150 / 100)
@@ -50,30 +50,30 @@ std::pair<int, int> noiseBounds(const ShipInfo& si);
 // Player_DockToPlayer FUN_004c0330 seen from the server: the asking one (a) and the asked one (b) have their docking
 // device out and touch, and the pose for b is the nose-to-nose pose from a's report (ram_sim.h dockPose) within the tolerance
 // (A288: config DockContactSlackCm / DockPosSlackCm)
-bool dockPlausible(const net::SubState& a, const ShipInfo& ai, const net::SubState& b, const ShipInfo& bi,
-                   const net::DockRequest& r, int contactSlackCm = 500, int posSlackCm = 1000);
+bool dockPlausible(const net::SubState& subA, const ShipInfo& ai, const net::SubState& subB, const ShipInfo& bi,
+                   const net::DockRequest& request, int contactSlackCm = 500, int posSlackCm = 1000);
 
 // Winch tow seen from the server, the client's rules on the last accepted reports:
 // FUN_004c3190 for the tower (before 0xA7): standing still (speed = |vel| 0, throttle 0), not in the
 // capsule, a kingpin out (state entry 0xFF)
-bool towerReady(const net::SubState& a);
+bool towerReady(const net::SubState& state);
 // the asked one (proxy vtable FUN_00528cb0 = player FUN_004c30f0 on its side): standing still, throttle 0, not
 // in the capsule, docking device in
-bool towable(const net::SubState& b);
+bool towable(const net::SubState& state);
 // the kingpin reaches 3000 from the tower and sits on the target: |b - a| <= 3000 + b's radius + slack (A223)
-bool towReach(const net::SubState& a, const net::SubState& b, const ShipInfo& bi);
+bool towReach(const net::SubState& tower, const net::SubState& towed, const ShipInfo& bi);
 // a towed SARAC stays within the cable's reach of its tower (pulled up from there, then 400 below it)
-bool towHolds(const net::SubState& a, const net::SubState& b, const ShipInfo& bi);
+bool towHolds(const net::SubState& tower, const net::SubState& towed, const ShipInfo& bi);
 
 // A283: the referee of animal collisions. The attacked station at time t (its report extrapolated with its
 // speed, at most kChaseExtrapolateMs) relative to ref (x / z around ref, y absolute)
 constexpr int64_t kChaseExtrapolateMs = 500;
-void chaseTarget(const net::SubState& st, const int32_t ref[3], int64_t t, int out[3]);
+void chaseTarget(const net::SubState& st, const int32_t ref[3], int64_t atNet, int out[3]);
 // a certain contact: the client collides when one of its test points (FUN_0054a240, chase::subPoints) is in the animal
 // (World::insideAnimal); the chase aims at the centre, so the referee waits for the extrapolated centre (test point 9)
 // this deep (margin) inside the animal's box (relative to ref) - the corners of long animals (60 m) swing too much with
 // the small difference of both chases. face (optional) = chase::hitFace
-bool chaseInAnimal(const net::SubState& st, const ShipInfo& si, const int32_t ref[3], int64_t t, const int apos[3],
+bool chaseInAnimal(const net::SubState& st, const ShipInfo& si, const int32_t ref[3], int64_t atNet, const int apos[3],
                    const int adir[3], const ObModel& ob, int margin, int* face = nullptr);
 
 }  // namespace sarac::server

@@ -44,49 +44,50 @@ void World::initRadio() {
 // prize, transports of cities at war - wars only in the combat modes) and the start mission {Passage, item 40, 25000 kg}
 // (FUN_0047f1d0, A08); attacks and structure missions come from the server (Phase F), the Japanese argument order is
 // not swapped
-void World::outpostLaunch(int oi, int place, int city, bool own, bool refused, const Vec3& pos,
+void World::outpostLaunch(int outpost, int platform, int city, bool own, bool refused, const Vec3& pos,
                           const std::array<int, 3>& dir) {
-  if (oi < 0 || oi >= int(outposts_.size()) || place < 0 || place >= int(outposts_[size_t(oi)].platforms.size())) return;
+  if (outpost < 0 || outpost >= int(outposts_.size()) || platform < 0 || platform >= int(outposts_[size_t(outpost)].platforms.size())) return;
   if (own) {
-    const bool mine = outpostLinks_.pending.outpost == oi && outpostLinks_.pending.platform == place;
+    const bool mine = outpostLinks_.pending.outpost == outpost && outpostLinks_.pending.platform == platform;
     outpostLinks_.pending = {};
     if (!mine || refused) return;  // 0x43 FUN_004a5dc0: +0xBC = 0, the device stays
     // FUN_005120e0 with the active CITY_n_CONTROL_BOX: still in the weapon bay?
     const int bay = player_ ? weapons::weaponBay(*player_, player_->activeWeapon) : -1;
     const CatalogItem* it = bay >= 0 ? catalog_.find(player_->cargo[size_t(bay)]) : nullptr;
     if (!it || it->keyword != "CITY_" + std::to_string(city) + "_CONTROL_BOX") return;
-    (void)launchControlBox(oi, place, city);
+    (void)launchControlBox(outpost, platform, city);
     return;
   }
   if (refused) return;
   BoxFlight bf;  // FUN_0051d520 copy at the launcher's start point with his heading
   bf.pos = pos;
   bf.dir = dir;
-  bf.outpost = oi;
-  bf.place = place;
+  bf.outpost = outpost;
+  bf.place = platform;
   bf.city = city;
   bf.copy = true;
   if (!flights_.boxModel) flights_.boxModel = model("object\\remote\\contbox\\box.ob");
   flights_.boxes.push_back(bf);
 }
 
-void World::applyOutpostBox(int oi, int place, int city, int damage, int playerCity, int rank, const std::string& name) {
-  if (oi < 0 || oi >= int(outposts_.size()) || place < 0 || place >= int(outposts_[size_t(oi)].platforms.size())) return;
-  OutpostPart& p = outposts_[size_t(oi)].platforms[size_t(place)];
+void World::applyOutpostBox(int outpost, int platform, int city, int damage, int playerCity, int rank, const std::string& name) {
+  if (outpost < 0 || outpost >= int(outposts_.size()) || platform < 0 || platform >= int(outposts_[size_t(outpost)].platforms.size())) return;
+  OutpostPart& p = outposts_[size_t(outpost)].platforms[size_t(platform)];
   p.box = city;  // FUN_0051bc50
   p.boxDamage = damage;
   p.ownerCity = playerCity;  // FUN_0051be60
   p.ownerRank = rank;
   p.ownerName = name;
-  const std::string msg = controlBoxPlaced(oi);  // FUN_0051cbb0 + "%s %s" .. 239 with an owner
+  const std::string msg = controlBoxPlaced(outpost);  // FUN_0051cbb0 + "%s %s" .. 239 with an owner
   if (!msg.empty()) { msg_.text = msg; msg_.nextMs = 5000; }
 }
 
-bool World::applyOutpostDamage(int oi, int place, int damage, bool destroyed) {
-  if (oi < 0 || oi >= int(outposts_.size()) || place < 0 || place >= int(outposts_[size_t(oi)].platforms.size()))
+bool World::applyOutpostDamage(int outpost, int platform, int damage, bool destroyed) {
+  if (outpost < 0 || outpost >= int(outposts_.size()) || platform < 0 ||
+      platform >= int(outposts_[size_t(outpost)].platforms.size()))
     return false;
-  Outpost& o = outposts_[size_t(oi)];
-  OutpostPart& p = o.platforms[size_t(place)];
+  Outpost& o = outposts_[size_t(outpost)];
+  OutpostPart& p = o.platforms[size_t(platform)];
   if (!destroyed) {  // FUN_0051cc80
     p.boxDamage = damage;
     return false;
@@ -96,7 +97,7 @@ bool World::applyOutpostDamage(int oi, int place, int damage, bool destroyed) {
   p.boxDamage = 0;
   p.ownerCity = p.ownerRank = 0;
   p.ownerName.clear();
-  refreshOutpost(oi);
+  refreshOutpost(outpost);
   if (ownerBefore != 0) {  // "%s %s" + kind + 255 "ist deaktiviert"
     const int kindText = o.kind == Outpost::SupplyShop ? 47 : o.kind == Outpost::Repair ? 282 : 283;
     msg_.text = cityNameBySel(ownerBefore) + " " + catalog_.text(281) + " " + catalog_.text(kindText) + " " +
@@ -106,10 +107,10 @@ bool World::applyOutpostDamage(int oi, int place, int damage, bool destroyed) {
   return true;
 }
 
-void World::applyOutpostInfo(int oi, int home, const std::vector<std::array<int, 4>>& boxes,
+void World::applyOutpostInfo(int outpost, int home, const std::vector<std::array<int, 4>>& boxes,
                              const std::vector<std::string>& names) {
-  if (oi < 0 || oi >= int(outposts_.size())) return;
-  Outpost& o = outposts_[size_t(oi)];
+  if (outpost < 0 || outpost >= int(outposts_.size())) return;
+  Outpost& o = outposts_[size_t(outpost)];
   for (size_t k = 0; k < o.platforms.size() && k < boxes.size(); ++k) {
     OutpostPart& p = o.platforms[k];
     p.box = boxes[k][0];
@@ -119,12 +120,12 @@ void World::applyOutpostInfo(int oi, int home, const std::vector<std::array<int,
     p.ownerName = k < names.size() ? names[k] : std::string();
   }
   o.home = home;  // +0xC from byte 5
-  refreshOutpost(oi);
+  refreshOutpost(outpost);
 }
 
-void World::outpostMission(int oi, int city, bool start) {
-  if (oi < 0 || oi >= int(outposts_.size())) return;
-  Outpost& o = outposts_[size_t(oi)];
+void World::outpostMission(int outpost, int city, bool start) {
+  if (outpost < 0 || outpost >= int(outposts_.size())) return;
+  Outpost& o = outposts_[size_t(outpost)];
   if (start) {  // FUN_004a7b10: the home city's -> +0x64, else +0x68
     if (o.home != 0 && o.home == city) o.recapture = city;
     else o.conquest = city;
@@ -136,16 +137,16 @@ void World::outpostMission(int oi, int city, bool start) {
   radio_.refreshNews();  // FUN_0041f9f0
 }
 
-void World::outpostAlarm(int oi) {
-  if (oi < 0 || oi >= int(outposts_.size())) return;
-  outposts_[size_t(oi)].attackedMs = int64_t(clockMs_);
+void World::outpostAlarm(int outpost) {
+  if (outpost < 0 || outpost >= int(outposts_.size())) return;
+  outposts_[size_t(outpost)].attackedMs = int64_t(clockMs_);
   radio_.refreshNews();
 }
 
-void World::outpostPlayer(int oi, int place, int city, int rank) {
-  if (oi < 0 || oi >= int(outposts_.size()) || place < 0 || place >= int(outposts_[size_t(oi)].platforms.size())) return;
-  outposts_[size_t(oi)].platforms[size_t(place)].ownerCity = city;
-  outposts_[size_t(oi)].platforms[size_t(place)].ownerRank = rank;
+void World::outpostPlayer(int outpost, int platform, int city, int rank) {
+  if (outpost < 0 || outpost >= int(outposts_.size()) || platform < 0 || platform >= int(outposts_[size_t(outpost)].platforms.size())) return;
+  outposts_[size_t(outpost)].platforms[size_t(platform)].ownerCity = city;
+  outposts_[size_t(outpost)].platforms[size_t(platform)].ownerRank = rank;
 }
 
 Radio::News World::cityNewsFor(int city) const {

@@ -16,16 +16,17 @@ namespace sarac::server {
 
 class AccountStore {
 public:
-  explicit AccountStore(db::Connection& c) : c_(c) {}
-  std::optional<net::auth::Verifier> find(const std::string& name);
-  void create(const std::string& name, const net::auth::Verifier& v, int64_t wallSeconds);  // throws if it exists
-  bool update(const std::string& name, const net::auth::Verifier& v);  // A310: a new password; false: no such account
-  bool remove(const std::string& name);  // the next login with the name sets a new password (device keys go too)
-  // A313: the device keys of a name; add: false when it is already there
-  std::vector<net::auth::PublicKey> keys(const std::string& name);
-  bool addKey(const std::string& name, const net::auth::PublicKey& k, int64_t wallSeconds);
-  int removeKeys(const std::string& name);
-  int removeOrphans();                   // accounts whose player records are all gone
+ explicit AccountStore(db::Connection& conn) : c_(conn) {}
+ std::optional<net::auth::Verifier> find(const std::string& name);
+ void create(const std::string& name, const net::auth::Verifier& verifier, int64_t wallSeconds);  // throws if it exists
+ bool update(const std::string& name,
+             const net::auth::Verifier& verifier);  // A310: a new password; false: no such account
+ bool remove(const std::string& name);  // the next login with the name sets a new password (device keys go too)
+ // A313: the device keys of a name; add: false when it is already there
+ std::vector<net::auth::PublicKey> keys(const std::string& name);
+ bool addKey(const std::string& name, const net::auth::PublicKey& key, int64_t wallSeconds);
+ int removeKeys(const std::string& name);
+ int removeOrphans();  // accounts whose player records are all gone
 
 private:
   db::Connection& c_;

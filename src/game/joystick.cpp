@@ -129,10 +129,11 @@ int ffHitDirection(int face) {
   }
 }
 
-bool calibAbortKey(int k) {
+bool calibAbortKey(int sdlKeycode) {
   constexpr int kMask = 0x40000000;  // SDLK_SCANCODE_MASK
-  if (!(k & kMask)) return k > 0;    // a character (WM_CHAR, type 2): letters, digits, Space, Return, Esc, Tab, ...
-  const int sc = k & ~kMask;
+  // a character (WM_CHAR, type 2): letters, digits, Space, Return, Esc, Tab, ...
+  if (!(sdlKeycode & kMask)) return sdlKeycode > 0;
+  const int sc = sdlKeycode & ~kMask;
   if (sc >= 58 && sc <= 69) return true;   // F1..F12 (scancode table 0x5B2F10: 0x3B..0x44, 0x57, 0x58)
   if (sc >= 73 && sc <= 82) return true;   // Insert, Home, PageUp, (Delete), End, PageDown, arrows
   if (sc >= 84 && sc <= 99) return true;   // keypad: a character with Num Lock, else a navigation code (keypad 5)

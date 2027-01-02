@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "game/city_standing.h"
+
 namespace sarac {
 class Vfs;
 struct Catalog;
@@ -66,15 +68,15 @@ bool toggleFastLevelDelays();
 // (2 / 3) -> +0x5C, free -> -1. FUN_004c3ce0: -1 -> none; 0 -> 0xD; home 1..4: home = ownerCity -> 0xE (penalty),
 // at war with it (FUN_004c3760 -> FUN_00422540) or expelled from it (FUN_004bfcb0) -> 0xC, else 0xD; pirates (> 4)
 // -> 0xC; homeless -> expelled from it 0xC, else 0xD. Returns the event or -1.
-inline int refineryBoxPoints(int ownerCity, int home, bool war, bool banned) {
+inline int refineryBoxPoints(int ownerCity, int home, const CityStanding& standing) {
   if (ownerCity < 0) return -1;
   if (ownerCity == 0) return 0xD;
   if (home >= 1 && home <= 4) {
     if (home == ownerCity) return 0xE;
-    return war || banned ? 0xC : 0xD;
+    return standing.atWar || standing.banned ? 0xC : 0xD;
   }
   if (home > 4) return 0xC;
-  return banned ? 0xC : 0xD;
+  return standing.banned ? 0xC : 0xD;
 }
 // FUN_004a6ab0 after the points: a city's refinery (+0x54 = 3) of the own home, or another player's refinery (2)
 // whose city is the own home 1..4 -> expelled from the home (FUN_004bfd10)

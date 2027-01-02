@@ -96,8 +96,8 @@ uint32_t argb(uint16_t v, uint32_t a) {
 }
 }  // namespace
 
-void overlay(const uint16_t* fb, const uint16_t* base, uint32_t* out) {
-  for (size_t i = 0; i < size_t(kW) * kH; ++i) out[i] = argb(fb[i], fb[i] != base[i] ? 0xFF : 0);
+void overlay(const uint16_t* fb, const uint16_t* base, uint32_t* argbPixels) {
+  for (size_t i = 0; i < size_t(kW) * kH; ++i) argbPixels[i] = argb(fb[i], fb[i] != base[i] ? 0xFF : 0);
 }
 
 std::vector<uint16_t> compose(const uint16_t* scene, int W, int H, const uint16_t* fb, const uint16_t* base) {

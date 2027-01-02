@@ -18,6 +18,7 @@
 #include "core/sprite.h"
 #include "game/sensor_rules.h"
 #include "game/private_chat.h"
+#include "game/tick.h"
 #include "game/trade.h"
 #include "game/radio.h"
 #include "game/hud.h"
@@ -75,37 +76,9 @@ class Vfs;
 inline double g_worldClockStart = -1;
 
 class World {
+ friend class TestWorld;  // the test hooks (tests/selftest/test_world.h)
  public:
-  void debugGateNormals(int& count, int& flips) const { count = gateCount_; flips = gateFlips_; }
-  int debugDocksWithoutGate() const {  // docking points without their k-th StoreFacet (fallback in dockState)
-    int n = 0;
-    for (const Instance& in : instances_)
-      if (in.hasDock && in.docks.size() > in.gates.size()) n += int(in.docks.size() - in.gates.size());
-    return n;
-  }
-  struct DebugGate { int inst, gate, city; Vec3 centre, normal; };
-  std::vector<DebugGate> debugCityGates() const {  // every gate of every city building (not the outposts)
-    std::vector<DebugGate> v;
-    for (size_t i = 0; i < instances_.size(); ++i)
-      if (instances_[i].outpost < 0)
-        for (size_t g = 0; g < instances_[i].gates.size(); ++g)
-          v.push_back({int(i), int(g), instances_[i].city, instances_[i].gates[g].centre, instances_[i].gates[g].normal});
-    return v;
-  }
-  bool debugInsideModelBox(const Vec3& p, int city) const {  // the model box alone (without the tag 0x88 list)
-    for (const Instance& in : instances_) {
-      if (in.city != city || !in.model) continue;
-      const ObModel& b = in.model->ob;
-      const Vec3 l = in.toLocal(Vec3{p.x - in.pos.x, p.y - in.pos.y, p.z - in.pos.z});
-      if (l.x >= b.minX && l.x <= b.maxX && l.y >= b.minY && l.y <= b.maxY && l.z >= b.minZ && l.z <= b.maxZ) return true;
-    }
-    return false;
-  }
-  const Image* debugTexture(const std::string& dir, const std::string& name) { return texture(dir, name); }
-  const Image* debugGroundTexture(size_t i) const { return i < textures_.size() ? textures_[i].get() : nullptr; }
-  int debugDockGate() const { return dock_.gate; }
   void debugSetBackfaceCulling(bool on) { cullBackfaces_ = on; }
-  int debugDockInst() const { return dock_.inst; }
  public:
   // Tractor beam point (FUN_00536850): follows the mouse in the cabin views (DAT_00634450 2 / 4): lateral
   // u = (mx * 4000 + W/2) / (W - 1) - 2000, forward f = ((H - my - 1) * 6000 + H/2) / (H - 1) + 1500 (cm, heading
@@ -124,12 +97,6 @@ class World {
   bool flyerPos(Vec3& p) const { if (beam_.flyer.on) p = beam_.flyer.pos; return beam_.flyer.on; }
   // FUN_00492070 SetMousePosition requested by the beam (FUN_00536700); the platform layer warps the cursor
   bool takeMouseWarp(int& x, int& y) { if (!mouseWarp_) return false; mouseWarp_ = false; x = mouseX_; y = mouseY_; return true; }
-  // tests: SARAC 40 m before the target (heading +z, 3 m above the ground), cabin view, beam aimed at it
-  bool debugAimBeam(const Vec3& t) {
-    setPose(worldToCellX(t.x), worldToCellZ(t.z - 4000), 300, 0, 0);
-    view_ = View::Cockpit;
-    return aimBeamAt(t);
-  }
  public:
   // GRAPHIC.DLG (FUN_004ce070): 4 Bodentexturen DAT_0060f28e (off: one colour per ground texture, FUN_00546c30 case 2),
   // 6 Objekttexturen DAT_0060f292 (off: only bitmap facets of plain-colour decoration objects drawn flat, FUN_00446d70), 10 Visuelle Effekte DAT_0060f29a ->
@@ -149,9 +116,10 @@ class World {
   const Graphics& graphics() const { return gfx_; }
   static void viewRect(int screenSize, int& x, int& y, int& w, int& h);  // FUN_004712c0 + n x FUN_00471320
   // the cells of the terrain walk FUN_00544ca0 -> FUN_00544f80 in visiting order (A140): view square DAT_00643f08
-  // around the camera (cam x / z, forward row fx / fy / fz at scale 1024, half side range = DAT_00620378 *
+  // around the camera (cam x / z, forward row fwdX / fwdY / fwdZ at scale 1024, half side range = DAT_00620378 *
   // DAT_006202b0), row extents by FUN_00538b00, rows and row parts as the original; cells as (x >> shift, z >> shift)
-  static std::vector<std::array<int, 2>> terrainScan(int camX, int camZ, int fx, int fy, int fz, int range, int shift);
+  static std::vector<std::array<int, 2>> terrainScan(int camX, int camZ, int fwdX, int fwdY, int fwdZ, int range,
+                                                     int shift);
   // FUN_00548290: the rectangle DAT_006494b8 < x < DAT_006494b0, DAT_006494bc < z < DAT_006494b4 (bounding box of
   // the camera and the four far corners of the view at depth range, world positions from the caller, each pulled to
   // y = 0 by FUN_00548220); map size in world units; returns {minX, minZ, maxX, maxZ}
@@ -204,23 +172,8 @@ class World {
   // one correction after a 20 ms step (FUN_00526660 -> FUN_00527050 or the ceiling); the RemoteSubs corrector
   Vec3 remoteGroundStep(int shipClass, float yaw, float pitch, float roll, Vec3 pos);
   static constexpr int kRemoteCeiling = 29500;
-  // tests: the sonar copies (SONOPRO, proxy +0x280) of a foreign SARAC: 3 x (x, z) offsets, null without the bit
-  const std::array<int, 6>* debugCopyGhosts(uint16_t station) const {
-    auto it = copyGhosts_.find(station);
-    return it == copyGhosts_.end() ? nullptr : &it->second;
-  }
-  bool debugForeignDamperNear() const { return foreignDamperNear(); }
-  // tests: the radius of a station's net copy (FUN_0052ad30, -1 = no copy) and n copy ticks of 20 ms
-  int debugNetCopyRadius(uint16_t station) const;
-  void debugTickWeaponCopies(int n) { for (int i = 0; i < n; ++i) updateWeaponCopies(); }
-  // tests: n steps of FUN_0051eb30 for a proxy starting at its pose; a = the angle fields afterwards
-  static bool debugTowFollow(Vec3& pos, float& yaw, float& pitch, float& roll, int a[3], const Vec3& tpos, float tyaw,
-                             float tpitch, float troll, int ms, int steps);
-  size_t debugRemoteVoices() const { return remoteVoices_.size(); }
   const std::vector<RemoteSubs::View>& remoteSubs() const { return remote_; }
   int remoteOnSonar() const { return sonar_.remotes; }
-  void debugRenderSonar() { renderSonar(); }
-  uint16_t debugRemoteSonarColour(const RemoteSubs::View& v) const { return remoteSonarColour(v); }  // tests: foreign SARACs drawn on the last sonar picture
   RemoteReport ownReport() const;  // with the stepInfo entries of the own moving weapons
   int remoteDrawn() const { return remoteDrawn_; }
   using RemoteWeapons = sarac::RemoteWeapons;
@@ -270,11 +223,6 @@ class World {
   // 0x4b7050..0x4b706f) since the last call - the caller adds them to the proxy's state (RemoteSubs::lift)
   struct ProxyLift { uint16_t station = 0; int dy = 0; };
   std::vector<ProxyLift> takeProxyLifts() { std::vector<ProxyLift> v; v.swap(proxyLifts_); return v; }
-  // tests: the extending kingpin touches the foreign SARAC idx (FUN_0054a240 -> DAT_00649d38 of type 0x4E22)
-  void debugKingpinHit(size_t idx) { kingpinTowHit(idx); }
-  void debugSetCooldown(int ms) { tow_.cooldownMs = ms; }
-  // tests: the collision branch against a foreign SARAC (index into remoteSubs) as if the test point touched it
-  void debugRam(size_t idx, int point) { ramContacts_.push_back(ramContact(int(idx), point)); processRams(); }
   // the copies of a station missing from r fly on (the original keeps a proxy and its copies until 0x01; FUN_004a28a0
   // removes none) until their 0x0F, ownerLeft or kCopyLostMs; its kingpin copy goes (A215)
   void syncRemoteWeapons(const std::vector<RemoteWeapons>& r) { weaponCopies_.sync(r); }
@@ -284,7 +232,7 @@ class World {
   // off the sea / offline: every copy removed without an explosion
   void clearRemoteWeapons() { weaponCopies_.clear(); }
   // original 0x0F received (FUN_004a3290): the copy explodes at pos
-  void remoteWeaponEnded(uint16_t station, uint8_t type, uint8_t id, const Vec3& pos) {
+  void remoteWeaponEnded(uint16_t station, WeaponType type, uint8_t id, const Vec3& pos) {
     weaponCopies_.ended(station, type, id, pos);
   }
   // own weapons that ended since the last call (original 0x0F from the projectile destructor FUN_00523190)
@@ -301,12 +249,18 @@ class World {
   int harpoonEnds() const { return harpoonEnds_; }  // tests: own unguided harpoons ended (FUN_005231f0)
   static constexpr double kCopyLostMs = WeaponCopies::kLostMs;               // A215 (game/weapon_copies.h)
   static constexpr int kPackageCopyMaxSpeed = WeaponCopies::kPackageMaxSpeed;
-  static uint8_t launcherNetType(int ammoType) { return WeaponCopies::launcherNetType(ammoType); }
+  static WeaponType launcherNetType(int ammoType) { return WeaponCopies::launcherNetType(ammoType); }
   // 0xAE: a guided torpedo of the own SARAC locked on a foreign SARAC (target code kSaracTarget + station)
   // goes to the server (LauncherShot), which passes it on; launcherShotFrom marks the copy of the shooter's torpedo
-  struct LauncherShotOut { uint16_t target = 0; uint8_t type = 1, id = 0; bool stealth = false; Vec3 pos, dir; };
+  struct LauncherShotOut {
+    uint16_t target = 0;
+    WeaponType type = WeaponType::LightTorpedo;
+    uint8_t id = 0;
+    bool stealth = false;
+    Vec3 pos, dir;
+  };
   std::vector<LauncherShotOut> takeLauncherShots() { std::vector<LauncherShotOut> v; v.swap(launcherOut_); return v; }
-  void launcherShotFrom(uint16_t station, uint8_t type, uint8_t id, bool atMe, bool stealth) {
+  void launcherShotFrom(uint16_t station, WeaponType type, uint8_t id, bool atMe, bool stealth) {
     weaponCopies_.launcherShotFrom(station, type, id, atMe, stealth);
   }
   // A267, original 0x18 +1 / 0x19: an object another player lost lies at pos (kind 0: falls from there
@@ -338,11 +292,15 @@ class World {
   const std::map<uint32_t, ServerMine>& serverMines() const { return serverMines_; }  // tests: foreign submarines drawn in the last frame
   // Damage the own weapons dealt to foreign submarines (original NetSub_TakeDamage FUN_00526350 -> Net_QueueDamage:
   // only while the target's last report is younger than 4000 ms); the front end sends them, the owner applies them.
-  struct RemoteHit { uint16_t station = 0; int kind = 10, origin = 0, zone = 0, amount = 0; };
+  struct RemoteHit {
+    uint16_t station = 0;
+    DamageKind kind = DamageKind::Collision;
+    int origin = 0, zone = 0, amount = 0;
+  };
   std::vector<RemoteHit> takeRemoteHits() { std::vector<RemoteHit> h; h.swap(remoteHits_); return h; }
   // Damage from another player (original Net_RecvDamage -> own damage function): applied like any hit, message
   // "<name> hat Dich getroffen" (text 39); remembered as the shooter if it destroys the SARAC.
-  void applyRemoteHit(uint16_t from, const std::string& name, int kind, int zone, int amount);
+  void applyRemoteHit(uint16_t from, const std::string& name, DamageKind kind, int zone, int amount);
   // A281: the server's kill notice of the own SARAC while it still sails (the server's damage book found it
   // destroyed): the capsule starts without an own Destroyed report (the server booked it already)
   void serverDestroyed();
@@ -350,7 +308,7 @@ class World {
   bool takeDestroyedReport(uint16_t& shooter);
   // ... with the damage type of the destroying hit (FUN_004bf7b0 EDX: 10 collision, 1 torpedo, 4 lying mine, 0x80 depth
   // charge, 0xB oxygen, 0xC animal, 6 depth, 0x11 torpedo of a non-player) for Net_SendDestroyed
-  bool takeDestroyedReport(uint16_t& shooter, int& damageType);
+  bool takeDestroyedReport(uint16_t& shooter, DamageKind& damageKind);
   void showNetMessage(const std::string& m) { msg_.text = m; msg_.nextMs = 3000; }
   // Combat games (DAT_0063971c & 0x80, docs/gameplay/24_multiplayer.md): arena rectangle in world cm (FUN_00422460, from the
   // server FUN_004a8110). No animals (FUN_00532f40), no police (FUN_00491880), no life support (Player_Tick uses
@@ -372,10 +330,6 @@ class World {
   void applyWarFlags(const std::array<std::array<uint8_t, 6>, 6>& w, bool announce);
   Radio::News cityNewsFor(int city) const;  // Radio_FillNews FUN_0041f8a0 sources (game/city_news.h)
   std::string text(int id) const;
-  // tests: a torpedo of the player at `from` towards `dir`
-  // netType: the type number +0x20C (3 = the unguided harpoon, FUN_005231f0)
-  void debugFireTorpedo(const Vec3& from, const Vec3& dir, int damage, uint8_t netType = 1);
-  int debugRemoteHitBy(const Vec3& p) const { return remoteHitBy(p, 0); }  // tests: proxy containing p, -1
   // a torpedo tower of refinery `refinery` (place index) fires at the own SARAC (0x5F -> FUN_004a7340 ->
   // TorpedoPlatform_Aim FUN_00515cb0 -> FUN_00515a70; A261: decided by the server, no turning of the tower):
   // torpedo.ob from the platform + (0xF5 + 1000) / 1024 towards the SARAC, 158 cm up; damage 30 (+15 with level 5),
@@ -388,7 +342,11 @@ class World {
   int torpedoProbe(const torpedo_sim::Flight& t, Vec3 pts[10], bool objectAt[10], bool& ground);
   // environment damage the client dealt itself, for the server's damage book (EnvHit): source 1 = tower
   // (ref = refinery)
-  struct EnvHit { int source = 0, ref = 0, kind = 0, zone = 0, amount = 0; };
+  struct EnvHit {
+    int source = 0, ref = 0;
+    DamageKind kind = DamageKind::Silent;
+    int zone = 0, amount = 0;
+  };
   std::vector<EnvHit> takeEnvHits() { return std::exchange(envHits_, {}); }
   // Net_SendDestroyed FUN_004ab7e0 case 0x11: destroyed by a tower torpedo of another player's refinery -> 0x8D
   bool takeTowerKill(int& refinery);
@@ -565,9 +523,6 @@ class World {
   // FUN_0043f510: fills the elements of CABIN\ONSCREEN.GX$ (index = line order) with the current values;
   // timeMs = wall clock for the "Zeit" field (local time in the original, _SYSTEMTIME)
   void fillOnScreen(std::vector<HudElement>& hud, int hour, int minute, int second) const;
-  float debugAnimalRadius(int i) const { return animalGrid_.radius[size_t(animals_.animals()[size_t(i)].type)]; }
-  int debugTorpedoAim() const { return torpedoes_.empty() ? -1 : torpedoes_[0].aim; }  // tests: +0x230
-  int debugTorpedoes(Vec3* pos = nullptr, int* target = nullptr) const { if (!torpedoes_.empty()) { if (pos) *pos = torpedoes_[0].pos; if (target) *target = torpedoes_[0].target; } return int(torpedoes_.size()); }
   int lockedTarget() const { return targetLocked_; }
   void skipTarget();
   int smokeMs() const { return trails_.smoke.ms; }
@@ -659,7 +614,9 @@ class World {
   bool docking() const { return dock_.inst >= 0; }
   // FUN_00420e20 -> FUN_00420630(.., player): docking starts (gate opens, the SARAC glides to the gate)
   // area of SEL_CITY `sel` (DAT_006396fc[sel] +0 / +4 / +8 / +0xC) in world coordinates; false = unknown
-  bool cityArea(int sel, int& x, int& z, int& w, int& d) const { return cityRectBySel(sel, x, z, w, d); }
+  bool cityArea(int sel, int& x, int& z, int& width, int& depth) const {
+    return cityRectBySel(sel, x, z, width, depth);
+  }
   bool startDockingIfPossible();                 // city index if the sub is docking (original rule), else -1
   void towingPoints(int cityIndex);  // FUN_004bffc0 points for towing a SARAC home (0x1B / 0x1C)
   int lastTowPoints() const { return tow_.lastPoints; }  // tests: the last towing event (0 = none)
@@ -699,30 +656,9 @@ class World {
   unsigned attackedCities() const { return attackedCities_; }
   // the gun flags sent with the own state (byte +0x13 bits 4..7, FUN_004a2580): bit c - 1 = city c
   uint8_t gunCities() const { return uint8_t((attackedCities_ >> 1) & 0xF); }
-  // tests: direct hit on platform k of outpost oi (its object, FUN_00533500) / blast of a lying mine at `at`
-  void debugHitOutpostPlatform(int oi, int k, int damage) {
-    hitOutposts({}, damage, outpostLinks_.platformInst[size_t(oi)][size_t(k)], false);
-  }
-  void debugMineBlast(const Vec3& at, int damage) { hitOutposts(at, damage, -1, true); hitRefineryTowers(at, damage, -1, true); }
   size_t laserCount() const { return lasers_.size(); }
   size_t displayLightCount() const { return displayLights_; }
   size_t pointLightCount() const { return pointLights_; }  // lights of the last draw (sprites + lasers, at most 5)
-  void debugAddLaser(const Vec3& p, const Vec3& dir) {  // tests: a laser bolt without the gun
-    if (!laserModel_) laserModel_ = model("object\\weapon\\laser\\laser.ob");
-    lasers_.push_back({p, dir, 0});
-  }
-  std::vector<Vec3> debugLightHolders() const {  // tests: positions of the holders of the point-light entries, in order
-    std::vector<Vec3> v;
-    for (uint32_t id : lightSlots_) {
-      for (const Effect& e : sprites_.list) if (e.lightId == id) v.push_back(e.pos);
-      for (const Laser& l : lasers_) if (l.lightId == id) v.push_back(l.pos);
-    }
-    return v;
-  }
-  bool debugLaserLit(size_t i) const {  // tests: the laser holds an entry of the point-light list
-    return i < lasers_.size() && lasers_[i].lightId &&
-           std::find(lightSlots_.begin(), lightSlots_.end(), lasers_[i].lightId) != lightSlots_.end();
-  }
   std::vector<Outpost>& outpostsMutable() { return outposts_; }  // world position of docking point k (local, rotated with the building)
   int outpostOwner(int index) const { return sarac::outpostOwner(outposts_[size_t(index)]); }
   void undockRefinery(int index);
@@ -734,7 +670,6 @@ class World {
   const ShipClass& shipClassData() const { return sub_.shipClass(); }
   int carcassCount() const { return int(carcasses_.size()); }
   bool carcassFalling(int i) const { return i >= 0 && i < int(carcasses_.size()) && carcasses_[size_t(i)].falling; }
-  int debugCarcassDamage(int i) const { return i >= 0 && i < int(carcasses_.size()) ? carcasses_[size_t(i)].damage : -1; }
   int carcassItem(int i) const { return i >= 0 && i < int(carcasses_.size()) && carcasses_[size_t(i)].item ? carcasses_[size_t(i)].item->id : -1; }
   bool carcassPos(int i, Vec3& p) const { if (i < 0 || i >= int(carcasses_.size())) return false; p = carcasses_[size_t(i)].pos; return true; }
   // test helper: places animal i at its current path position as seen from the sub; returns its position
@@ -745,7 +680,6 @@ class World {
   // a foreign SARAC (proxy 0x4E22, locked as DAT_00643ce8 by FUN_00534690) = kSaracTarget + station
   static constexpr int kSaracTarget = 1 << 23;
   bool targetPos(int target, Vec3& p) const;  // false when gone (dead animal, destroyed/arrived transport)
-  void debugTargeting() { updateTargeting(); }  // tests: FUN_00534690 once
   int transportTargetCode(int i) const { return kTransportTarget + transports_.ships[size_t(i)].id; }  // tests
   Vec3 subPos() const { return sub_.pos; }
   int animalState(int i) const { return i >= 0 && i < animalCount() ? animals_.animals()[size_t(i)].state : -1; }
@@ -814,7 +748,6 @@ class World {
   // station: the sender (person of the player list, FUN_0041c620), -1 none
   bool radioReceive(int channel, const std::string& sender, const std::string& text, int station = -1);
   bool radioTooFar(int station) const;  // FUN_0041c740: channel 1, proxy of the station farther than 100000
-  const Image* debugModeButton(int i) const { return i >= 0 && i < 5 ? modeButtons_[i].get() : nullptr; }  // tests
   int cockpitMode() const { return cockpitMode_; }
   // Socrates "Ernte" (mode 5, FUN_004426e0 / FUN_00441e70): price list of the home ("section") city.
   // One row per list entry (FUN_00441d00): per group a blank row and a header row (both 0x8000), then the goods.
@@ -925,15 +858,12 @@ class World {
   void toggleWinch();
   bool winchOn() const { return winch_.on; }
   bool kingpinOut() const { return kingpin_.on; }
-  const int* debugKingpinUp() const { return kingpin_.up; }
   int kingpinDistance() const { return kingpin_.dist; }  // +0x214 (tests)
   int kingpinSpeed() const { return kingpin_.speed; }    // +0x154 (tests)
   void winchAim(int& x, int& y) const { x = winch_.aim.ax; y = winch_.aim.ay; }  // DAT_00643c08 +0x18 / +0x1C
   // "Über Bord" of the sea cargo screen (FUN_00415580 -> FUN_00521ab0 per object): salvage objects 100 cm below
   void dropOverboard(int itemId, int count, int damage);
   const Submarine& sub() const { return sub_; }
-  Submarine& debugSub() { return sub_; }  // tests
-  void debugEmptyEnergyReserve() { life_.debugEmptyReserve(); }  // tests: energy accumulator at 1.0
   void update(float dtSeconds);
   // Movers_Tick FUN_00533d40 as the 200-ms timer of the screens opened from the sea (FUN_005339c0, removed again by
   // Flow_BackToSea FUN_00533a50 / Player_Destroyed): the world goes on without the sea frame - no sound poll
@@ -973,12 +903,9 @@ class World {
 
   int towerFlightsActive() const { return int(flights_.towers.size()); }
   int unitFlightsActive() const { return int(flights_.units.size()); }
-  // test helper: flick facets of a model (count), frames / duration of the first, distinct frame images loaded
-  int debugFlick(const std::string& file, int* frames, int* ms, int* distinct);
   // crawler path offset after e ms (FUN_00541fc0), for tests
   static void crawlOffset(uint32_t e, int T, int a, int b, int& ox, int& oz, float& dx, float& dz);
   uint16_t statusColour(int maskId) const;
-  bool debugInsideObject(const Vec3& p, int moverRadius, int excludeBoat) const { return insideObject(p, moverRadius, excludeBoat); }  // FUN_00443280 region colour of the status silhouette
   uint16_t groundColor(int texture) const { return size_t(texture) < groundFlat_.size() ? groundFlat_[size_t(texture)] : 0; }
   // Transport ship (TRANSPORT_SHIP, Transpor.cpp, FUN_00550470 / phases FUN_005514f0 / FUN_005516d0): leaves the
   // refinery, flies to a docking gate of the city and disappears there with its goods (single player: no credit).
@@ -1009,59 +936,12 @@ class World {
   bool refineryRaised(int i) const { return refineryLinks_.lift[size_t(i)].raised; }                        // tests
   int refineryTop(int i) const { return refineryLinks_.lift[size_t(i)].top; }                               // tests
   int transportPhaseOf(int i) const { return transports_.ships[size_t(i)].phase; }  // tests (FUN_005514f0)
-  bool transportGateOpened(int i) const { return transports_.ships[size_t(i)].opened; }  // tests
-  void debugTransportTick() { clockMs_ += 20.0; updateTransports(0.02f); }  // tests
+  bool transportGateOpened(int i) const { return transports_.ships[size_t(i)].gateOpened; }  // tests
   // FUN_00552ac0 in the city (FUN_0041f8a0 while DAT_005dbd44 != 0, FUN_005516d0 with the city clock DAT_00640e74):
   // the ships fly on while the player is in a city - on the return to sea the elapsed time is run at once, so a ship
   // that ended meanwhile takes the end path (own net ship: 0x7A and text 559; single player: removed)
   void advanceTransports(int ms);
-  int debugTransportHitBy(const Vec3& p) const { return transportHitBy(p, 0); }  // tests: FUN_004b10c0
-  void debugTransportBlast(const Vec3& at, int damage) { areaDamageTransports(at, damage, -1); }  // FUN_00533320
-  // tests: FUN_00533320 on the police boats and animals at `at` (no direct target); radii of the SARAC and a police
-  // boat; the point of platform k of outpost oi
-  void debugAreaBlast(const Vec3& at, int damage) { areaDamagePolice(at, damage, nullptr); areaDamageAnimals(at, damage, -1); }
-  float debugSubRadius() const { return subRadius(); }
-  float debugPoliceRadius() const { return policeRadius_; }
-  Vec3 debugOutpostPartPoint(int oi, int k) const { return outpostPartPoint(oi, k); }
-  void debugTransportHit(int i, int points) { damageTransport(size_t(i), points); }  // FUN_00552590
-  // tests: a lying (terrain) mine laid now (friend tag from the current home city), then one tick unless tick = false
-  void debugLyingMine(const Vec3& p, int damage, bool smart = false, bool tick = true) {
-    Mine m;
-    m.pos = p;
-    m.damage = damage;
-    m.fixed = m.settled = true;
-    m.smart = smart;
-    m.tag = homeSelId_;
-    mines_.push_back(m);
-    if (tick) updateMines();
-  }
-  void debugMineTick() { updateMines(); }
-  // tests: the mine model's radius (loaded as when a mine is laid) and the gap of a point to the SARAC's box
-  int debugMineRadius() {
-    if (!mineModel_) mineModel_ = model("object\\weapon\\mine\\mine.ob");
-    return mineModel_ ? mineModel_->ob.radius : -1;
-  }
-  int debugSubMineGap(const Vec3& p) const { return sub_.mineGap(p); }
-  void debugArmedDepthCharge(const Vec3& p, int damage) {  // tests: an armed depth charge at rest, one mine tick
-    Mine m;
-    m.kind = 2;
-    m.pos = p;
-    m.damage = damage;
-    m.settled = true;
-    m.timer = 0;
-    mines_.push_back(m);
-    updateMines();
-  }
-  bool debugMineHostile(int tag, int city) const { return mineHostile(tag, city); }
-  int debugMineCount() const { return int(mines_.size()); }
-  void debugClearMines() { mines_.clear(); }
   int transportRadius() const { return transports_.model ? transports_.model->ob.radius : 0; }
-  // tests: advance only the transport ships (20 ms ticks, game clock included) instead of the whole world
-  int debugRunTransports(int maxTicks) {
-    int n = 0;
-    for (; n < maxTicks && !transports_.ships.empty(); ++n) { clockMs_ += 20.0; updateTransports(0.02f); }
-    return n;
-  }
   void repairTower(int refinery, int tower);
   void repairUnit(int refinery, int level);  // FUN_00514ca0 (single player: +0x38 = 0)
   void sellRefineryToCity(int refinery, int homeCity);  // FUN_00517ce0
@@ -1079,9 +959,6 @@ class World {
     priv_.member(station, name, joined, int64_t(clockMs_));
   }
   int answerSellQuestion(bool yes);  // FUN_005162a0 (hub buttons 194..197)
-  void debugHitRefineryPlace(int ri, int k, int damage) {  // tests: direct hit on the place object (FUN_00533500)
-    hitRefineryTowers({}, damage, refineryLinks_.placeInst[size_t(ri)][size_t(k)], false);
-  }
  private:
   // light cones (A153): FUN_00521890 attaches an outer "...o.ob" and an inner "...i.ob" cone object (FUN_0051e250,
   // vtable 0x594AF0) to the carrier list +0x208; FUN_0051e420 places them every tick at carrier + R * local with the
@@ -1154,63 +1031,23 @@ class World {
   const BiAnim* anim(const std::string& path) { return sprites_.anim(path); }
   void drawEffects();
  public:
-  // fixedFile: the file does not depend on the explosion option (FUN_0052ba40)
-  Effect* spawnEffect(const std::string& bi, const Vec3& pos, int frameMs = 100, int size = 0, bool fixedFile = false);
-  std::vector<Vec3> debugEffectPositions(int size, int frameMs) const {  // tests
-    std::vector<Vec3> r;
-    for (const Effect& e : sprites_.list)
-      if (e.size == size && e.frameMs == frameMs) r.push_back(e.pos);
-    return r;
-  }
-  struct EffectDebug { int emit; int op; int size; int frameMs; float y; int animSize; };  // test access
-  std::vector<EffectDebug> debugEffects() const {
-    std::vector<EffectDebug> r;
-    for (const Effect& e : sprites_.list)
-      r.push_back({int(e.emit), e.op, e.size, e.frameMs, e.pos.y, e.anim ? e.anim->size : 0});
-    return r;
-  }
+  Effect* spawnEffect(const std::string& bi, const Vec3& pos, const EffectSpec& spec = {});
   int effectsActive() const { return int(sprites_.list.size()); }
   int burstsActive() const { return int(bursts_.size()); }
-  // tests: a guided police torpedo (FUN_00470040) from `from` towards the SARAC
-  void debugPoliceTorpedo(const Vec3& from) {
-    Torpedo t;
-    t.model = model("object\\weapon\\torpedo\\heavy.ob");
-    const Vec3 d = sub_.pos - from;
-    const float l = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-    t.dir = l > 0 ? d * (1.0f / l) : Vec3{0, 0, 1};
-    t.pos = from;
-    t.range = 35000; t.maxSpeed = 6000; t.damage = 100; t.speed = 1000; t.police = 0;
-    torpedoes_.push_back(t);
-  }
-  // tests: the flight of torpedo i (nullptr: none)
-  const torpedo_sim::Flight* debugTorpedoFlight(size_t i) const { return i < torpedoes_.size() ? &torpedoes_[i] : nullptr; }
-  // tests: a guided tower torpedo (FUN_005251f0, class 0x2717, +0x224 = the SARAC) from `from`
-  void debugTowerTorpedo(const Vec3& from) {
-    debugPoliceTorpedo(from);
-    torpedoes_.back().police = -1;
-    torpedoes_.back().tower = 0;
-    torpedoes_.back().towerGuided = true;
-    torpedoes_.back().ageMs = 1000;  // past the hold at the platform
-  }
   int policeTorpedoesOnBurst() const { int n = 0; for (const Torpedo& t : torpedoes_) n += t.police >= 0 && t.burst >= 0; return n; }
   // tests: own guided torpedoes switched to the decoy of a foreign SARAC (0x81) / that lost it
   int ownTorpedoesOnBurst() const { int n = 0; for (const Torpedo& t : torpedoes_) n += t.police < 0 && t.burst >= 0; return n; }
-  // tests: every decoy ends now (as on hitting an object, FUN_0052c590 -> FUN_005330f0); the sprites stay
-  void debugEndBursts() { while (!bursts_.empty()) endBurst(bursts_.front().id); }
   int towerTorpedoesOnBurst() const { int n = 0; for (const Torpedo& t : torpedoes_) n += t.towerGuided && t.burst >= 0; return n; }
   int torpedoesLost() const { int n = 0; for (const Torpedo& t : torpedoes_) n += t.burst == -2; return n; }
-  // tests: lasers in flight, of them aimed at foreign SARACs (only to be seen)
-  int debugLasers() const { return int(lasers_.size()); }
-  int debugVisualLasers() const { int n = 0; for (const Laser& l : lasers_) n += l.visual; return n; }
   int ownTorpedoesLost() const { int n = 0; for (const Torpedo& t : torpedoes_) n += t.police < 0 && t.burst == -2; return n; }
  private:
   using Transport = TransportShip;  // game/transports.h
   void destroyTransport(size_t i);  // FUN_00552d30
-  void netTransportMines(size_t i);  // lying server mines touched by ship i (FUN_00533d40 -> 0x99)
+  void netTransportMines(size_t index);  // lying server mines touched by the ship at this index (FUN_00533d40 -> 0x99)
   // TRANSPORT_SHIP vtable 0x595E90: +0x20 FUN_004b10c0 (point test), +0x48 FUN_00552590 (damage) -> FUN_00552d30
   int transportHitBy(const Vec3& p, int radius) const { return transports_.hitBy(p, radius); }
   static int transportPhase(const Transport& t) { return Transports::phase(t); }
-  bool cityRectBySel(int sel, int& x, int& z, int& w, int& d) const;    // DAT_006396fc[sel] +0 / +4 / +8 / +0xC
+  bool cityRectBySel(int sel, int& x, int& z, int& width, int& depth) const;  // DAT_006396fc[sel] +0 / +4 / +8 / +0xC
   int transportMineGap(const Transport& t, const Vec3& m) const { return transports_.mineGap(t, m); }
   void damageTransport(size_t i, int points);
   void areaDamageTransports(const Vec3& at, int damage, int exclude);
@@ -1286,8 +1123,8 @@ class World {
   int arena_[4] = {0, 0, 0, 0};
   uint8_t war_[6][6] = {};  // [city - 1][other - 1]  // DAT_00603be0 x min, DAT_00603be4 x max, DAT_00603bf0 z min, DAT_00603bf4 z max
   void combatTick(float dt);
-  int lastDamageType_ = 10;             // type of the last damage (FUN_004bf7b0 EDX)
-  int destroyedType_ = 10;              // ... of the destroying one
+  DamageKind lastDamageType_ = DamageKind::Collision;  // kind of the last damage (FUN_004bf7b0 EDX)
+  DamageKind destroyedType_ = DamageKind::Collision;  // ... of the destroying one
   uint16_t lastRemoteHit_ = 0;          // station of the foreign hit being applied when it destroys the SARAC
   bool destroyedPending_ = false;
   uint16_t destroyedBy_ = 0;
@@ -1344,7 +1181,7 @@ class World {
   bool radioHomed_ = false;  // setHomeCity called once (game start)
   void loadModeButtons(const char* cabinFile);       // apparatus 1 images of a CB$ cockpit file
   int remoteFace(size_t i, const Vec3& at, const Vec3& dir) const;
-  void hitRemote(size_t i, int amount, int kind, int origin, int zone);
+  void hitRemote(size_t i, int amount, DamageKind kind, int origin, int zone);
   bool mineHostile(int tag, int city) const;         // FUN_005494d0 / FUN_00522a90 friend test for another ship
   std::map<int, const Model*> remoteModels_;
   int remoteDrawn_ = 0;
@@ -1359,7 +1196,7 @@ class World {
   void updateDebris();
   void updatePolice();
   void launchPoliceTorpedo(int boat, const Vec3& pos, const Vec3& dir);
-  void hitPolice(PoliceBoat& b, int amount, bool byPlayer, int type = 10);
+  void hitPolice(PoliceBoat& b, int amount, bool byPlayer, DamageKind kind = DamageKind::Collision);
   void areaDamagePolice(const Vec3& at, int damage, const PoliceBoat* exclude);
   void markAttackerNear(const Vec3& p);  // mines / depth charges laid near a city (FUN_00491d50, 100000 cm)
  public:
@@ -1368,13 +1205,7 @@ class World {
   const Police& police() const { return police_; }
   Police& policeForTests() { return police_; }
   bool attacker(int city) const { return city >= 0 && city < 4 && attacker_[size_t(city)]; }
-  void debugHitPolice(int boat, int amount) { if (boat >= 0 && boat < int(police_.boats().size())) hitPolice(police_.boats()[size_t(boat)], amount, true); }
   int policeWrecks() const { return policeKills_; }
-  int debugPoliceGate(int city) const {  // tests: mode of gate 0 that opens for city's new boats (-1 none)
-    const int gi = city >= 0 && city < 4 ? policeGateInst_[size_t(city)] : -1;
-    return gi < 0 ? -1 : instances_[size_t(gi)].gates[0].mode;
-  }
-  int debugEffectCount() const { return int(sprites_.list.size()); }
   int debrisCount() const { return int(wrecks_.list.size()); }
   int conesDrawn() const { return conesDrawn_; }  // (tests) light cones drawn in the last frame
   // Strg Alt F2 (FUN_00460920, no debug flag): DAT_005dadc0 (1) - the light cones of the movers (DAT_006439b8, list
@@ -1387,13 +1218,11 @@ class World {
   void cheat(int id);              // FUN_00473800 (CheatWords::Id)
   // Strg F12 FUN_004608a0 (debug flag): DAT_0064ea7c - the model boxes of the objects (FUN_004b2160, 0x000E)
   void debugToggleBoxes() { if (debugFlag()) debugBoxes_ = !debugBoxes_; }
-  bool debugBoxes() const { return debugBoxes_; }
   void debugNextStartPlace();      // Strg Tab FUN_00460a20: city rectangle DAT_00643d28 (0..5), FUN_004c07f0
   void debugNextOutpost();         // Alt R FUN_00460a40: the next outpost (DAT_00643964, 12 places), ground + 1000
   void debugNextRefinery();        // Strg P FUN_00460a60: the next refinery (FUN_004c40a0), 100 m west, facing +x
   void debugStop();                // Strg E FUN_00460a80: every movement value 0
   bool invulnerable() const { return invulnerable_; }
-  int debugStartPlace() const { return debugStartPlace_; }
   int subConeCount() const { return int(subCones_.size()); }
   // (headless/tests) debris of a model `ahead` cm in front of the SARAC
   void debugDebris(const std::string& file, float ahead) {
@@ -1421,11 +1250,8 @@ class World {
   bool fired_ = false;            // Player+0x3FC: a weapon / device fired since the last tick (FUN_0042af50 / FUN_0042b380)
   std::map<int, int> cloakMs_;    // SONAR / SIGHT artefact +0xC8 per bay (0 from the constructor, 0x4149c7 / 0x41a1dc)
  public:
-  bool debugCloaked() const { return artFlags_.sight && artFlags_.sonar; }
   // wall clock in seconds (FUN_0045adf0 offline = FUN_0057abe0: local time); the offset is for tests
   long long wallS() const { return (wallFrozen_ ? 0 : (long long)std::time(nullptr)) + wallOffsetS_; }
-  void debugAdvanceWall(long long s) { wallOffsetS_ += s; }
-  void debugFreezeWall(long long s) { wallFrozen_ = true; wallOffsetS_ = s; }  // tests: the wall clock stands at s
  private:
   long long wallOffsetS_ = 0;
   bool wallFrozen_ = false;
@@ -1453,8 +1279,6 @@ class World {
   int fireAntiArtifact();  // ANTI_ARTIFACT_WEAPON vtable 0x59a3cc +0x24C = FUN_00559f30
 
  public:
-  int debugSparkMs() const { return trails_.sparks.ms; }
-  int debugSmokers() const { return int(trails_.smokers.size()); }  // tests: other objects smoking
 
  private:
   int nextTransportId_ = 1;  // +0x1F8 / +0x1FC of other objects
@@ -1465,7 +1289,7 @@ class World {
   void updateTargeting();
   bool activeWeaponGuides() const;
   // Player vtable +0x48 -> FUN_00410f60 with the cargo devices (durability = 2nd loose KLP number) as KLP objects
-  void damageShip(int amount, int zone, int type = 10);
+  void damageShip(int amount, int zone, DamageKind kind = DamageKind::Collision);
   bool invulnerable_ = false;        // DAT_00639764 (cheat word wryipxvn): FUN_004bf7b0 does nothing
   bool cheatDestroyed_ = false;      // Player +0x190 = 1 by the cheat word gggaaa (FUN_00473800 0x16)
   bool debugBoxes_ = false;          // DAT_0064ea7c (Strg F12)
@@ -1486,8 +1310,7 @@ class World {
   // the Strg F12 colour of the n-th box of a +0xD0 list (n from 1, FUN_004b2160 16 bit, asm 0x4b2190): Rgb_To565
   // (((n & 3) << 6) + 0x1F, 8 (n & 0x18) + 0x1F, (n & 4 ? 0xC0 : 0) + 0x1F)
   static uint16_t debugBoxColour(unsigned n);
-  size_t debugLinesQueued() const { return debugLines_.size(); }
-  void debugDamageShip(int amount, int zone, int type = 10) { damageShip(amount, zone, type); }
+
  private:  // Player +0x1F8 / +0x1FC (cloud sprites)
   double dockToggleMs_ = -1e9;       // Player +0x2A4        // Player +0x190 set by FUN_00460280
   float dormantMs_ = -1;             // Player +0x29C: dormant countdown (ms), < 0 = off
@@ -1505,8 +1328,6 @@ class World {
   // damage 10)
   using Laser = sarac::Laser;  // game/outpost_lasers.h
   std::vector<Laser> lasers_;
- public:
-  const std::vector<Laser>& debugLaserList() const { return lasers_; }  // tests: the lasers in flight
  private:
   const Model* laserModel_ = nullptr;
   // Player +0x178 + city * 4 (bit city 1..4, bit 5 = +0x18C for the guns of city-0 platforms): the outpost guns of
@@ -1537,11 +1358,6 @@ class World {
     normal = in.gates[size_t(k)].normal;
     return true;
   }
-  std::pair<bool, Vec3> debugOutpostBuildingUp(int i) const {
-    if (i < 0 || i >= int(outpostLinks_.buildingInst.size())) return {false, {}};
-    const Instance& in = instances_[size_t(outpostLinks_.buildingInst[size_t(i)])];
-    return {in.full, in.ay};
-  }
  private:
   bool outpostRefused(int outpost);  // FUN_0051b830 checks after reach and facing: true = refused (message)
   void leaveGate(int inst, int gate);  // FUN_004c0ad0 / FUN_0051b210(.., 0): in front of the gate, door closes
@@ -1559,7 +1375,6 @@ class World {
     const Instance& in = instances_[size_t(refineryLinks_.mainInst[size_t(i)])];
     return in.model && in.model->ob.animated();
   }
-  void debugAdvanceClock(double ms) { clockMs_ += ms; }       // tests
  private:
   void applyRefineryLift(int i, bool animate);                // FUN_00513b80
   bool segmentHitsInstance(int instance, const Vec3& a, const Vec3& b) const;  // FUN_004b1240 / FUN_004b15a0 (box)
@@ -1672,12 +1487,12 @@ class World {
                ? instances_[size_t(inst)].gates[size_t(gate)].mode : -1;
   }
   std::vector<AnimalNet> takeAnimalNet() { return std::exchange(animalNet_, {}); }
-  // AnimalAttack from the server: kind 1 granted (FUN_004a4090), 2 refused (FUN_004a4140), 3 ended (FUN_004a4210),
-  // 4 secondary (FUN_004a8a20; startAgeMs = age of the attack start); station = the attacked SARAC
-  void applyAnimalAttack(int kind, int animal, uint16_t station, int startAgeMs);
+  // AnimalAttack from the server: granted (FUN_004a4090), refused (FUN_004a4140), ended (FUN_004a4210), secondary
+  // (FUN_004a8a20; startAgeMs = age of the attack start); station = the attacked SARAC
+  void applyAnimalAttack(AnimalAttackKind kind, int animal, uint16_t station, int startAgeMs);
   void applyAnimalKilled(int animal, bool shredded, int ageMs);  // 0x13 FUN_004a4180 -> FUN_00481970
   // 0x35 (FUN_004a5a10: bleeding at point value), 0x2C (FUN_004a50a0: the school in station's net), 0xBB (FUN_004aa710)
-  void applyAnimalEvent(int kind, int animal, uint16_t station, int value, int ageMs);
+  void applyAnimalEvent(AnimalEventKind kind, int animal, uint16_t station, int value, int ageMs);
   void applyAnimalSquare(int first, const uint16_t* ages, int n);  // 0x38 FUN_004a5a50: dead for ages[i] seconds
   static constexpr uint32_t kNetCatchMs = 9000;  // A264 approximation: a school stays in a foreign net (phases 0..3)
   std::vector<EscortOut> policeEscorts() const;  // FUN_00491d10 -> FUN_00470ba0: boats attacking the own player
@@ -1723,10 +1538,10 @@ class World {
  private:
   using Carcass = sarac::Carcass;  // game/carcass.h
   long long nextCarcassKey_ = -1;  // keys of carcasses / beacons (< 0, unique even after removals)
-  bool cellVisible(const Vec3& p) const;  // the cell of p is in the visible square around the camera (A158)
+  bool cellVisible(const Vec3& pos) const;  // the cell of pos is in the visible square around the camera (A158)
   void updateSalvage();  // FUN_005221c0 for the falling carcasses (beacons, dropped devices)
   // FUN_00521e90 with direction d (horizontal, 1024) and speed +0x154 at p (model origin)
-  void dropSalvage(Carcass c, const Vec3& p, const std::array<int, 3>& d, int speed);
+  void dropSalvage(Carcass carcass, const Vec3& pos, const std::array<int, 3>& dir, int speed);
   void dropFromSub(Carcass c);  // FUN_00521ab0 (param 5 = 1000, 6 = 0): 100 cm below the SARAC
   // FUN_00521ab0(.., vs, hi, lo, visible) from an object at p with heading d and speed: 100 cm lower, +0x238 = vs,
   // FUN_00522110(hi, lo): drift direction rand(0, 0x3FF), drift speed rand(lo, hi)
@@ -1738,10 +1553,6 @@ class World {
   void updatePieces();                                // FUN_00543460
   std::vector<const Model*> itemVariants(const CatalogItem& it);
  public:
-  int debugPieces(int* landed = nullptr) const {
-    if (landed) { *landed = 0; for (const Piece& p : pieces_) *landed += p.landed; }
-    return int(pieces_.size());
-  }
  private:  // BEACON (FUN_005596c0 +0xA8/+0xAC/+0xB0)
  public:
   int beaconsInWorld() const { int n = 0; for (const Carcass& c : carcasses_) n += c.beaconPoints >= 0 && !collected_.count(c.key); return n; }
@@ -1758,10 +1569,6 @@ class World {
   void updateBleeds();
 
  public:
-  int debugBleeds() const { return int(bleeds_.size()); }
-  void debugStartBleed(int animal, int delayMs, const Vec3& at) { startBleed(animal, delayMs, at); }
-  void debugHitAnimal(int index, int amount, const Vec3& at) { hitAnimal(index, amount, at); }  // tests
-  void debugAddBleed(int animal, int point) { bleeds_.push_back(startBleedAt(animal, uint32_t(clockMs_), 0, point)); }
 
  private:
   void areaDamageAnimals(const Vec3& at, int damage, int exclude = -1);
@@ -1802,14 +1609,6 @@ class World {
   // (asm 0x4057ea); drawn later at most the then radius from the centre (FUN_00406f10 path, decomp 4844)
   std::vector<std::array<float, 2>> membersInNet(int animal, uint16_t station) const;
  public:
-  // tests: the stored places of a school in a net (empty if not in one)
-  std::vector<std::array<float, 2>> debugNetted(int animal) const {
-    for (const NettedSchool& n : netted_)
-      if (n.animal == animal) return n.local;
-    return {};
-  }
- private:
- public:
   // FUN_005240b0: the radius of the own net (DAT_005dadcc = 600): opening rings at 500 / 1000 / 1500 .. 3500 ms of
   // state 1, full in state 2, closing in state 3; 0 otherwise
   static int netRadius(int phase, int t);
@@ -1817,18 +1616,25 @@ class World {
   int nettedSchools() const { return int(netted_.size()); }  // tests
   bool netOpen() const { return net_ && net_->phase >= 0; }
   bool netOut() const { return net_.has_value(); }  // package or net
-  Vec3 debugNetPos() const { return net_ ? net_->pos : Vec3{}; }
-  Vec3 debugNetDir() const { return net_ ? net_->dir : Vec3{}; }
  private:
   const Model* mineModel_ = nullptr;
   void updateMines();
   void explodeMine(size_t i);
   int mineTag(const Mine& m) const { return m.smart ? m.tag : -1; }  // (+0x128 & 7) - 1, set when laid
-  float torpTickAcc_ = 0;
+  float fixedStepAcc_ = 0;  // frame time not yet used by a 20 ms tick
   double lastShotMs_ = -1e9;  // DAT_0061fe04 (cool-down DAT_0061fe08 = 2000 ms)
-  void updateTorpedoes(float dt);
+  // the fixed 20 ms step and its parts (game/world_torpedoes.cpp)
+  void fixedStep(float dt);
+  void fixedTick();
+  void payJammer();
+  Vec3 ownPuffPoint();
+  void updateOwnTrails();
+  void updateEngineBubbles();
+  void updateSmokers();
+  void updateSpriteEffects();
+  void updateTorpedoes();
   void explode(const Vec3& at, int damage, bool skipSub = false, const Vec3* projDir = nullptr, bool byPlayer = false,
-               int skipRemote = -1, int type = 10);  // FUN_00533320(damage, 1000, ..), EDX = damage type
+               int skipRemote = -1, DamageKind kind = DamageKind::Collision);  // FUN_00533320(damage, 1000, ..), EDX
   bool suffocated_ = false;   // oxygen 0 -> Player+0x190 (escape capsule)
   bool energyOutShown_ = false;  // Player+0x288 (in_ECX[0xa2]): text 200 once
   std::vector<ShipClass> classes_;
@@ -1866,6 +1672,19 @@ class World {
   double clockMs_ = 0;  // game time
   void drawMiniSonar(uint16_t* fb);
   void renderSonar();
+  // parts of renderSonar (game/world_hud.cpp)
+  static std::array<uint16_t, 96> sonarPalette();
+  std::unordered_map<int, std::pair<int, uint16_t>> sonarOwnerMarks() const;
+  void sonarPut(int x, int y, uint16_t colour);
+  void drawSonarMark(int shape, int mx, int my, uint16_t mc);
+  void drawSonarCircles(int hw, int hh, int range, long long s2, uint16_t green);
+  // parts of the constructor (game/world.cpp)
+  void loadGroundTextures(const Vfs& vfs);
+  void placeCityObjects();
+  void placeOutposts(const Vfs& vfs);
+  void placeRefineries(const Vfs& vfs);
+  void buildPolice();
+  void loadAnimals(const Vfs& vfs);
   void drawSonar(uint16_t* fb);
   std::map<std::string, std::unique_ptr<Model>> models_;
   std::map<std::string, uint16_t> texAvg_;
@@ -1963,48 +1782,8 @@ class World {
   void alignToGround(Instance& in) const;
   std::unordered_map<long long, uint32_t> cellSeen_;  // visible cell -> creation clock (FUN_00548ce0)
   bool beamCatchable(const Spawn& s) const;
- public:
-  // tests: would an object of this catalogue keyword lying right under the beam point be caught?
-  bool debugBeamCatchesKind(const std::string& kind) {
-    Vec3 p;
-    if (!beamPoint(p)) return false;
-    for (const CatalogItem& it : catalog_.items)
-      if (it.kind == kind)
-        if (const Model* m = model(it.model)) {
-          Spawn s{&it, m, p, 0, 0, false};
-          return beamCatchable(s);
-        }
-    return false;
-  }
  private:
   void spawnsNear(std::vector<Spawn>& out, int radiusCells, bool withDecor = false, const Vec3* centre = nullptr) const;
- public:
-  // tests: facets drawn in the last frame with a texture / in the plain object colour (FUN_00446d70)
-  void debugFacetCounts(int& textured, int& plain) const { textured = texFacets_; plain = plainFacets_; }
-  int debugCulledFacets() const { return culledFacets_; }
-  // tests: placed objects around the sub (decoration, goods)
-  void debugSpawnCounts(int radius, int& decor, int& goods) const {
-    std::vector<Spawn> sp;
-    spawnsNear(sp, radius, true);
-    decor = goods = 0;
-    for (const Spawn& s : sp) (s.decor ? decor : goods) += 1;
-  }
-  // tests: the idx-th harvestable object around the own SARAC (spawn key, catalog id, position)
-  bool debugSpawn(int radius, int idx, long long& key, int& id, Vec3& pos) const {
-    std::vector<Spawn> sp;
-    spawnsNear(sp, radius, false);
-    int n = 0;
-    for (const Spawn& s : sp)
-      if (s.item && !s.decor && s.key >= 0 && n++ == idx) { key = s.key; id = s.item->id; pos = s.pos; return true; }
-    return false;
-  }
-  int debugSpawnKind(int radius, const std::string& kind) const {  // tests: placed objects of one catalog kind
-    std::vector<Spawn> sp;
-    spawnsNear(sp, radius, false);
-    int n = 0;
-    for (const Spawn& s : sp) n += s.item && !s.decor && s.item->kind == kind;
-    return n;
-  }
  private:
   mutable int texFacets_ = 0, plainFacets_ = 0, culledFacets_ = 0;
   Catalog catalog_;

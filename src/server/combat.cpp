@@ -3,31 +3,33 @@
 namespace sarac::server {
 
 net::GameInfo gameInfo(int gameMode, int arena) {
-  net::GameInfo g;
-  g.gameMode = static_cast<uint8_t>(gameMode);
+  net::GameInfo info;
+  info.gameMode = static_cast<uint8_t>(gameMode);
   if (gameMode == kTeamCombat || gameMode == kFreeForAll) {
     if (arena < 1 || arena > 10) arena = 1;  // original: unknown arena -> arena 1
-    const ArenaRect& a = kArenas[static_cast<size_t>(arena - 1)];
-    g.arena = static_cast<uint8_t>(arena);
-    g.x0 = net::kWorldSize / 2 + a.x * 100;
-    g.z0 = net::kWorldSize / 2 + a.z * 100;
-    g.dx = a.dx * 100;
-    g.dz = a.dz * 100;
+    const ArenaRect& arenaRect = kArenas[static_cast<size_t>(arena - 1)];
+    info.arena = static_cast<uint8_t>(arena);
+    info.x0 = net::kWorldSize / 2 + arenaRect.x * 100;
+    info.z0 = net::kWorldSize / 2 + arenaRect.z * 100;
+    info.dx = arenaRect.dx * 100;
+    info.dz = arenaRect.dz * 100;
   } else {
-    g.dx = g.dz = net::kWorldSize;
+    info.dx = info.dz = net::kWorldSize;
   }
-  return g;
+  return info;
 }
 
 // the original server (file address): counters per cause; team counters only in team combat.
 void applyExitCause(uint8_t cause, Stats& first, Stats* second, int teamFirst, int teamSecond, bool teamCombat,
                     net::TeamScores& teams) {
-  auto team = [&](int t) -> net::TeamScore* { return teamCombat && t >= 0 && t < 4 ? &teams.team[t] : nullptr; };
+  auto team = [&](int teamIndex) -> net::TeamScore* {
+    return teamCombat && teamIndex >= 0 && teamIndex < 4 ? &teams.team[teamIndex] : nullptr;
+  };
   using namespace net;
   switch (cause) {
     case CauseCrash:
       ++first.crashes;
-      if (auto* t = team(teamFirst)) ++t->crashes;
+      if (auto* score = team(teamFirst)) ++score->crashes;
       break;
     case CauseMutual:  // both stations kills and downed, both teams
       ++first.kills;
@@ -36,14 +38,20 @@ void applyExitCause(uint8_t cause, Stats& first, Stats* second, int teamFirst, i
         ++second->kills;
         ++second->downed;
       }
-      if (auto* t = team(teamFirst)) { ++t->kills; ++t->losses; }
-      if (auto* t = team(teamSecond)) { ++t->kills; ++t->losses; }
+      if (auto* score = team(teamFirst)) {
+        ++score->kills;
+        ++score->losses;
+      }
+      if (auto* score = team(teamSecond)) {
+        ++score->kills;
+        ++score->losses;
+      }
       break;
     case CauseKilled:
       ++first.kills;
       if (second) ++second->downed;
-      if (auto* t = team(teamFirst)) ++t->kills;
-      if (auto* t = team(teamSecond)) ++t->losses;
+      if (auto* score = team(teamFirst)) ++score->kills;
+      if (auto* score = team(teamSecond)) ++score->losses;
       break;
     case CauseCrash2:
       ++first.crashes;
@@ -52,7 +60,7 @@ void applyExitCause(uint8_t cause, Stats& first, Stats* second, int teamFirst, i
       ++first.downed;
       // **assumption** A210: the original indexes the team table here one slot further than in the other causes
       // (city * 4 + 4 instead of (city - 1) * 4 + 4); OpenSARAC counts the own team
-      if (auto* t = team(teamFirst)) ++t->losses;
+      if (auto* score = team(teamFirst)) ++score->losses;
       break;
     case CauseDowned:
     case CauseDowned2:

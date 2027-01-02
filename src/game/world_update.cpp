@@ -1,4 +1,6 @@
 // World (game/world.h), sound, camera, models and textures, the frame update, terrain and effects.
+#include "core/math_constants.h"
+#include "game/tick.h"
 #include "game/world.h"
 #include "game/world_internal.h"
 
@@ -203,7 +205,7 @@ void World::updateCamera() {
   const float fy = std::sin(sub_.pitch);
   if (view_ == View::External) {  // F4 orbit camera (FUN_00456d00): heading + yaw offset, pitch, distance
     (void)fx; (void)fy; (void)fz;
-    const float k = 6.2831853f / 1024.0f;
+    const float k = kTwoPiF / 1024.0f;
     const float yaw = sub_.yaw + float(orbit_.yaw) * k, pitch = float(orbit_.pitch) * k;
     const float d = float(orbit_.dist);
     const float dx = std::sin(yaw) * std::cos(pitch), dz = std::cos(yaw) * std::cos(pitch), dy = -std::sin(pitch);
@@ -355,10 +357,10 @@ uint16_t World::textureAverage(const std::string& objDir, const std::string& tex
   return texAvg_[key] = uint16_t((r / n) << 11 | (g / n) << 5 | (b / n));
 }
 
-void World::placeAtCity(int i) {
+void World::placeAtCity(int cityIndex) {
   ambient_.reset = true;  // placement = FUN_005321a0 (see undock)
   if (!terrain_ || cities_.empty()) return;
-  const City& c = cities_[size_t(std::clamp(i, 0, int(cities_.size()) - 1))];
+  const City& c = cities_[size_t(std::clamp(cityIndex, 0, int(cities_.size()) - 1))];
   setPose(c.cellX + c.cellDX * 0.5f, c.cellZ + 14.0f, 6000, 0, -12);  // south of the city, looking north (+z)
 }
 
@@ -392,11 +394,11 @@ void World::setShipClass(int index) {
         if (auto i = decodeImage(n + ext, *d); i && i->bpp == 1) damageMask_ = std::make_unique<Image>(std::move(*i));
 }
 
-void World::setPose(float cx, float cz, float h, float yawDeg, float pitchDeg) {
+void World::setPose(float cellX, float cellZ, float h, float yawDeg, float pitchDeg) {
   if (!terrain_) return;
   ambient_.reset = true;  // a placement (FUN_005321a0)
-  sub_.pos.x = cellToWorldX(cx);
-  sub_.pos.z = cellToWorldZ(cz);
+  sub_.pos.x = cellToWorldX(cellX);
+  sub_.pos.z = cellToWorldZ(cellZ);
   sub_.pos.y = groundHeight(sub_.pos.x, sub_.pos.z) + h;
   sub_.setAngles(yawDeg / 57.2958f, pitchDeg / 57.2958f, 0);
   cam_.pos = sub_.pos;
@@ -581,7 +583,8 @@ void World::update(float dt) {
     const float surface = seaLevel() + 29500.0f;
     if (sub_.pos.y > surface) { sub_.pos.y = surface; sub_.vertSpeed = 0; }
   }
-  for (depthTick_ += dt; depthTick_ >= 0.02f; depthTick_ -= 0.02f) {  // FUN_004bf650 (player update, 20 ms)
+  // FUN_004bf650 (player update, 20 ms)
+  for (depthTick_ += dt; depthTick_ >= kTickSeconds; depthTick_ -= kTickSeconds) {
     if (!ship_ || destroyed() || netDepth_) continue;  // online: the server's hit (applyRemoteHit)
     const int r = depthDamageRate(depth(), 20, artFlags_.deepHull);
     if (r <= 0) continue;
@@ -593,14 +596,14 @@ void World::update(float dt) {
     }
   }
   updateAutopilot();
-  updateTorpedoes(dt);
+  fixedStep(dt);  // every system on the 20 ms tick
   updateBeam();  // FUN_005327d0 -> FUN_00536850 once per frame (view modes 2 / 4)
   updateWarning();  // FUN_0043ea00 -> FUN_0043e940 (the on-screen display is drawn every frame)
   for (const Submarine::Hit& h : sub_.takeHits()) {
     // FUN_004b66a0 0x4b78..: towing with the SARAC hooked (+0x394 / +0x398) - the points 0 / 4 (mode 2) and 1 / 5
     // (mode 1), the lower ones, hit the towed SARAC instead (its vtable +0x48 with the own station, type 10)
     const int towed = towRedirect(h.point);
-    if (towed >= 0) hitRemote(size_t(towed), h.amount, 10, 0, h.part);
+    if (towed >= 0) hitRemote(size_t(towed), h.amount, DamageKind::Collision, 0, h.part);
     else ownHit(h.amount, h.part, h.ground, 0);
   }
   processRams();  // contacts with foreign SARACs: relative speed, both sides, docking (FUN_004b66a0 0x4b7552..)
@@ -778,8 +781,8 @@ void World::drawTerrain() {
   }
 }
 
-World::Effect* World::spawnEffect(const std::string& bi, const Vec3& pos, int frameMs, int size, bool fixedFile) {
-  return sprites_.spawn(bi, pos, frameMs, size, fixedFile, gfx_.explosions);
+World::Effect* World::spawnEffect(const std::string& bi, const Vec3& pos, const EffectSpec& spec) {
+  return sprites_.spawn(bi, pos, spec, gfx_.explosions);
 }
 
 void World::drawEffects() {
@@ -811,22 +814,6 @@ void World::drawEffects() {
   }
   rast_.setBlend(Rasterizer::Blend::Opaque);
   rast_.setLit(false);
-}
-
-int World::debugFlick(const std::string& file, int* frames, int* ms, int* distinct) {
-  const Model* m = model(file);
-  int n = 0;
-  if (!m) return 0;
-  for (const Model::Flick& f : m->facetFlick)
-    if (!f.frames.empty()) {
-      if (n++ == 0) {
-        *frames = int(f.frames.size());
-        *ms = f.ms;
-        std::set<const Image*> s(f.frames.begin(), f.frames.end());
-        *distinct = int(s.size());
-      }
-    }
-  return n;
 }
 
 std::array<int, 3> World::launchHeading() const {

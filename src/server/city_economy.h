@@ -94,13 +94,13 @@ class CityEconomy {
   void checkMissions(bool report);
   // the original server: the Random(1, 30)-th goods with the basic flag of k, cyclic
   // over the 256 entries; 0 = none (the original would loop forever)
-  int basicIdent(int k);
+  int basicIdent(int kind);
   // the original server: Q = sum share_k * buy_k / 100, round(Q * Random(min, max) / 100 + Q)
-  int32_t missionPrice(const CityState& c, int ware);
+  int32_t missionPrice(const CityState& city, int ware);
   const ResourceInfo& resource(int ident) const { return resources_[size_t(ident & 0xFF)]; }
   std::vector<MissionEvent> takeEvents() { return std::exchange(events_, {}); }
   int64_t lastCalc() const { return lastCalc_; }
-  void setLastCalc(int64_t s) { lastCalc_ = s; }
+  void setLastCalc(int64_t seconds) { lastCalc_ = seconds; }
   CityState& city(int sel) { return cities_[size_t(sel - 1)]; }  // sel 1..6
   const CityState& city(int sel) const { return cities_[size_t(sel - 1)]; }
   // the original server: sold -> stock + parts, bought / refilled -> stock - parts (the original

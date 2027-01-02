@@ -10,10 +10,10 @@
 #include <cmath>
 
 #include "core/fixmath.h"
+#include "game/tick.h"
 
 namespace sarac::weapon_rules {
 
-constexpr int kTickMs = 20;
 constexpr int kUnguidedAccel = 10;  // FUN_005244d0
 constexpr int kGuidedAccel = 40;    // FUN_00524960 / harpoon FUN_005231f0
 constexpr int kHoldMs = 1000;       // DAT_005dadd0: the guided one stays at the launching ship

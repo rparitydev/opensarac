@@ -8,6 +8,8 @@
 
 #include "core/catalog.h"
 #include "game/shop.h"
+#include "game/damage_kind.h"
+#include "game/weapon_type.h"
 
 namespace sarac::inv {
 
@@ -59,7 +61,7 @@ bool artifactPossible(const Items& items, const Catalog& cat, CatalogItem::Artif
 bool launcherInstalled(const Items& items, const Catalog& cat, int ammoType, int upgradeLevel = -1);
 // stepInfo type number (vtable +0x60 = +0x20C) -> the ammunition type of the launcher that fires it; -1 = none needed
 // (1: light launcher or a refinery torpedo tower FUN_00515a70 of the player)
-int launcherAmmoFor(int netType);
+int launcherAmmoFor(WeaponType netType);
 // used time (+0xB8, cargo fill) of the installed sonar artifacts += ms; expired ones are removed (FUN_0040eaa0).
 // Returns true if one expired.
 bool useSonarArtifacts(Items& items, const Catalog& cat, int ms);
@@ -96,7 +98,7 @@ bool damageKept(const Catalog& cat, const Items& known, const Ship& knownShip, c
 // from a state with at least the same damage on every part the result has at least the same damage on every part.
 // klpPad > 0 (server, A281): that many extra shares in the KLP split - the plates / tanks / cargo devices then take a
 // lower bound of the damage for a client that holds up to klpPad more KLP objects than p (pickups since the last report)
-void applyDamage(Player& p, const Catalog& cat, int amount, int zone, int type, int klpPad = 0);
+void applyDamage(Player& p, const Catalog& cat, int amount, int zone, DamageKind kind, int klpPad = 0);
 // A275: a beacon (BEACON, FUN_005596c0) keeps the data it was made with - points (+0xA8, cargo damage) and
 // home city | expulsion bits << 8 (+0xAC / +0xB0, cargo packed): every reported beacon matches a distinct one of the
 // server's copy + grants with the same values (they decide the points of its sale, FUN_004f1320).

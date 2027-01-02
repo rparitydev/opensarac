@@ -2,6 +2,7 @@
 // tick(). docs/protocol.md
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -30,7 +31,7 @@ public:
 
   struct Other { SubState state; int64_t receivedMs = 0; };
 
-  explicit Client(Transport& t) : t_(t) {}
+  explicit Client(Transport& transport) : t_(transport) {}
   ~Client() {
     auth::wipe(password_);
     auth::wipe(newPassword_);
@@ -44,14 +45,14 @@ public:
              uint8_t arena = 1);
   // A303: the password for the login, set before start() or when state() is NeedPassword. A wrong one ends in Rejected
   // with RejectReason::BadPassword. Deriving the keys takes a moment (PBKDF2).
-  void setPassword(const std::string& p) { password_ = p; }
-  bool providePassword(const std::string& p);
+  void setPassword(const std::string& password) { password_ = password; }
+  bool providePassword(const std::string& password);
   // A310: with the old password p, the login also sets newPassword (validPassword) for a known name
-  bool providePassword(const std::string& p, const std::string& newPassword);
+  bool providePassword(const std::string& password, const std::string& newPassword);
   bool passwordChanged() const { return welcome_.passwordChanged; }  // the server stored the new password
   // A313: the device key; with it a known name whose server offers key logins logs in without the password, and after
   // a password login the key is registered (KeyAdd)
-  void setDeviceKey(const auth::DeviceKey& k) { deviceKey_ = k; }
+  void setDeviceKey(const auth::DeviceKey& key) { deviceKey_ = key; }
   bool keyLogin() const { return keyLogin_ && state_ == State::Online; }  // this session came in with the key
   bool keyRefused() const { return keyRefused_; }  // the server did not know the key and asked for the password
   bool newAccount() const { return challenge_ && challenge_->newAccount; }
@@ -75,10 +76,11 @@ public:
   std::vector<std::vector<uint8_t>> takeInbox() { return std::move(inbox_); }
   // The game hands in its submarine each frame; the network time is filled in when it is sent.
   // The Teleported flag stays set until the server has answered a report carrying it.
-  void setOwnState(const SubState& s) {
+  void setOwnState(const SubState& state) {
     const bool jump = (own_.flags & SubState::Teleported) != 0;
-    if ((s.flags & SubState::Teleported) && !jump) teleportSent_ = false;  // a new jump: older answers do not end it
-    own_ = s;
+    if ((state.flags & SubState::Teleported) && !jump)
+      teleportSent_ = false;  // a new jump: older answers do not end it
+    own_ = state;
     if (jump) own_.flags |= SubState::Teleported;
     hasOwn_ = true;
   }
@@ -93,9 +95,21 @@ public:
   // other submarines whose last report is older than maxAgeMs are dropped (original "fresh": 4000 ms)
   void pruneOthers(int64_t nowMs, int64_t maxAgeMs = 4000);
   // last state the server refused to accept a move from: the game puts its submarine back there
-  std::optional<SubState> takeCorrection() { auto c = correction_; correction_.reset(); return c; }
+  std::optional<SubState> takeCorrection() {
+    auto correction = correction_;
+    correction_.reset();
+    return correction;
+  }
   int stateInterval() const { return stateInterval_; }
-  bool send(const std::vector<uint8_t>& m, Delivery d) { return state_ == State::Online && t_.send(conn_, m, d); }
+  bool send(const std::vector<uint8_t>& message, Delivery delivery) {
+    if (state_ != State::Online) return false;
+    if (sendObserver) sendObserver(message);
+    return t_.send(conn_, message, delivery);
+  }
+  // tests only: sees every game message send() hands to the transport, and puts a message into the inbox as if the
+  // server had sent it (the session's fingerprint in the self test)
+  std::function<void(const std::vector<uint8_t>&)> sendObserver;
+  void debugInject(std::vector<uint8_t> message) { inbox_.push_back(std::move(message)); }
 
 private:
   SealedTransport t_;  // A312: sealed after the login

@@ -50,8 +50,9 @@ void Server::retryWrites(int64_t nowMs, bool force) {
          std::to_string(pendingWrites()) + " still waiting");
 }
 
-void Server::saveRefineryNow(int r) {
-  store("refinery " + std::to_string(r), Retry::LatestState, [this, r] { saveRefineries(db_, refineries_, r); });
+void Server::saveRefineryNow(int refinery) {
+  store("refinery " + std::to_string(refinery), Retry::LatestState,
+        [this, refinery] { saveRefineries(db_, refineries_, refinery); });
 }
 
 void Server::savePlayerNow(uint32_t playerIndex) {

@@ -1,4 +1,5 @@
 // Self test: warehouse, docking, the ship, shipyard, cargo, life support, weapons
+#include "core/math_constants.h"
 #include "selftest/common.h"
 
 void runShipCity() {
@@ -293,32 +294,38 @@ void runShipCity() {
   // Docking (original rule): after undocking the sub faces away -> no dock; turned towards the gate and
   // moved within reach -> docks at that city.
   if (section({"dock"})) {
-    World w(*vfs);
-    w.undock(0);
-    const World::DockState s0 = w.dockState();
-    const bool away = !w.canDock() && s0.city == 0 && s0.facing < 0;
-    w.setSubYaw(w.sub().yaw + 3.14159265f);
-    const bool far = !w.canDock();  // facing the gate but 40 m away
-    Vec3 p = w.sub().pos;
-    const float fx = std::sin(w.sub().yaw), fz = std::cos(w.sub().yaw);
+    TestWorld world(*vfs);
+    world.undock(0);
+    const World::DockState s0 = world.dockState();
+    const bool away = !world.canDock() && s0.city == 0 && s0.facing < 0;
+    world.setSubYaw(world.sub().yaw + kPiF);
+    const bool far = !world.canDock();  // facing the gate but 40 m away
+    Vec3 p = world.sub().pos;
+    const float fx = std::sin(world.sub().yaw), fz = std::cos(world.sub().yaw);
     p.x += fx * 3000; p.z += fz * 3000;     // 30 m closer -> 10 m from the gate
-    w.teleportSub(p);
-    const bool near = w.canDock();
+    world.teleportSub(p);
+    const bool near = world.canDock();
     // docking sequence: gate opens (11 frames x 200 ms), the sub glides; the city follows after 2000 ms
     Player dpl;
     dpl.ship.load(*vfs);
-    w.setPlayer(&dpl);
-    w.setShip(&dpl.ship);
-    const bool started = w.startDockingIfPossible();
+    world.setPlayer(&dpl);
+    world.setShip(&dpl.ship);
+    const bool started = world.startDockingIfPossible();
     // Alt+P during the docking run (DAT_006439c0 != 0, FUN_00460280) does nothing
-    const bool noRelease = !w.releaseCapsule() && !w.destroyed();
+    const bool noRelease = !world.releaseCapsule() && !world.destroyed();
     int ticks = 0;
-    while (w.dockableCity() < 0 && ticks < 500) { w.update(0.02f); ++ticks; }
-    const World::DockState s1 = w.dockState();
+    while (world.dockableCity() < 0 && ticks < 500) {
+      world.update(0.02f);
+      ++ticks;
+    }
+    const World::DockState s1 = world.dockState();
     std::printf("dock: capsule key during docking ignored %d\n", noRelease);
-    dockOk = CK(noRelease) && CK(away) && CK(far) && CK(near) && CK(started) && CK(w.dockableCity() == 0) && CK(ticks >= 95) && CK(ticks <= 105) && CK(s1.facing > 0.9f);
-    std::printf("dock: away=%d far=%d near=%d start=%d done after %d ticks facing %.2f dist %.0f (reach %.0f, hint '%s')\n",
-                away, far, near, started, ticks, s1.facing, s1.distance, w.sub().shipClass().dockingReach, w.dockHint(OwnTexts{}).c_str());
+    dockOk = CK(noRelease) && CK(away) && CK(far) && CK(near) && CK(started) && CK(world.dockableCity() == 0) &&
+             CK(ticks >= 95) && CK(ticks <= 105) && CK(s1.facing > 0.9f);
+    std::printf(
+        "dock: away=%d far=%d near=%d start=%d done after %d ticks facing %.2f dist %.0f (reach %.0f, hint '%s')\n",
+        away, far, near, started, ticks, s1.facing, s1.distance, world.sub().shipClass().dockingReach,
+        world.dockHint(OwnTexts{}).c_str());
   }
   // Undocking (FUN_004c0ad0 -> FUN_00420630) leaves the SARAC's back corners inside the city's model box at Gabriel,
   // but outside its tag 0x88 collision boxes (FUN_004b0fd0: model box AND one list box), so it is free; the object
@@ -327,21 +334,21 @@ void runShipCity() {
   if (section({"undockMove"})) {
     FrontEnd fe(*vfs);
     fe.newPlayer();
-    World w(*vfs);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setShipClass(fe.player.shipClass);
+    TestWorld world(*vfs);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setShipClass(fe.player.shipClass);
     bool all = true, stuckBefore = false, inModelBox = false;
     // a gate chosen at another city is not used: every city is left through one of its own gates
     bool ownGate = true;
     for (int c = 0; c < 4; ++c) {
       const int other = (c + 1) % 4;
-      ownGate = CK(w.chooseExitGate(other, {})) && ownGate;
-      w.undock(c);
+      ownGate = CK(world.chooseExitGate(other, {})) && ownGate;
+      world.undock(c);
       float best = 1e9f;
-      for (const auto& [i, g] : w.cityGates(c)) {
-        const Vec3 d = w.gateExitPoint(i, g) - w.subPos();
+      for (const auto& [i, g] : world.cityGates(c)) {
+        const Vec3 d = world.gateExitPoint(i, g) - world.subPos();
         best = std::min(best, std::hypot(d.x, d.z));
       }
       ownGate = CK(best < 3000.0f) && ownGate;
@@ -357,47 +364,54 @@ void runShipCity() {
     fe.leaveCityRequested = false;
     const bool placed = fe.seaPlaced();
     for (int c = 0; c < 4; ++c) {
-      w.undock(c);
-      const Vec3 p0 = w.subPos();
+      world.undock(c);
+      const Vec3 p0 = world.subPos();
       Vec3 tp[10];
-      w.sub().testPoints(tp);
+      world.sub().testPoints(tp);
       for (const Vec3& q : tp) {
-        stuckBefore = stuckBefore || (c == 0 && w.debugInsideObject(q, 0, -1));
-        inModelBox = inModelBox || (c == 0 && w.debugInsideModelBox(q, 0));
+        stuckBefore = stuckBefore || (c == 0 && world.debugInsideObject(q, 0, -1));
+        inModelBox = inModelBox || (c == 0 && world.debugInsideModelBox(q, 0));
       }
-      w.subAction(SubAction::ThrottleUp, true);
-      for (int i = 0; i < 250; ++i) w.update(0.02f);  // 5 s
-      w.subAction(SubAction::ThrottleUp, false);
-      const float moved = std::hypot(w.subPos().x - p0.x, w.subPos().z - p0.z);
+      world.subAction(SubAction::ThrottleUp, true);
+      for (int i = 0; i < 250; ++i) world.update(0.02f);  // 5 s
+      world.subAction(SubAction::ThrottleUp, false);
+      const float moved = std::hypot(world.subPos().x - p0.x, world.subPos().z - p0.z);
       std::printf("undock city %d: moved %.0f cm in 5 s\n", c, moved);
       all = all && moved > 3000;
     }
     // FUN_004b5bf0: +0x228 = |box| / 400 (class 0: 3)
-    undockMoveOk = CK(ownGate) && CK(inCity) && CK(waits) && CK(placed) && CK(!stuckBefore) && CK(inModelBox) && CK(all) && CK(w.sub().pushDivisor() == 3);
+    undockMoveOk = CK(ownGate) && CK(inCity) && CK(waits) && CK(placed) && CK(!stuckBefore) && CK(inModelBox) &&
+                   CK(all) && CK(world.sub().pushDivisor() == 3);
   }
   // BLOWTANK at the start of climbing (FUN_004bdf80); **own addition** A193: fades out within 300 ms once the climb
   // state +0x2EC is over (the original plays the 12.9 s sound to its end)
   if (section({"tankSound"})) {
     FrontEnd fe(*vfs);
     fe.newPlayer();
-    World w(*vfs);
+    TestWorld world(*vfs);
     Mixer mx(*vfs, 22050);
-    w.setMixer(&mx);
-    w.setCargo(&fe.player.cargo);
-    w.setPlayer(&fe.player);
-    w.setShip(&fe.player.ship);
-    w.setShipClass(fe.player.shipClass);
-    w.setPose(300.5f, 300.5f, 3000, 0, 0);
-    w.subAction(SubAction::Climb, true);
-    const bool started = w.tankSoundPlaying();
-    for (int i = 0; i < 25; ++i) w.update(0.02f);
-    const bool held = w.tankSoundPlaying();
-    w.subAction(SubAction::Climb, false);
+    world.setMixer(&mx);
+    world.setCargo(&fe.player.cargo);
+    world.setPlayer(&fe.player);
+    world.setShip(&fe.player.ship);
+    world.setShipClass(fe.player.shipClass);
+    world.setPose(300.5f, 300.5f, 3000, 0, 0);
+    world.subAction(SubAction::Climb, true);
+    const bool started = world.tankSoundPlaying();
+    for (int i = 0; i < 25; ++i) world.update(0.02f);
+    const bool held = world.tankSoundPlaying();
+    world.subAction(SubAction::Climb, false);
     int t = 0;
-    while (w.sub().climbState() && t < 500) { w.update(0.02f); ++t; }
+    while (world.sub().climbState() && t < 500) {
+      world.update(0.02f);
+      ++t;
+    }
     const bool during = t > 0;
     int f = 0;
-    while (w.tankSoundPlaying() && f < 100) { w.update(0.02f); ++f; }
+    while (world.tankSoundPlaying() && f < 100) {
+      world.update(0.02f);
+      ++f;
+    }
     std::printf("tank sound: climb state ends %d ms after release, sound gone %d ms later\n", t * 20, f * 20);
     tankSoundOk = CK(started) && CK(held) && CK(during) && CK(t < 500) && CK(f >= 10) && CK(f <= 17);
   }
@@ -1127,23 +1141,23 @@ void runShipCity() {
     weapons::select(p, cat, 1);  // same key again: swap in the upgraded cartridge
     weapons::fire(p, cat, &strong);
     // mines: manual detonation
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pm;
     pm.ship.load(*vfs);
-    w.setCargo(&pm.cargo);
-    w.setPlayer(&pm);
-    w.setShip(&pm.ship);
-    w.setPose(300.5f, 300.5f, 3000, 0, 0);
+    world.setCargo(&pm.cargo);
+    world.setPlayer(&pm);
+    world.setShip(&pm.ship);
+    world.setPose(300.5f, 300.5f, 3000, 0, 0);
     ok = ok && cargo::place(pm, *mlaunch);
     weapons::applyUpgrade(pm, cat, 0, 1);  // launcher -> its loaded cartridge
     weapons::select(pm, cat, 1);
-    w.update(0.02f);
-    w.fireKey();
-    for (int i = 0; i < 600; ++i) w.update(0.02f);  // 12 s: without the upgrade it would have become a terrain mine
-    const int set = w.manualDetonate();
+    world.update(0.02f);
+    world.fireKey();
+    for (int i = 0; i < 600; ++i) world.update(0.02f);  // 12 s: without the upgrade it would have become a terrain mine
+    const int set = world.manualDetonate();
     // status text part (FUN_0042ae00): an upgraded weapon is named "Ausgebaut <class>"
     bool prefixed = false;
-    for (const World::WeaponLine& l : w.weaponLines())
+    for (const World::WeaponLine& l : world.weaponLines())
       if (!l.icon.empty()) prefixed = l.name.rfind("Ausgebaut ", 0) == 0;
     weaponUpOk = CK(ok) && CK(masks) && CK(city) && CK(price == 800) && CK(priceAbroad == 880) && CK(once) && CK(plain.damage == 30) &&
                  CK(strong.damage == 45) && CK(set == 1) && CK(prefixed);
@@ -1163,38 +1177,42 @@ void runShipCity() {
     std::fill(p.cargo.begin(), p.cargo.end(), -1);
     p.cargoAnchor.clear(); p.cargoFill.clear(); p.cargoState.clear(); p.cargoAmmo.clear(); p.cargoPacked.clear();
     p.cargoUpgrades.clear();
-    World w(*vfs);
-    w.setCargo(&p.cargo);
-    w.setPlayer(&p);
-    w.setShip(&p.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    TestWorld world(*vfs);
+    world.setCargo(&p.cargo);
+    world.setPlayer(&p);
+    world.setShip(&p.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
     LifeSupport ls;
     const bool placed = em && cargo::place(p, *em, -1, 2) && weapons::select(p, cat, 1);  // installed (dragged in)
     const int before = ls.energyUnits(p.ship);
-    w.update(0.02f);
+    world.update(0.02f);
     // a police boat 8 m ahead is a moving object of DAT_006439b8 too (FUN_00558fb0 -> MAAT vtable +0x48, type 5)
-    PoliceBoat* pb = w.policeForTests().boats().empty() ? nullptr : &w.policeForTests().boats()[0];
+    PoliceBoat* pb = world.policeForTests().boats().empty() ? nullptr : &world.policeForTests().boats()[0];
     int pbDamage0 = 0;
-    if (pb) { pb->active = true; pb->pos = w.subPos() + Vec3{0, 0, 800}; pbDamage0 = pb->damage; }
-    w.fireKey();
+    if (pb) {
+      pb->active = true;
+      pb->pos = world.subPos() + Vec3{0, 0, 800};
+      pbDamage0 = pb->damage;
+    }
+    world.fireKey();
     const bool boatHit = pb && pb->damage > pbDamage0;
     const int after = ls.energyUnits(p.ship);
-    const bool smoking = w.smokeMs() > 0;
-    for (int i = 0; i < 25; ++i) w.update(0.02f);
-    const bool clouds = w.effectsActive() > 0;
-    w.fireKey();  // within the cool-down
+    const bool smoking = world.smokeMs() > 0;
+    for (int i = 0; i < 25; ++i) world.update(0.02f);
+    const bool clouds = world.effectsActive() > 0;
+    world.fireKey();  // within the cool-down
     const int afterCool = ls.energyUnits(p.ship);
     while (p.ship.usePower(1)) {}
-    for (int i = 0; i < 120; ++i) w.update(0.02f);
-    const bool noPower = w.fireEmitter() == -1;
+    for (int i = 0; i < 120; ++i) world.update(0.02f);
+    const bool noPower = world.fireEmitter() == -1;
     // FUN_0054a240: a MAAT boat is a solid object (vtable +0x24 = 1) for the SARAC's test points, not for its own torpedo
     bool solidOk = false;
     if (pb) {
       pb->active = true;
-      pb->pos = w.subPos() + Vec3{0, 0, 5000};
-      const int bi = int(pb - &w.policeForTests().boats()[0]);
-      solidOk = w.debugInsideObject(pb->pos, 1100, -1) && !w.debugInsideObject(pb->pos, 1100, bi) &&
-                !w.debugInsideObject(pb->pos + Vec3{0, 5000, 0}, 1100, -1);
+      pb->pos = world.subPos() + Vec3{0, 0, 5000};
+      const int bi = int(pb - &world.policeForTests().boats()[0]);
+      solidOk = world.debugInsideObject(pb->pos, 1100, -1) && !world.debugInsideObject(pb->pos, 1100, bi) &&
+                !world.debugInsideObject(pb->pos + Vec3{0, 5000, 0}, 1100, -1);
       std::printf("solid objects: police boat %d\n", solidOk);
     }
     // BURST_EMITTER (vtable 0x599e24, FUN_005592e0): 10 shots, one used; a decoy rising from the SARAC + 3 m; an
@@ -1211,7 +1229,7 @@ void runShipCity() {
       q.cargoUpgrades.clear(); q.cargoDamage.clear();
       const CatalogItem* be = nullptr;
       for (const auto& it : cat.items) if (it.keyword == "BURST_EMITTER") be = &it;
-      World wb(*vfs);
+      TestWorld wb(*vfs);
       wb.setCargo(&q.cargo);
       wb.setPlayer(&q);
       wb.setShip(&q.ship);
@@ -1240,7 +1258,7 @@ void runShipCity() {
     // jammer (key J, FUN_0045fdc0 / FUN_0041f3e0): 2 units on, 2 more every 10 s, off again with J; text 198
     bool jamOk = false;
     {
-      World wj(*vfs);
+      TestWorld wj(*vfs);
       FrontEnd fj(*vfs);
       fj.newPlayer();
       fj.installStartTanks();
@@ -1271,49 +1289,52 @@ void runShipCity() {
     for (const auto& it : cat.items) if (it.keyword == "LIGHT_TORPEDO_LAUNCHER") launch = &it;
     int bleeds = -1, blood = -1, bleedDead = -1;  // guided run: the hit animal bleeds (FUN_00402940 / FUN_0047fc80)
     auto run = [&](bool guided, int* cand, int* locked, int* dmg) {
-      World w(*vfs);
+      TestWorld world(*vfs);
       Player pl;
       pl.ship.load(*vfs);
       if (launch) cargo::place(pl, *launch);
       if (guided) weapons::applyUpgrade(pl, cat, 0, 4);
       weapons::select(pl, cat, 1);
-      w.setCargo(&pl.cargo);
-      w.setPlayer(&pl);
-      w.setShip(&pl.ship);
-      const auto& d = w.animalData();
+      world.setCargo(&pl.cargo);
+      world.setPlayer(&pl);
+      world.setShip(&pl.ship);
+      const auto& d = world.animalData();
       int target = -1;
       for (int i = 0; i < int(d.animals().size()) && target < 0; ++i)
         if (d.types()[size_t(d.animals()[size_t(i)].type)].trupIndex == 64 &&
-            d.types()[size_t(d.animals()[size_t(i)].type)].maxDamageLevel > 0) target = i;
+            d.types()[size_t(d.animals()[size_t(i)].type)].maxDamageLevel > 0)
+          target = i;
       if (target < 0) return -1;
       Vec3 a;
       for (int k = 0; k < 60; ++k) {  // keep 50 m south of it, facing north (yaw 0)
-        w.animalPos(target, a);
-        w.setPose(w.worldToCellX(a.x), w.worldToCellZ(a.z - 12000), a.y - w.groundHeight(a.x, a.z - 12000), 0, 0);
-        w.update(0.02f);
+        world.animalPos(target, a);
+        world.setPose(world.worldToCellX(a.x), world.worldToCellZ(a.z - 12000),
+                      a.y - world.groundHeight(a.x, a.z - 12000), 0, 0);
+        world.update(0.02f);
       }
-      *cand = w.targetCandidate() == target;
-      *locked = w.lockedTarget() == target;
+      *cand = world.targetCandidate() == target;
+      *locked = world.lockedTarget() == target;
       // FUN_0043f510: "Zielerfassung aktiviert" once, bracket around the locked target in the 3D view
-      const std::string lockMsg = w.popMessage();
+      const std::string lockMsg = world.popMessage();
       std::vector<uint16_t> fb(640 * 480, 0);
-      w.setView(World::View::Forward);
-      w.draw(fb.data());
+      world.setView(World::View::Forward);
+      world.draw(fb.data());
       int bracket = 0;
       for (int y = 140; y < 340; ++y)
         for (int x = 220; x < 420; ++x) bracket += fb[size_t(y) * 640 + x] == 0xFFE0;
       if (guided && (lockMsg.find("Zielerfassung") == std::string::npos || bracket < 20)) *locked = 0;
       if (!guided && bracket > 0) *cand = 0;
-      w.animalPos(target, a);
-      w.setPose(w.worldToCellX(a.x), w.worldToCellZ(a.z - 12000), a.y - w.groundHeight(a.x, a.z - 12000), 10, 0);
+      world.animalPos(target, a);
+      world.setPose(world.worldToCellX(a.x), world.worldToCellZ(a.z - 12000),
+                    a.y - world.groundHeight(a.x, a.z - 12000), 10, 0);
       const int before = d.animals()[size_t(target)].damage;
-      w.fireKey();
-      for (int t2 = 0; t2 < 400; ++t2) w.update(0.02f);
+      world.fireKey();
+      for (int t2 = 0; t2 < 400; ++t2) world.update(0.02f);
       *dmg = d.animals()[size_t(target)].damage - before;
       if (guided) {
-        bleeds = w.debugBleeds();
+        bleeds = world.debugBleeds();
         blood = 0;
-        for (const auto& e : w.debugEffects()) blood += e.op == 2 && e.frameMs == 200;
+        for (const auto& e : world.debugEffects()) blood += e.op == 2 && e.frameMs == 200;
         bleedDead = d.animals()[size_t(target)].dead;
       }
       return target;
@@ -1336,11 +1357,11 @@ void runShipCity() {
     Player& p = fe.player;
     const CatalogItem* launch = nullptr;
     for (const auto& it : cat.items) if (it.keyword == "LIGHT_TORPEDO_LAUNCHER") launch = &it;
-    World w(*vfs);
-    w.setCargo(&p.cargo);
-    w.setPlayer(&p);
-    w.setShip(&p.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    TestWorld world(*vfs);
+    world.setCargo(&p.cargo);
+    world.setPlayer(&p);
+    world.setShip(&p.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
     int tankSlot = -1;
     for (int sl = 0; sl < int(p.ship.slots().size()); ++sl)
       if (p.ship.tank(sl) && p.ship.tank(sl)->kind == 0) tankSlot = sl;
@@ -1355,7 +1376,7 @@ void runShipCity() {
     int gb = -1;
     if (good && cargo::place(p, *good))
       for (int b = 0; b < int(p.cargo.size()); ++b) if (p.cargo[size_t(b)] == good->id && gb < 0) gb = cargo::anchorOf(p, b);
-    for (int i = 0; i < 20; ++i) w.debugDamageShip(60, 0);
+    for (int i = 0; i < 20; ++i) world.debugDamageShip(60, 0);
     const int goodD = gb >= 0 && gb < int(p.cargoDamage.size()) ? p.cargoDamage[size_t(gb)] : -1;
     const int tankD = tankSlot >= 0 ? p.ship.tank(tankSlot)->damage : -1;
     const int cargoD = lb >= 0 ? p.cargoDamage[size_t(lb)] : -1;
@@ -1381,10 +1402,11 @@ void runShipCity() {
       if (lb >= 0 && cargo::anchorOf(p, b) == lb && mLaunch < 0) mLaunch = sl.maskId;
       if (p.cargo[size_t(b)] < 0 && mEmpty < 0) mEmpty = sl.maskId;
     }
-    const bool statusOk = mLaunch >= 0 && mEmpty >= 0 && w.statusColour(mLaunch) == 0x6000 &&
-                          w.statusColour(mEmpty) == uint16_t(((0x1e & 0xf8) << 8) | ((0x1e & 0xfc) << 3) | (0x1e >> 3));
-    std::printf("status silhouette: damaged launcher bay %04X, empty bay %04X\n", mLaunch >= 0 ? w.statusColour(mLaunch) : 0,
-                mEmpty >= 0 ? w.statusColour(mEmpty) : 0);
+    const bool statusOk =
+        mLaunch >= 0 && mEmpty >= 0 && world.statusColour(mLaunch) == 0x6000 &&
+        world.statusColour(mEmpty) == uint16_t(((0x1e & 0xf8) << 8) | ((0x1e & 0xfc) << 3) | (0x1e >> 3));
+    std::printf("status silhouette: damaged launcher bay %04X, empty bay %04X\n",
+                mLaunch >= 0 ? world.statusColour(mLaunch) : 0, mEmpty >= 0 ? world.statusColour(mEmpty) : 0);
     weapons::select(p, cat, 1);
     weapons::fire(p, cat, &sh);
     klpOk = CK(statusOk) && CK(tankD > 0) && CK(cargoD > 0) && CK(t) && CK(lost >= 4) && CK(lost <= 5) && CK(t->fill == fill0 - lost) && CK(price == expect) &&
@@ -1399,11 +1421,11 @@ void runShipCity() {
     fe.newPlayer();
     fe.installStartTanks();
     Player& p = fe.player;
-    World w(*vfs);
-    w.setCargo(&p.cargo);
-    w.setPlayer(&p);
-    w.setShip(&p.ship);
-    w.setPose(300.5f, 300.5f, 1500, 0, 0);
+    TestWorld world(*vfs);
+    world.setCargo(&p.cargo);
+    world.setPlayer(&p);
+    world.setShip(&p.ship);
+    world.setPose(300.5f, 300.5f, 1500, 0, 0);
     ShipSystems::Tank* tank = nullptr;
     for (int sl = 0; sl < int(p.ship.slots().size()); ++sl)
       if (p.ship.tank(sl) && p.ship.tank(sl)->kind == 0) tank = p.ship.tank(sl);
@@ -1416,7 +1438,7 @@ void runShipCity() {
       for (int framesPerSecond : {10, 30, 50, 60, 144}) {
         tank->leak = 0;
         const int fill = tank->fill;
-        for (int frame = 0; frame < 2 * framesPerSecond; ++frame) w.update(1.0f / float(framesPerSecond));
+        for (int frame = 0; frame < 2 * framesPerSecond; ++frame) world.update(1.0f / float(framesPerSecond));
         runs.push_back({framesPerSecond, tank->fill == fill ? tank->leak / perTick : -1.0});
       }
     }

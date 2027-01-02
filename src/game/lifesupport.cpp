@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include "game/tick.h"
 
 namespace sarac {
 namespace {
@@ -55,8 +56,8 @@ void LifeSupport::tick(ShipSystems& ship, const ShipClass& cls, const Input& in)
 int LifeSupport::dueTicks(float dt) {
   int ticks = 0;
   tickAcc_ += dt;
-  while (tickAcc_ >= 0.02f) {
-    tickAcc_ -= 0.02f;
+  while (tickAcc_ >= kTickSeconds) {
+    tickAcc_ -= kTickSeconds;
     ++ticks;
   }
   return ticks;

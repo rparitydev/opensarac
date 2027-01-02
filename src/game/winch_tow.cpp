@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include "core/fixmath.h"
+#include "core/math_constants.h"
 #include "game/sub.h"
 
 namespace sarac {
@@ -56,7 +57,7 @@ bool towFollowStep(TowFollow& f, const Vec3& tpos, float tyaw, float tpitch, flo
       step(dp, f.a1);
       step(dr, f.a2);
       step(dy, f.a3);
-      constexpr double kRad = 2.0 * 3.14159265358979323846 / 4096.0;
+      constexpr double kRad = 2.0 * kPi / 4096.0;
       f.yaw = float((f.a3 & 0xfff) * kRad);
       f.pitch = float(f.a1 * kRad);
       f.roll = float(f.a2 * kRad);

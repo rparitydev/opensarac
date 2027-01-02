@@ -8,8 +8,8 @@
 
 namespace sarac::server {
 
-std::vector<MineField::Entry> loadMines(db::Connection& c);
+std::vector<MineField::Entry> loadMines(db::Connection& conn);
 // replaces the stored mines with the given list (one transaction)
-void saveMines(db::Connection& c, const std::vector<MineField::Entry>& mines);
+void saveMines(db::Connection& conn, const std::vector<MineField::Entry>& mines);
 
 }  // namespace sarac::server

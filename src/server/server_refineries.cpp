@@ -34,168 +34,177 @@ namespace sarac::server {
 
 using namespace sarac::net;
 
-int64_t Server::placeDistance(int r, int place, const int32_t pos[3]) const {
-  const RefineryPlace& p = refineries_.refinery(r).places[size_t(place)];
-  return std::abs(int64_t{wrapDelta(wrapWorld(float(p.x)), pos[0])}) +
-         std::abs(int64_t{wrapDelta(wrapWorld(float(p.z)), pos[2])});
+int64_t Server::placeDistance(int refinery, int place, const int32_t pos[3]) const {
+  const RefineryPlace& placeState = refineries_.refinery(refinery).places[size_t(place)];
+  return std::abs(int64_t{wrapDelta(wrapWorld(float(placeState.x)), pos[0])}) +
+         std::abs(int64_t{wrapDelta(wrapWorld(float(placeState.z)), pos[2])});
 }
 
-RefineryState Server::refineryState(int r, uint32_t player, int64_t wallSeconds) const {
+RefineryState Server::refineryState(int refinery, uint32_t player, int64_t wallSeconds) const {
   // the original server: per receiver (byte 4 bit 7 = his), owner city, units, owner name
-  RefineryState m;
-  m.refinery = uint8_t(r);
-  m.owner = uint8_t(refineries_.stateFor(r, player));
-  const RefineryOwner& o = refineries_.owner(r);
-  m.city = uint8_t(std::clamp(o.city, 0, 6));
-  m.name = o.cityOwned ? std::string() : o.name.substr(0, 32);
-  m.refName = o.refName.substr(0, 32);  // the original server
-  if (m.owner == 1) {  // only the owner sees the account and the automatic transport
-    m.account = int32_t(std::clamp<int64_t>(o.account, 0, 0x7FFFFFFF));
-    m.autoTransport = o.autoTransport ? 1 : 0;
+  RefineryState state;
+  state.refinery = uint8_t(refinery);
+  state.owner = uint8_t(refineries_.stateFor(refinery, player));
+  const RefineryOwner& owner = refineries_.owner(refinery);
+  state.city = uint8_t(std::clamp(owner.city, 0, 6));
+  state.name = owner.cityOwned ? std::string() : owner.name.substr(0, 32);
+  state.refName = owner.refName.substr(0, 32);  // the original server
+  if (state.owner == 1) {  // only the owner sees the account and the automatic transport
+    state.account = int32_t(std::clamp<int64_t>(owner.account, 0, 0x7FFFFFFF));
+    state.autoTransport = owner.autoTransport ? 1 : 0;
   }
-  for (const RefineryPlace& p : refineries_.refinery(r).places) {
-    RefineryState::Place q;
-    q.level = uint8_t(std::clamp(p.level, 0, 5));
-    q.damage = uint32_t(std::max(p.damage, 0));
-    q.ageS = p.level ? uint32_t(std::clamp<int64_t>(wallSeconds - p.placedS, 0, 0x7FFFFFFF)) : 0;
-    m.places.push_back(q);
+  for (const RefineryPlace& placeState : refineries_.refinery(refinery).places) {
+    RefineryState::Place placeMsg;
+    placeMsg.level = uint8_t(std::clamp(placeState.level, 0, 5));
+    placeMsg.damage = uint32_t(std::max(placeState.damage, 0));
+    placeMsg.ageS =
+        placeState.level ? uint32_t(std::clamp<int64_t>(wallSeconds - placeState.placedS, 0, 0x7FFFFFFF)) : 0;
+    state.places.push_back(placeMsg);
   }
-  return m;
+  return state;
 }
 
-void Server::sendRefineries(Session& s, int64_t wallSeconds) {
+void Server::sendRefineries(Session& session, int64_t wallSeconds) {
   for (int r = 0; r < refineries_.count(); ++r) {
-    t_.send(s.conn, encode(refineryState(r, s.player.index, wallSeconds)), Delivery::Reliable);
+    t_.send(session.conn, encode(refineryState(r, session.player.index, wallSeconds)), Delivery::Reliable);
     // the original server: 0x48 (regulators, stock) per own refinery, then 0x49
-    if (!refineries_.owner(r).cityOwned && refineries_.owner(r).player == s.player.index) {
-      sendStock(s, r);
+    if (!refineries_.owner(r).cityOwned && refineries_.owner(r).player == session.player.index) {
+      sendStock(session, r);
       RefineryUpgradePrices up;  // the own prices for the factory rows
       up.refinery = uint8_t(r);
       for (int i = 0; i < 6; ++i) up.prices[size_t(i)] = std::clamp(refineries_.owner(r).upgradePrices[size_t(i)], 0, kMaxUpgradePrice);
-      t_.send(s.conn, encode(up), Delivery::Reliable);
+      t_.send(session.conn, encode(up), Delivery::Reliable);
     }
   }
 }
 
-void Server::refineryChanged(int r, int64_t wallSeconds) {
-  saveRefineryNow(r);
+void Server::refineryChanged(int refinery, int64_t wallSeconds) {
+  saveRefineryNow(refinery);
   // 0x51 / 0x54 to all (the original server); the owner bit is per receiver
-  for (auto& [c, o] : sessions_)
-    if (o.loggedIn && !o.closing) t_.send(o.conn, encode(refineryState(r, o.player.index, wallSeconds)), Delivery::Reliable);
-  sendSellInfo(r);  // after account / owner changes, like the original server
+  for (auto& [conn, session] : sessions_)
+    if (session.loggedIn && !session.closing)
+      t_.send(session.conn, encode(refineryState(refinery, session.player.index, wallSeconds)), Delivery::Reliable);
+  sendSellInfo(refinery);  // after account / owner changes, like the original server
 }
 
-void Server::onRefineryBox(Session& s, const std::vector<uint8_t>& data, int64_t nowMs, int64_t wallSeconds) {
-  auto m = decodeRefineryBox(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery box");
+void Server::onRefineryBox(Session& sender, const std::vector<uint8_t>& data, int64_t nowMs, int64_t wallSeconds) {
+  auto msg = decodeRefineryBox(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery box");
   // refusal 0x50 / 0x52 to the sender: its client drops the unit into the sea
   auto refuse = [&] {
     ++refusedRefinery_;
-    RefineryBox a = *m;
-    a.refused = true;
-    t_.send(s.conn, encode(a), Delivery::Reliable);
+    RefineryBox answer = *msg;
+    answer.refused = true;
+    t_.send(sender.conn, encode(answer), Delivery::Reliable);
   };
-  const int r = m->refinery, k = m->place, level = m->level;
+  const int refinery = msg->refinery, place = msg->place, level = msg->level;
   // FULL_GAME handlers only (no refineries in the combat games); GetNumber / GetPlatformNumber in range
-  if (cfg_.combat() || !s.started || !s.hasState || m->refused || r >= refineries_.count() ||
-      k >= int(refineries_.refinery(r).places.size()))
+  if (cfg_.combat() || !sender.started || !sender.hasState || msg->refused || refinery >= refineries_.count() ||
+      place >= int(refineries_.refinery(refinery).places.size()))
     return refuse();
-  const bool tower = refineries_.refinery(r).places[size_t(k)].torpedo;
+  const bool tower = refineries_.refinery(refinery).places[size_t(place)].torpedo;
   // A251: launched only when stopped (placeRefineryBox / placeTorpedoTower `stopped`, text 140)
-  if (m->stage == 0 && std::hypot(double(s.state.vel[0]), double(s.state.vel[2])) > refRules_.boxStoppedSpeed)
+  if (msg->stage == 0 &&
+      std::hypot(double(sender.state.vel[0]), double(sender.state.vel[2])) > refRules_.boxStoppedSpeed)
     return refuse();
   const int64_t flightMs = int64_t{refRules_.boxFlightSeconds} * 1000;
-  std::erase_if(s.boxFlights, [&](const Session::BoxFlight& f) { return nowMs - f.ms > flightMs; });
+  std::erase_if(sender.boxFlights, [&](const Session::BoxFlight& flight) { return nowMs - flight.ms > flightMs; });
   if (tower) {
     // 0x55 (refused 0x56: a foreign owner, a tower on the platform); own (A254): the
     // client's rules (placeTorpedoTower: own refinery), the platform within reach, the tower device in the server's
     // inventory. 0x57: platform still free, the damage from the server's device
-    if (m->stage == 0) {
-      if (refineries_.checkTower(r, k, s.player.index) != 0 || placeDistance(r, k, s.state.pos) > refRules_.boxReach)
+    if (msg->stage == 0) {
+      if (refineries_.checkTower(refinery, place, sender.player.index) != 0 ||
+          placeDistance(refinery, place, sender.state.pos) > refRules_.boxReach)
         return refuse();
-      auto it = std::find_if(s.items.begin(), s.items.end(), [&](const inv::Item& i) {
-        const CatalogItem* c = game_.catalog().find(i.id);
-        return c && c->keyword == "WEAPON_TORPEDO_TOWER";
+      auto it = std::find_if(sender.items.begin(), sender.items.end(), [&](const inv::Item& item) {
+        const CatalogItem* catalogItem = game_.catalog().find(item.id);
+        return catalogItem && catalogItem->keyword == "WEAPON_TORPEDO_TOWER";
       });
-      if (it == s.items.end()) return refuse();
-      s.boxFlights.push_back({r, k, 0, it->damage / 10000, nowMs});  // useTorpedoTower: ( / 10000) * 150 / 150
-      s.items.erase(it);
-      saveCargo(s);
+      if (it == sender.items.end()) return refuse();
+      // useTorpedoTower: ( / 10000) * 150 / 150
+      sender.boxFlights.push_back({refinery, place, 0, it->damage / 10000, nowMs});
+      sender.items.erase(it);
+      saveCargo(sender);
       return;
     }
-    auto f = std::find_if(s.boxFlights.begin(), s.boxFlights.end(),
-                          [&](const Session::BoxFlight& b) { return b.refinery == r && b.place == k && b.level == 0; });
-    if (f == s.boxFlights.end()) return refuse();
-    const int pts = f->damage;
-    s.boxFlights.erase(f);
-    if (!refineries_.setTower(r, k, pts, s.player.index)) return refuse();
-    refineryChanged(r, wallSeconds);
+    auto flight =
+        std::find_if(sender.boxFlights.begin(), sender.boxFlights.end(), [&](const Session::BoxFlight& entry) {
+          return entry.refinery == refinery && entry.place == place && entry.level == 0;
+        });
+    if (flight == sender.boxFlights.end()) return refuse();
+    const int pts = flight->damage;
+    sender.boxFlights.erase(flight);
+    if (!refineries_.setTower(refinery, place, pts, sender.player.index)) return refuse();
+    refineryChanged(refinery, wallSeconds);
     return;
   }
-  if (m->stage == 0) {
+  if (msg->stage == 0) {
     // 0x4F: the client's rules (FUN_00511590 / the original server: foreign owner, level present, place used,
     // level 1 first), own (A251): the place within the beam's reach, the unit in the server's inventory
-    if (refineries_.check(r, k, level, s.player.index) != 0 || placeDistance(r, k, s.state.pos) > refRules_.boxReach)
+    if (refineries_.check(refinery, place, level, sender.player.index) != 0 ||
+        placeDistance(refinery, place, sender.state.pos) > refRules_.boxReach)
       return refuse();
     const std::string key = "REFINERY_BOX_" + std::to_string(level);
-    auto it = std::find_if(s.items.begin(), s.items.end(), [&](const inv::Item& i) {
-      const CatalogItem* c = game_.catalog().find(i.id);
-      return c && c->keyword == key;
+    auto it = std::find_if(sender.items.begin(), sender.items.end(), [&](const inv::Item& item) {
+      const CatalogItem* catalogItem = game_.catalog().find(item.id);
+      return catalogItem && catalogItem->keyword == key;
     });
-    if (it == s.items.end()) return refuse();
-    s.boxFlights.push_back({r, k, level, it->damage, nowMs});
-    s.items.erase(it);
-    saveCargo(s);
+    if (it == sender.items.end()) return refuse();
+    sender.boxFlights.push_back({refinery, place, level, it->damage, nowMs});
+    sender.items.erase(it);
+    saveCargo(sender);
     return;
   }
   // 0x51: only a unit this player launched to this place
-  auto f = std::find_if(s.boxFlights.begin(), s.boxFlights.end(), [&](const Session::BoxFlight& b) {
-    return b.refinery == r && b.place == k && b.level == level;
+  auto flight = std::find_if(sender.boxFlights.begin(), sender.boxFlights.end(), [&](const Session::BoxFlight& entry) {
+    return entry.refinery == refinery && entry.place == place && entry.level == level;
   });
-  if (f == s.boxFlights.end()) return refuse();
-  const int damage = f->damage;
-  s.boxFlights.erase(f);
-  const RefineryOwner who{s.player.index, s.player.name, s.player.city, false};
+  if (flight == sender.boxFlights.end()) return refuse();
+  const int damage = flight->damage;
+  sender.boxFlights.erase(flight);
+  const RefineryOwner who{sender.player.index, sender.player.name, sender.player.city, false};
   bool claimed = false;
-  if (refineries_.setBox(r, k, level, damage, who, wallSeconds, &claimed) != 0) return refuse();
+  if (refineries_.setBox(refinery, place, level, damage, who, wallSeconds, &claimed) != 0) return refuse();
   if (claimed) {  // the original server, Player += 1, CITY += 1 and the war by supremacy
-    s.player.refineryCount = refineries_.ownedBy(s.player.index);
-    players_.update(s.player);
+    sender.player.refineryCount = refineries_.ownedBy(sender.player.index);
+    players_.update(sender.player);
     supremacy(who.city, refineries_.activeCount(), true);
   }
-  refineryChanged(r, wallSeconds);
+  refineryChanged(refinery, wallSeconds);
   // A276: FUN_004a6870 at the sender of 0x51 (confirmation, bit 7 of byte 0x0B): event 0xB, index = level - 1
-  addScore(s, 0xB, level - 1, false);
+  addScore(sender, 0xB, level - 1, false);
   ++refineryScores_;
 }
 
-void Server::onRefineryDamage(Session& s, const std::vector<uint8_t>& data, int64_t nowMs, int64_t wallSeconds) {
-  auto m = decodeRefineryDamage(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery damage");
-  const int r = m->refinery, k = m->place;
+void Server::onRefineryDamage(Session& sender, const std::vector<uint8_t>& data, int64_t nowMs, int64_t wallSeconds) {
+  auto msg = decodeRefineryDamage(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery damage");
+  const int refinery = msg->refinery, place = msg->place;
   // the original server: damage <= 130, a unit on the place; own (A251): a launch of the shooter not long ago,
   // at most one hit per unit place and launch, the place within the shooter's sight
-  bool ok = !cfg_.combat() && s.started && s.hasState && m->damage <= refRules_.maxHitDamage && r < refineries_.count() &&
-            k < int(refineries_.refinery(r).places.size());
+  bool ok = !cfg_.combat() && sender.started && sender.hasState && msg->damage <= refRules_.maxHitDamage &&
+            refinery < refineries_.count() && place < int(refineries_.refinery(refinery).places.size());
   if (ok) {
-    const RefineryPlace& p = refineries_.refinery(r).places[size_t(k)];
-    ok = p.level > 0 && nowMs - s.lastShotMs <= int64_t{refRules_.hitAfterShotSeconds} * 1000 &&
-         placeDistance(r, k, s.state.pos) <= refRules_.hitReach;
+    const RefineryPlace& placeState = refineries_.refinery(refinery).places[size_t(place)];
+    ok = placeState.level > 0 && nowMs - sender.lastShotMs <= int64_t{refRules_.hitAfterShotSeconds} * 1000 &&
+         placeDistance(refinery, place, sender.state.pos) <= refRules_.hitReach;
   }
-  if (ok && s.hitShotMs != s.lastShotMs) {
-    s.hitShotMs = s.lastShotMs;
-    s.hitsOnShot = 0;
+  if (ok && sender.hitShotMs != sender.lastShotMs) {
+    sender.hitShotMs = sender.lastShotMs;
+    sender.hitsOnShot = 0;
   }
-  if (!ok || ++s.hitsOnShot > refRules_.hitsPerShot) {
+  if (!ok || ++sender.hitsOnShot > refRules_.hitsPerShot) {
     ++refusedRefinery_;
     return;
   }
-  s.attacked[r] = nowMs;  // refinery (FUN_005128b0): its towers shoot at the attacker
-  applyRefineryDamage(r, k, m->damage, nowMs, wallSeconds, &s);
+  sender.attacked[refinery] = nowMs;  // refinery (FUN_005128b0): its towers shoot at the attacker
+  applyRefineryDamage(refinery, place, msg->damage, nowMs, wallSeconds, &sender);
 }
 
-void Server::applyRefineryDamage(int r, int k, int damage, int64_t nowMs, int64_t wallSeconds, Session* shooter) {
-  const RefineryPlace& hit = refineries_.refinery(r).places[size_t(k)];
+void Server::applyRefineryDamage(int refinery, int place, int damage, int64_t nowMs, int64_t wallSeconds,
+                                 Session* shooter) {
+  const RefineryPlace& hit = refineries_.refinery(refinery).places[size_t(place)];
   const int maxPoints = hit.torpedo ? refRules_.maxTowerDamage : refRules_.maxBoxDamage[size_t(hit.level - 1)];
   // A276: the units and the owner before the hit, for the destroyer's points (FUN_004a6ab0 reads its own
   // copy of the refinery before it removes the unit). Towers are not units (0x5A, no points); mine hits (shooter null,
@@ -204,19 +213,19 @@ void Server::applyRefineryDamage(int r, int k, int damage, int64_t nowMs, int64_
   const int hitLevel = hit.level;
   std::vector<int> levels;
   if (unit && hitLevel == 1)
-    for (const RefineryPlace& p : refineries_.refinery(r).places)
-      if (!p.torpedo && p.level > 0) levels.push_back(p.level);
+    for (const RefineryPlace& placeState : refineries_.refinery(refinery).places)
+      if (!placeState.torpedo && placeState.level > 0) levels.push_back(placeState.level);
   if (unit && hitLevel > 1) levels.push_back(hitLevel);
-  const RefineryOwner owner0 = refineries_.owner(r);
+  const RefineryOwner owner0 = refineries_.owner(refinery);
   RefineryOwner lost;
-  const int res = refineries_.addDamage(r, k, damage, maxPoints, &lost);
+  const int res = refineries_.addDamage(refinery, place, damage, maxPoints, &lost);
   if (res == 2 && unit && shooter && scores_.loaded()) {
     const int home = shooter->player.city;
     const bool own = !owner0.cityOwned && owner0.player && owner0.player == shooter->player.index;
     const int ownerCity = !owner0.player && !owner0.cityOwned ? -1 : own ? home : owner0.city;
     const bool war = cityWar(ownerCity, home);
     const bool banned = ownerCity >= 1 && ownerCity <= 4 && ((shooter->player.cityFlags >> (ownerCity - 1)) & 1);
-    const int ev = sarac::refineryBoxPoints(ownerCity, home, war, banned);
+    const int ev = sarac::refineryBoxPoints(ownerCity, home, {.atWar = war, .banned = banned});
     const bool expel = ownerCity >= 0 && sarac::refineryLossExpels(owner0.cityOwned, own, ownerCity, home);
     if (ev >= 0)
       for (size_t i = 0; i < levels.size(); ++i) {
@@ -224,18 +233,18 @@ void Server::applyRefineryDamage(int r, int k, int damage, int64_t nowMs, int64_
         ++refineryScores_;
       }
   }
-  refineryAlarm(r, nowMs);
+  refineryAlarm(refinery, nowMs);
   if (lost.player) {  // the owner's counter (Player -= 1) and the refinery account goes to him
     bool online = false;
-    for (auto& [c, o] : sessions_)
-      if (o.loggedIn && o.player.index == lost.player) {
+    for (auto& [conn, session] : sessions_)
+      if (session.loggedIn && session.player.index == lost.player) {
         // online the original leaves it to his client (FUN_005148d0: Player +=); OpenSARAC books it on the
         // server as well (the client's next cargo report carries the same credits, A253)
         online = true;
-        o.player.refineryCount = refineries_.ownedBy(o.player.index);
-        o.player.account += int(std::min<int64_t>(lost.account, 0x7FFFFFFF));
-        players_.update(o.player);
-        saveCargo(o);
+        session.player.refineryCount = refineries_.ownedBy(session.player.index);
+        session.player.account += int(std::min<int64_t>(lost.account, 0x7FFFFFFF));
+        players_.update(session.player);
+        saveCargo(session);
       }
     if (!online && lost.account > 0) {
       const uint32_t owner = lost.player;
@@ -248,14 +257,14 @@ void Server::applyRefineryDamage(int r, int k, int damage, int64_t nowMs, int64_
     // CITY -= 1, then the test with the refinery still counted as active (the original server comes later)
     supremacy(lost.city, refineries_.activeCount() + 1, false);
   }
-  refineryChanged(r, wallSeconds);
+  refineryChanged(refinery, wallSeconds);
 }
 
 WarFlags Server::warFlags() const {
-  WarFlags m;
+  WarFlags flags;
   for (int c = 1; c <= 6; ++c)
-    for (int k = 0; k < 6; ++k) m.war[size_t(c - 1)][size_t(k)] = economy_.city(c).war[size_t(k)] ? 1 : 0;
-  return m;
+    for (int k = 0; k < 6; ++k) flags.war[size_t(c - 1)][size_t(k)] = economy_.city(c).war[size_t(k)] ? 1 : 0;
+  return flags;
 }
 
 // CITY is the number of logged-in players whose home is this city - set 0 in the original server,
@@ -265,17 +274,18 @@ WarFlags Server::warFlags() const {
 // every price tick (**approximation** A245: the same number without the original's running counter)
 void Server::countCityPlayers() {
   if (!economy_.loaded() || cfg_.combat()) return;
-  std::array<uint32_t, CityEconomy::kCities> n{};
-  for (const auto& [c, o] : sessions_)
-    if (o.loggedIn && o.player.city >= 1 && o.player.city <= CityEconomy::kCities) ++n[size_t(o.player.city - 1)];
-  for (int c = 1; c <= CityEconomy::kCities; ++c) economy_.city(c).usage = n[size_t(c - 1)];
+  std::array<uint32_t, CityEconomy::kCities> playersPerCity{};
+  for (const auto& [conn, session] : sessions_)
+    if (session.loggedIn && session.player.city >= 1 && session.player.city <= CityEconomy::kCities)
+      ++playersPerCity[size_t(session.player.city - 1)];
+  for (int c = 1; c <= CityEconomy::kCities; ++c) economy_.city(c).usage = playersPerCity[size_t(c - 1)];
 }
 
 void Server::supremacy(int city, int active, bool war) {
   // the original server accepts the main cities 1..4 only
   if (city < 1 || city > 4) return;
-  const int n = refineries_.cityCount(city);
-  if (!(active / 2 <= n && n > 3)) return;
+  const int refineryCount = refineries_.cityCount(city);
+  if (!(active / 2 <= refineryCount && refineryCount > 3)) return;
   for (int other = 1; other <= 4; ++other)
     if (other != city) {
       economy_.city(city).war[size_t(other - 1)] = war;
@@ -286,29 +296,31 @@ void Server::supremacy(int city, int active, bool war) {
   sendToAll(encode(warFlags()));
 }
 
-void Server::onRefineryAccount(Session& s, const std::vector<uint8_t>& data, int64_t wallSeconds) {
-  auto m = decodeRefineryAccount(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery account");
+void Server::onRefineryAccount(Session& sender, const std::vector<uint8_t>& data, int64_t wallSeconds) {
+  auto msg = decodeRefineryAccount(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery account");
   // the original server: refused (0x5C) when the account would become negative. Own (A253): only the owner (the
   // original lets anybody), a deposit only from the credits the server knows, the change booked on his credits too
-  const int r = m->refinery;
-  const int64_t change = m->amount;
-  bool ok = m->kind == 0 && !cfg_.combat() && s.started && r < refineries_.count();
+  const int refinery = msg->refinery;
+  const int64_t change = msg->amount;
+  bool ok = msg->kind == 0 && !cfg_.combat() && sender.started && refinery < refineries_.count();
   if (ok) {
-    const RefineryOwner& o = refineries_.owner(r);
-    ok = !o.cityOwned && o.player == s.player.index && (change <= 0 || change <= int64_t{s.player.account}) &&
-         -change <= int64_t{0x7FFFFFFF} - std::max(s.player.account, 0);
+    const RefineryOwner& owner = refineries_.owner(refinery);
+    ok = !owner.cityOwned && owner.player == sender.player.index &&
+         (change <= 0 || change <= int64_t{sender.player.account}) &&
+         -change <= int64_t{0x7FFFFFFF} - std::max(sender.player.account, 0);
   }
-  if (!ok || !refineries_.changeAccount(r, change)) {
+  if (!ok || !refineries_.changeAccount(refinery, change)) {
     ++refusedRefinery_;
-    t_.send(s.conn, encode(RefineryAccount{m->refinery, 2, m->amount}), Delivery::Reliable);
+    t_.send(sender.conn, encode(RefineryAccount{msg->refinery, 2, msg->amount}), Delivery::Reliable);
     return;
   }
-  s.player.account -= int(change);
-  saveCargo(s);
-  t_.send(s.conn, encode(RefineryAccount{m->refinery, 1, int32_t(refineries_.owner(r).account)}), Delivery::Reliable);
-  refineryChanged(r, wallSeconds);  // the account to the owner (0x5E to the visitors: with the customer trade)
-  autoTransport(r, &s, wallSeconds);  // the original server above 0x53C9
+  sender.player.account -= int(change);
+  saveCargo(sender);
+  t_.send(sender.conn, encode(RefineryAccount{msg->refinery, 1, int32_t(refineries_.owner(refinery).account)}),
+          Delivery::Reliable);
+  refineryChanged(refinery, wallSeconds);  // the account to the owner (0x5E to the visitors: with the customer trade)
+  autoTransport(refinery, &sender, wallSeconds);  // the original server above 0x53C9
 }
 
 int Server::repairRate(const std::string& keyword) const {
@@ -317,150 +329,153 @@ int Server::repairRate(const std::string& keyword) const {
   return 0;
 }
 
-void Server::onRefineryRepair(Session& s, const std::vector<uint8_t>& data, int64_t wallSeconds) {
-  auto m = decodeRefineryRepair(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery repair");
+void Server::onRefineryRepair(Session& sender, const std::vector<uint8_t>& data, int64_t wallSeconds) {
+  auto msg = decodeRefineryRepair(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery repair");
   // the original server: refused (0x65 / 0x67) for a foreign owner or nothing on the place; own
   // (A254): only the owner, only a damaged unit / tower, and the repair price of the client (boxRepairPrice /
   // towerRepairPrice with the device's repair rate) is taken from the credits the server knows
-  const int r = m->refinery, k = m->place;
-  bool ok = m->kind == 0 && !cfg_.combat() && s.started && r < refineries_.count() &&
-            k < int(refineries_.refinery(r).places.size());
+  const int refinery = msg->refinery, place = msg->place;
+  bool ok = msg->kind == 0 && !cfg_.combat() && sender.started && refinery < refineries_.count() &&
+            place < int(refineries_.refinery(refinery).places.size());
   int price = 0;
   if (ok) {
-    const RefineryOwner& o = refineries_.owner(r);
-    const RefineryPlace& p = refineries_.refinery(r).places[size_t(k)];
-    ok = !o.cityOwned && o.player == s.player.index && p.level > 0 && p.damage > 0;
+    const RefineryOwner& owner = refineries_.owner(refinery);
+    const RefineryPlace& placeState = refineries_.refinery(refinery).places[size_t(place)];
+    ok = !owner.cityOwned && owner.player == sender.player.index && placeState.level > 0 && placeState.damage > 0;
     if (ok)
-      price = p.torpedo ? towerRepairPrice(p, repairRate("WEAPON_TORPEDO_TOWER"))
-                        : boxRepairPrice(p, repairRate("REFINERY_BOX_" + std::to_string(p.level)));
-    ok = ok && price >= 0 && price <= s.player.account;
+      price = placeState.torpedo
+                  ? towerRepairPrice(placeState, repairRate("WEAPON_TORPEDO_TOWER"))
+                  : boxRepairPrice(placeState, repairRate("REFINERY_BOX_" + std::to_string(placeState.level)));
+    ok = ok && price >= 0 && price <= sender.player.account;
   }
-  if (!ok || !refineries_.repair(r, k)) {
+  if (!ok || !refineries_.repair(refinery, place)) {
     ++refusedRefinery_;
-    t_.send(s.conn, encode(RefineryRepair{m->refinery, m->place, 2}), Delivery::Reliable);
+    t_.send(sender.conn, encode(RefineryRepair{msg->refinery, msg->place, 2}), Delivery::Reliable);
     return;
   }
-  s.player.account -= price;
-  saveCargo(s);
-  t_.send(s.conn, encode(RefineryRepair{m->refinery, m->place, 1}), Delivery::Reliable);
-  refineryChanged(r, wallSeconds);  // the repaired place to all (the original server)
+  sender.player.account -= price;
+  saveCargo(sender);
+  t_.send(sender.conn, encode(RefineryRepair{msg->refinery, msg->place, 1}), Delivery::Reliable);
+  refineryChanged(refinery, wallSeconds);  // the repaired place to all (the original server)
 }
 
-void Server::refineryAlarm(int r, int64_t nowMs) {
+void Server::refineryAlarm(int refinery, int64_t nowMs) {
   // the original server: 110 s after the last one, a refinery with an owner city
   // ( & 0x3F without bit 0x40, A254: a city's refinery or one of a player with a home city) -> 0x8E to all
-  const RefineryOwner& o = refineries_.owner(r);
-  if (o.city <= 0 || (!o.player && !o.cityOwned)) return;
+  const RefineryOwner& owner = refineries_.owner(refinery);
+  if (owner.city <= 0 || (!owner.player && !owner.cityOwned)) return;
   if (refineryAlarmMs_.size() < size_t(refineries_.count())) refineryAlarmMs_.resize(size_t(refineries_.count()), INT64_MIN);
-  int64_t& last = refineryAlarmMs_[size_t(r)];
+  int64_t& last = refineryAlarmMs_[size_t(refinery)];
   if (last != INT64_MIN && nowMs - last <= int64_t{refRules_.alarmSeconds} * 1000) return;
   last = nowMs;
-  sendToAll(encode(RefineryAlarm{uint8_t(r)}));
+  sendToAll(encode(RefineryAlarm{uint8_t(refinery)}));
 }
 
-void Server::onRefineryOwnerAction(Session& s, const std::vector<uint8_t>& data, int64_t wallSeconds) {
-  auto m = decodeRefineryOwnerAction(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery owner action");
-  const int r = m->refinery;
+void Server::onRefineryOwnerAction(Session& sender, const std::vector<uint8_t>& data, int64_t wallSeconds) {
+  auto msg = decodeRefineryOwnerAction(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery owner action");
+  const int refinery = msg->refinery;
   // the original server: only the owner (the owner's station is the sender's); own (A255): the sale
   // with the client's rule canSellToCity (level > 3, a city of the refinery's OwnCity mask = the home city), the price
   // (cityPrice) and the refinery account booked on the server's credits
-  bool ok = !cfg_.combat() && s.started && r < refineries_.count() && !refineries_.owner(r).cityOwned &&
-            refineries_.owner(r).player == s.player.index;
-  if (ok && m->action == 0) {
-    Refinery view = refineries_.refinery(r);
+  bool ok = !cfg_.combat() && sender.started && refinery < refineries_.count() &&
+            !refineries_.owner(refinery).cityOwned && refineries_.owner(refinery).player == sender.player.index;
+  if (ok && msg->action == 0) {
+    Refinery view = refineries_.refinery(refinery);
     view.state = 1;
-    ok = canSellToCity(view, s.player.city, wallSeconds);
+    ok = canSellToCity(view, sender.player.city, wallSeconds);
   }
   if (!ok) {
     ++refusedRefinery_;
     return;
   }
-  if (m->action == 1) {
-    refineries_.setAutoTransport(r, m->value != 0);
-    refineryChanged(r, wallSeconds);
-    autoTransport(r, &s, wallSeconds);  // the original server above 0x53C9
+  if (msg->action == 1) {
+    refineries_.setAutoTransport(refinery, msg->value != 0);
+    refineryChanged(refinery, wallSeconds);
+    autoTransport(refinery, &sender, wallSeconds);  // the original server above 0x53C9
     return;
   }
-  if (m->action == 2) {  // automatic production on / off
-    refineries_.setAutoProduction(r, m->value != 0);
-    autoProduce(r);
-    saveRefineryNow(r);
-    sendStock(s, r);
-    sendSellInfo(r);
+  if (msg->action == 2) {  // automatic production on / off
+    refineries_.setAutoProduction(refinery, msg->value != 0);
+    autoProduce(refinery);
+    saveRefineryNow(refinery);
+    sendStock(sender, refinery);
+    sendSellInfo(refinery);
     return;
   }
-  const int64_t price = cityPrice(refineries_.refinery(r), game_.catalog());
+  const int64_t price = cityPrice(refineries_.refinery(refinery), game_.catalog());
   RefineryOwner was;
-  refineries_.saleToCity(r, &was);
-  s.player.account = int(std::min<int64_t>(int64_t{s.player.account} + price + was.account, 0x7FFFFFFF));
-  s.player.refineryCount = refineries_.ownedBy(s.player.index);
-  players_.update(s.player);
-  saveCargo(s);
-  refineryChanged(r, wallSeconds);  // 0x4E to all around: the refinery belongs to the city now
+  refineries_.saleToCity(refinery, &was);
+  sender.player.account = int(std::min<int64_t>(int64_t{sender.player.account} + price + was.account, 0x7FFFFFFF));
+  sender.player.refineryCount = refineries_.ownedBy(sender.player.index);
+  players_.update(sender.player);
+  saveCargo(sender);
+  refineryChanged(refinery, wallSeconds);  // 0x4E to all around: the refinery belongs to the city now
 }
 
-void Server::onRefineryPost(Session& s, const std::vector<uint8_t>& data, int64_t nowMs, int64_t wallSeconds) {
-  auto m = decodeRefineryPost(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery post");
-  const int r = m->refinery;
+void Server::onRefineryPost(Session& sender, const std::vector<uint8_t>& data, int64_t nowMs, int64_t wallSeconds) {
+  auto msg = decodeRefineryPost(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery post");
+  const int refinery = msg->refinery;
   // the original server (anybody, with the station's name); own (A255): the owner or a SARAC
   // at the refinery (BoxReach of a place), printable text, at most one line per MailboxSeconds
   std::string text;
-  for (char c : m->text)
-    if (static_cast<unsigned char>(c) >= 0x20) text += c;
-  bool ok = !cfg_.combat() && s.started && r < refineries_.count() && !text.empty() &&
-            (s.lastPostMs == INT64_MIN || nowMs - s.lastPostMs >= int64_t{refRules_.mailboxSeconds} * 1000);
-  if (ok && refineries_.owner(r).player != s.player.index) {
+  for (char character : msg->text)
+    if (static_cast<unsigned char>(character) >= 0x20) text += character;
+  bool ok = !cfg_.combat() && sender.started && refinery < refineries_.count() && !text.empty() &&
+            (sender.lastPostMs == INT64_MIN || nowMs - sender.lastPostMs >= int64_t{refRules_.mailboxSeconds} * 1000);
+  if (ok && refineries_.owner(refinery).player != sender.player.index) {
     bool near = false;
-    for (int k = 0; k < int(refineries_.refinery(r).places.size()) && s.hasState && !near; ++k)
-      near = placeDistance(r, k, s.state.pos) <= refRules_.boxReach;
+    for (int k = 0; k < int(refineries_.refinery(refinery).places.size()) && sender.hasState && !near; ++k)
+      near = placeDistance(refinery, k, sender.state.pos) <= refRules_.boxReach;
     ok = near;
   }
   if (!ok) {
     ++refusedRefinery_;
     return;
   }
-  s.lastPostMs = nowMs;
-  refineries_.addNote(r, {wallSeconds, s.player.name.substr(0, 32), text}, refRules_.mailboxLines);
-  saveRefineryNow(r);
-  for (auto& [c, o] : sessions_)  // the owner's open mailbox (0x63, like the original's event 0x30)
-    if (o.loggedIn && o.player.index == refineries_.owner(r).player && refineries_.owner(r).player) sendMailbox(o, r);
+  sender.lastPostMs = nowMs;
+  refineries_.addNote(refinery, {wallSeconds, sender.player.name.substr(0, 32), text}, refRules_.mailboxLines);
+  saveRefineryNow(refinery);
+  for (auto& [conn, session] : sessions_)  // the owner's open mailbox (0x63, like the original's event 0x30)
+    if (session.loggedIn && session.player.index == refineries_.owner(refinery).player &&
+        refineries_.owner(refinery).player)
+      sendMailbox(session, refinery);
 }
 
-void Server::sendMailbox(Session& s, int r) {
+void Server::sendMailbox(Session& session, int refinery) {
   RefineryMailbox mb;
-  mb.refinery = uint8_t(r);
-  for (const RefineryNote& n : refineries_.mailbox(r)) mb.lines.push_back({n.time, n.name, n.text});
-  t_.send(s.conn, encode(mb), Delivery::Reliable);
+  mb.refinery = uint8_t(refinery);
+  for (const RefineryNote& note : refineries_.mailbox(refinery)) mb.lines.push_back({note.time, note.name, note.text});
+  t_.send(session.conn, encode(mb), Delivery::Reliable);
 }
 
-void Server::onRefineryMailbox(Session& s, const std::vector<uint8_t>& data) {
-  auto m = decodeRefineryMailbox(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery mailbox");
+void Server::onRefineryMailbox(Session& sender, const std::vector<uint8_t>& data) {
+  auto msg = decodeRefineryMailbox(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery mailbox");
   // the original server answers anybody; own (A255): only the owner reads his mailbox
-  if (!m->request || cfg_.combat() || m->refinery >= refineries_.count() || refineries_.owner(m->refinery).cityOwned ||
-      refineries_.owner(m->refinery).player != s.player.index) {
+  if (!msg->request || cfg_.combat() || msg->refinery >= refineries_.count() ||
+      refineries_.owner(msg->refinery).cityOwned || refineries_.owner(msg->refinery).player != sender.player.index) {
     ++refusedRefinery_;
     return;
   }
-  sendMailbox(s, m->refinery);
+  sendMailbox(sender, msg->refinery);
 }
 
-void Server::onRefineryReport(Session& s, const std::vector<uint8_t>& data, int64_t wallSeconds) {
-  auto m = decodeRefineryReport(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery report");
-  const int r = m->refinery;
+void Server::onRefineryReport(Session& sender, const std::vector<uint8_t>& data, int64_t wallSeconds) {
+  auto msg = decodeRefineryReport(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery report");
+  const int refinery = msg->refinery;
   // the original server stores any line; own (A255): only the owner, at least one line, and
   // every line taken from the server's own mailbox by its time (the client cannot forge the reported text)
-  bool ok = !cfg_.combat() && r < refineries_.count() && !refineries_.owner(r).cityOwned &&
-            refineries_.owner(r).player == s.player.index && !m->times.empty();
+  bool ok = !cfg_.combat() && refinery < refineries_.count() && !refineries_.owner(refinery).cityOwned &&
+            refineries_.owner(refinery).player == sender.player.index && !msg->times.empty();
   std::vector<std::pair<int64_t, std::string>> lines;
-  for (int64_t t : m->times) {
+  for (int64_t noteTime : msg->times) {
     if (!ok) break;
-    const auto& mb = refineries_.mailbox(r);
-    auto it = std::find_if(mb.begin(), mb.end(), [&](const RefineryNote& n) { return n.time == t; });
+    const auto& mb = refineries_.mailbox(refinery);
+    auto it = std::find_if(mb.begin(), mb.end(), [&](const RefineryNote& note) { return note.time == noteTime; });
     ok = it != mb.end();
     if (ok) lines.push_back({it->time, it->name + ": " + it->text});
   }
@@ -468,301 +483,316 @@ void Server::onRefineryReport(Session& s, const std::vector<uint8_t>& data, int6
     ++refusedRefinery_;
     return;
   }
-  const Refinery& rf = refineries_.refinery(r);
-  const std::string name = rf.name.empty() ? "Refinery " + std::to_string(r) : rf.name;
-  if (reports_.writeRefinery(s.player.name, name, m->subject, lines, wallSeconds)) ++reportsWritten_;
+  const Refinery& rf = refineries_.refinery(refinery);
+  const std::string name = rf.name.empty() ? "Refinery " + std::to_string(refinery) : rf.name;
+  if (reports_.writeRefinery(sender.player.name, name, msg->subject, lines, wallSeconds)) ++reportsWritten_;
 }
 
-int64_t Server::centreDistance(int r, const int32_t pos[3]) const {
-  const Refinery& rf = refineries_.refinery(r);
+int64_t Server::centreDistance(int refinery, const int32_t pos[3]) const {
+  const Refinery& rf = refineries_.refinery(refinery);
   return std::abs(int64_t{wrapDelta(wrapWorld(float(rf.x)), pos[0])}) +
          std::abs(int64_t{wrapDelta(wrapWorld(float(rf.z)), pos[2])});
 }
 
-void Server::sendStock(Session& s, int r) {
-  RefineryStock m;
-  m.refinery = uint8_t(r);
-  const RefineryEconomy& e = refineries_.stockOf(r);
-  m.total = e.totalUnits();
-  for (int i = 0; i < 4; ++i) m.regulators[i] = int16_t(refineries_.owner(r).regulators[size_t(i)]);
-  m.goods = e.goods;
-  m.autoProduction = refineries_.owner(r).autoProduction ? 1 : 0;
-  for (int i = 0; i < 4; ++i) m.points[i] = e.points[i];
-  for (const RefineryOrder& o : e.queue) m.queue.push_back({o.itemId, o.count, o.mask});
-  for (const RefineryOrder& o : e.produced) m.produced.push_back({o.itemId, o.count, o.mask});
-  t_.send(s.conn, encode(m), Delivery::Reliable);
+void Server::sendStock(Session& session, int refinery) {
+  RefineryStock stockMsg;
+  stockMsg.refinery = uint8_t(refinery);
+  const RefineryEconomy& stock = refineries_.stockOf(refinery);
+  stockMsg.total = stock.totalUnits();
+  for (int i = 0; i < 4; ++i) stockMsg.regulators[i] = int16_t(refineries_.owner(refinery).regulators[size_t(i)]);
+  stockMsg.goods = stock.goods;
+  stockMsg.autoProduction = refineries_.owner(refinery).autoProduction ? 1 : 0;
+  for (int i = 0; i < 4; ++i) stockMsg.points[i] = stock.points[i];
+  for (const RefineryOrder& order : stock.queue) stockMsg.queue.push_back({order.itemId, order.count, order.mask});
+  for (const RefineryOrder& order : stock.produced)
+    stockMsg.produced.push_back({order.itemId, order.count, order.mask});
+  t_.send(session.conn, encode(stockMsg), Delivery::Reliable);
 }
 
-void Server::sendSellInfo(int r) {
+void Server::sendSellInfo(int refinery) {
   // the original server: account, regulators, stock to every visitor but the owner
-  const RefineryOwner& o = refineries_.owner(r);
-  RefinerySellInfo m;
-  m.refinery = uint8_t(r);
-  m.cityOwned = o.cityOwned ? 1 : 0;
-  m.account = o.cityOwned ? 0 : int32_t(std::clamp<int64_t>(o.account, 0, 0x7FFFFFFF));
-  m.total = refineries_.stockOf(r).totalUnits();
-  for (int i = 0; i < 4; ++i) m.regulators[i] = o.cityOwned ? 0 : int16_t(o.regulators[size_t(i)]);
-  for (const RefineryOrder& p : refineries_.stockOf(r).produced) m.produced.push_back({p.itemId, p.count, p.mask});  // 0x86
-  const auto bytes = encode(m);
-  for (auto& [c, v] : sessions_)
-    if (v.loggedIn && !v.closing && v.visiting == r && (o.cityOwned || v.player.index != o.player))
-      t_.send(v.conn, bytes, Delivery::Reliable);
-  sendUpgradePrices(r);  // 0x83 with the visit (0x86 carries them in the original)
+  const RefineryOwner& owner = refineries_.owner(refinery);
+  RefinerySellInfo info;
+  info.refinery = uint8_t(refinery);
+  info.cityOwned = owner.cityOwned ? 1 : 0;
+  info.account = owner.cityOwned ? 0 : int32_t(std::clamp<int64_t>(owner.account, 0, 0x7FFFFFFF));
+  info.total = refineries_.stockOf(refinery).totalUnits();
+  for (int i = 0; i < 4; ++i) info.regulators[i] = owner.cityOwned ? 0 : int16_t(owner.regulators[size_t(i)]);
+  for (const RefineryOrder& order : refineries_.stockOf(refinery).produced)
+    info.produced.push_back({order.itemId, order.count, order.mask});  // 0x86
+  const auto bytes = encode(info);
+  for (auto& [conn, session] : sessions_)
+    if (session.loggedIn && !session.closing && session.visiting == refinery &&
+        (owner.cityOwned || session.player.index != owner.player))
+      t_.send(session.conn, bytes, Delivery::Reliable);
+  sendUpgradePrices(refinery);  // 0x83 with the visit (0x86 carries them in the original)
 }
 
-void Server::onRefineryVisit(Session& s, const std::vector<uint8_t>& data) {
-  auto m = decodeRefineryVisit(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery visit");
-  const int r = m->refinery;
-  if (!m->in) {  // the original server byte 4 = 0: the station leaves the visitors
-    if (s.visiting == r) s.visiting = -1;
+void Server::onRefineryVisit(Session& sender, const std::vector<uint8_t>& data) {
+  auto msg = decodeRefineryVisit(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery visit");
+  const int refinery = msg->refinery;
+  if (!msg->in) {  // the original server byte 4 = 0: the station leaves the visitors
+    if (sender.visiting == refinery) sender.visiting = -1;
     return;
   }
   // byte 4 = 1: a free one of the four visitor places, then 0x5E (and 0x86 with the factory) to him. Own (A256): an
   // owned refinery (a player's or a city's), at its centre (VisitReach)
   int visitors = 0;
-  for (auto& [c, v] : sessions_)
-    if (v.loggedIn && v.visiting == r && &v != &s) ++visitors;
-  const bool ok = !cfg_.combat() && s.started && s.hasState && r < refineries_.count() &&
-                  (refineries_.owner(r).cityOwned || refineries_.owner(r).player) &&
-                  visitors < refRules_.maxVisitors && centreDistance(r, s.state.pos) <= refRules_.visitReach;
+  for (auto& [conn, session] : sessions_)
+    if (session.loggedIn && session.visiting == refinery && &session != &sender) ++visitors;
+  const bool ok = !cfg_.combat() && sender.started && sender.hasState && refinery < refineries_.count() &&
+                  (refineries_.owner(refinery).cityOwned || refineries_.owner(refinery).player) &&
+                  visitors < refRules_.maxVisitors &&
+                  centreDistance(refinery, sender.state.pos) <= refRules_.visitReach;
   if (!ok) {
     ++refusedRefinery_;
     return;
   }
-  s.visiting = r;
-  sendSellInfo(r);
+  sender.visiting = refinery;
+  sendSellInfo(refinery);
 }
 
-void Server::onRefineryRegulators(Session& s, const std::vector<uint8_t>& data) {
-  auto m = decodeRefineryRegulators(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery regulators");
-  const int r = m->refinery;
+void Server::onRefineryRegulators(Session& sender, const std::vector<uint8_t>& data) {
+  auto msg = decodeRefineryRegulators(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery regulators");
+  const int refinery = msg->refinery;
   // the original server takes them from anybody; own (A256): only the owner, -100..999 (decoder)
-  if (cfg_.combat() || r >= refineries_.count() || refineries_.owner(r).cityOwned ||
-      refineries_.owner(r).player != s.player.index) {
+  if (cfg_.combat() || refinery >= refineries_.count() || refineries_.owner(refinery).cityOwned ||
+      refineries_.owner(refinery).player != sender.player.index) {
     ++refusedRefinery_;
     return;
   }
-  refineries_.setRegulators(r, {m->regulators[0], m->regulators[1], m->regulators[2], m->regulators[3]});
-  saveRefineryNow(r);
-  sendSellInfo(r);
+  refineries_.setRegulators(refinery, {msg->regulators[0], msg->regulators[1], msg->regulators[2], msg->regulators[3]});
+  saveRefineryNow(refinery);
+  sendSellInfo(refinery);
 }
 
-void Server::onRefineryStock(Session& s, const std::vector<uint8_t>& data) {
-  auto m = decodeRefineryStock(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery stock");
+void Server::onRefineryStock(Session& sender, const std::vector<uint8_t>& data) {
+  auto msg = decodeRefineryStock(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery stock");
   // the original server answers anybody; own (A256): only the owner sees the stock
-  if (!m->request || cfg_.combat() || m->refinery >= refineries_.count() || refineries_.owner(m->refinery).cityOwned ||
-      refineries_.owner(m->refinery).player != s.player.index) {
+  if (!msg->request || cfg_.combat() || msg->refinery >= refineries_.count() ||
+      refineries_.owner(msg->refinery).cityOwned || refineries_.owner(msg->refinery).player != sender.player.index) {
     ++refusedRefinery_;
     return;
   }
-  sendStock(s, m->refinery);
+  sendStock(sender, msg->refinery);
 }
 
-void Server::onRefineryGoods(Session& s, const std::vector<uint8_t>& data, int64_t wallSeconds) {
-  auto m = decodeRefineryGoods(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery goods");
-  const int r = m->refinery;
+void Server::onRefineryGoods(Session& sender, const std::vector<uint8_t>& data, int64_t wallSeconds) {
+  auto msg = decodeRefineryGoods(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery goods");
+  const int refinery = msg->refinery;
   // the original server take amount and payment from the client. Own (A256): the server repeats
   // the action on its copy of the cargo with the client's functions (reftrade), so the units come from the server's
   // containers and the price from its account and regulators; the owner works at the refinery (VisitReach), a
   // customer must have docked (0x79)
   const Catalog& cat = game_.catalog();
-  bool ok = !cfg_.combat() && s.started && s.hasState && r < refineries_.count();
-  Player p = game_.emptyPlayer(s.player.saracType);
-  ok = ok && inv::apply(p, cat, s.items);
-  p.credits = s.player.account;
-  const RefineryOwner o = ok ? refineries_.owner(r) : RefineryOwner{};
-  const bool own = ok && !o.cityOwned && o.player && o.player == s.player.index;
-  const int level = ok ? refineries_.refinery(r).activeLevel(wallSeconds) : 0;
-  const int bays = int(p.cargo.size());
+  bool ok = !cfg_.combat() && sender.started && sender.hasState && refinery < refineries_.count();
+  Player player = game_.emptyPlayer(sender.player.saracType);
+  ok = ok && inv::apply(player, cat, sender.items);
+  player.credits = sender.player.account;
+  const RefineryOwner owner = ok ? refineries_.owner(refinery) : RefineryOwner{};
+  const bool own = ok && !owner.cityOwned && owner.player && owner.player == sender.player.index;
+  const int level = ok ? refineries_.refinery(refinery).activeLevel(wallSeconds) : 0;
+  const int bays = int(player.cargo.size());
   // cargo actions of the owner at the refinery; producing works from the remote screens as well (FUN_004f6c90)
-  if (ok && (m->op <= 2 || m->op == 5)) ok = own && centreDistance(r, s.state.pos) <= refRules_.visitReach;
-  if (ok && m->op == 4) ok = own;
+  if (ok && (msg->op <= 2 || msg->op == 5))
+    ok = own && centreDistance(refinery, sender.state.pos) <= refRules_.visitReach;
+  if (ok && msg->op == 4) ok = own;
   // the customer screen exists only after the server answered his visit (DAT_006427fc, 0x86
   // FUN_004a8640) and while he is docked there - a visit announced once does not allow trading from afar
-  if (ok && (m->op == 3 || m->op == 6))
-    ok = s.visiting == r && centreDistance(r, s.state.pos) <= refRules_.visitReach;
-  if (ok && (m->op == 0 || m->op == 2 || m->op == 3)) ok = m->bay < bays && p.cargo[m->bay] >= 0;
-  if (ok && (m->op == 5 || m->op == 6)) ok = m->field >= 0 && m->field < bays && p.cargo[size_t(m->field)] < 0;
+  if (ok && (msg->op == 3 || msg->op == 6))
+    ok = sender.visiting == refinery && centreDistance(refinery, sender.state.pos) <= refRules_.visitReach;
+  if (ok && (msg->op == 0 || msg->op == 2 || msg->op == 3)) ok = msg->bay < bays && player.cargo[msg->bay] >= 0;
+  if (ok && (msg->op == 5 || msg->op == 6))
+    ok = msg->field >= 0 && msg->field < bays && player.cargo[size_t(msg->field)] < 0;
   bool changedAccount = false;
   // A279: the customer's prices are the client's (its table and missions), not the process-wide ones of the
   // server (the single player's table and start mission)
-  ScopedEconomy pricesOfClient(clientPrices(s));
-  ScopedMissions missionsOfClient(clientMissions(s));
+  ScopedEconomy pricesOfClient(clientPrices(sender));
+  ScopedMissions missionsOfClient(clientMissions(sender));
   if (ok) {
-    RefineryEconomy& e = refineries_.stock(r);
-    switch (m->op) {
+    RefineryEconomy& stock = refineries_.stock(refinery);
+    switch (msg->op) {
       case 0: {  // owner: FUN_00508b10 button 204 (refineryAccepts at the effective level, clipped to the capacity)
-        const CatalogItem* it = cat.find(p.cargo[m->bay]);
-        ok = it && refineryAccepts(*it, false, false, level) && reftrade::put(p, cat, e, m->bay, m->all != 0) > 0;
+        const CatalogItem* it = cat.find(player.cargo[msg->bay]);
+        ok = it && refineryAccepts(*it, false, false, level) &&
+             reftrade::put(player, cat, stock, msg->bay, msg->all != 0) > 0;
         break;
       }
       case 1: {  // owner: button 203 at the selected empty field
-        size_t entry = e.goods.size();
-        for (size_t i = 0; i < e.goods.size(); ++i)
-          if (e.goods[i].first == m->item) entry = i;
-        ok = entry < e.goods.size() && m->field >= 0 && m->field < bays && p.cargo[size_t(m->field)] < 0 &&
-             reftrade::get(p, cat, e, entry, m->field);
+        size_t entry = stock.goods.size();
+        for (size_t i = 0; i < stock.goods.size(); ++i)
+          if (stock.goods[i].first == msg->item) entry = i;
+        ok = entry < stock.goods.size() && msg->field >= 0 && msg->field < bays &&
+             player.cargo[size_t(msg->field)] < 0 && reftrade::get(player, cat, stock, entry, msg->field);
         break;
       }
       case 2:  // owner: button 205 (a packed container from the entry of its kind)
-        ok = reftrade::fill(p, cat, e, m->bay);
+        ok = reftrade::fill(player, cat, stock, msg->bay);
         break;
       case 4:  // owner: factory "produce" (FUN_00518090; the client sends 0x85 with the result)
-        ok = !e.queue.empty();
-        if (ok) e.produce(cat);
+        ok = !stock.queue.empty();
+        if (ok) stock.produce(cat);
         break;
       case 5:  // owner: storage FUN_0050b0a0 button 203 (0x87 without payment)
-        ok = reftrade::takeProduced(p, cat, e, m->item, m->field);
+        ok = reftrade::takeProduced(player, cat, stock, msg->item, msg->field);
         break;
       case 6: {  // customer: rfcus24 button 203 (0x87: the original server, account += price)
-        ok = s.visiting == r && !own && (o.cityOwned || o.player);
+        ok = sender.visiting == refinery && !own && (owner.cityOwned || owner.player);
         if (!ok) break;
-        long acc = long(o.account);
+        long acc = long(owner.account);
         // + the upgrades at the refinery's prices (FUN_0042a040, 0x83)
-        ok = reftrade::buyFromRefinery(p, cat, e, m->item, 0, o.cityOwned ? nullptr : &acc, m->field, &o.upgradePrices) == 0;
-        if (ok && !o.cityOwned) changedAccount = refineries_.changeAccount(r, int64_t{acc} - o.account);
+        ok = reftrade::buyFromRefinery(player, cat, stock, msg->item, 0, owner.cityOwned ? nullptr : &acc, msg->field,
+                                       &owner.upgradePrices) == 0;
+        if (ok && !owner.cityOwned) changedAccount = refineries_.changeAccount(refinery, int64_t{acc} - owner.account);
         break;
       }
       default: {  // customer: rfcus24 button 204, docked, a refinery of another owner
-        const CatalogItem* it = cat.find(p.cargo[m->bay]);
-        ok = s.visiting == r && !own && (o.cityOwned || o.player) && it;
+        const CatalogItem* it = cat.find(player.cargo[msg->bay]);
+        ok = sender.visiting == refinery && !own && (owner.cityOwned || owner.player) && it;
         if (!ok) break;
-        const int k = reftrade::regulatorIndex(*it);
-        long acc = long(o.account);
-        const long price = reftrade::sellToRefinery(p, cat, m->bay, m->all != 0, o.cityOwned,
-                                                    k >= 0 ? o.regulators[size_t(k)] : 0, &acc, level, &e);
+        const int regulator = reftrade::regulatorIndex(*it);
+        long acc = long(owner.account);
+        const long price =
+            reftrade::sellToRefinery(player, cat, msg->bay, msg->all != 0, owner.cityOwned,
+                                     regulator >= 0 ? owner.regulators[size_t(regulator)] : 0, &acc, level, &stock);
         ok = price >= 0;
-        if (ok && !o.cityOwned) changedAccount = refineries_.changeAccount(r, int64_t{acc} - o.account);
+        if (ok && !owner.cityOwned) changedAccount = refineries_.changeAccount(refinery, int64_t{acc} - owner.account);
         break;
       }
     }
   }
   if (!ok) {
     ++refusedRefinery_;
-    sendCargo(s);  // the server's copy goes back
-    if (r < refineries_.count() && own) sendStock(s, r);
-    else if (r < refineries_.count() && s.visiting == r) sendSellInfo(r);
+    sendCargo(sender);  // the server's copy goes back
+    if (refinery < refineries_.count() && own) sendStock(sender, refinery);
+    else if (refinery < refineries_.count() && sender.visiting == refinery) sendSellInfo(refinery);
     return;
   }
-  s.items = inv::itemsOf(p);
-  s.player.account = p.credits;
-  saveCargo(s);
-  if (m->op == 0 || m->op == 3 || m->op == 6) autoProduce(r);  // the original server after Put / TakeOne
-  saveRefineryNow(r);
+  sender.items = inv::itemsOf(player);
+  sender.player.account = player.credits;
+  saveCargo(sender);
+  if (msg->op == 0 || msg->op == 3 || msg->op == 6) autoProduce(refinery);  // the original server after Put / TakeOne
+  saveRefineryNow(refinery);
   // the answer to the sender and the owner (the original server), 0x5E to the visitors
-  for (auto& [c, v] : sessions_)
-    if (v.loggedIn && !v.closing && !o.cityOwned && o.player && v.player.index == o.player) sendStock(v, r);
+  for (auto& [conn, session] : sessions_)
+    if (session.loggedIn && !session.closing && !owner.cityOwned && owner.player &&
+        session.player.index == owner.player)
+      sendStock(session, refinery);
   if (changedAccount)
-    for (auto& [c, v] : sessions_)  // the owner's account display (RefineryState, only he sees it)
-      if (v.loggedIn && !v.closing && v.player.index == o.player)
-        t_.send(v.conn, encode(refineryState(r, v.player.index, wallSeconds)), Delivery::Reliable);
-  sendSellInfo(r);
-  if (m->op == 0 || m->op == 3) autoTransport(r, &s, wallSeconds);
+    for (auto& [conn, session] : sessions_)  // the owner's account display (RefineryState, only he sees it)
+      if (session.loggedIn && !session.closing && session.player.index == owner.player)
+        t_.send(session.conn, encode(refineryState(refinery, session.player.index, wallSeconds)), Delivery::Reliable);
+  sendSellInfo(refinery);
+  if (msg->op == 0 || msg->op == 3) autoTransport(refinery, &sender, wallSeconds);
 }
 
-bool Server::autoProduce(int r) {
-  if (r < 0 || r >= refineries_.count() || !refineries_.owner(r).autoProduction || refineries_.stockOf(r).queue.empty())
+bool Server::autoProduce(int refinery) {
+  if (refinery < 0 || refinery >= refineries_.count() || !refineries_.owner(refinery).autoProduction ||
+      refineries_.stockOf(refinery).queue.empty())
     return false;
-  return refineries_.stock(r).produce(game_.catalog());  // own (A257): the client's rule FUN_00518090
+  return refineries_.stock(refinery).produce(game_.catalog());  // own (A257): the client's rule FUN_00518090
 }
 
-void Server::onRefineryQueue(Session& s, const std::vector<uint8_t>& data) {
-  auto m = decodeRefineryQueue(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed refinery queue");
-  const int r = m->refinery;
+void Server::onRefineryQueue(Session& sender, const std::vector<uint8_t>& data) {
+  auto msg = decodeRefineryQueue(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed refinery queue");
+  const int refinery = msg->refinery;
   // the original server: only the owner; own (A257): the client's rules of the factory screen - a
   // producible device (FUN_004184a0), at most 72 - store pieces per order (FUN_00511150), the upgrade levels of the
   // device and the player's licences (FUN_004f6c90 check boxes 651..655)
-  bool ok = !cfg_.combat() && r < refineries_.count() && !refineries_.owner(r).cityOwned &&
-            refineries_.owner(r).player == s.player.index;
+  bool ok = !cfg_.combat() && refinery < refineries_.count() && !refineries_.owner(refinery).cityOwned &&
+            refineries_.owner(refinery).player == sender.player.index;
   const Catalog& cat = game_.catalog();
   std::vector<RefineryOrder> queue;
   if (ok) {
     const auto made = reftrade::producible(cat);
-    const int stored = refineries_.stockOf(r).producedCount();
-    for (const FactoryEntry& f : m->orders) {
-      const CatalogItem* it = cat.find(f.item);
+    const int stored = refineries_.stockOf(refinery).producedCount();
+    for (const FactoryEntry& order : msg->orders) {
+      const CatalogItem* it = cat.find(order.item);
       ok = ok && it && std::find(made.begin(), made.end(), it) != made.end() &&
-           stored + f.count <= RefineryEconomy::kMaxProduced &&
-           (f.mask & ~(reftrade::factoryUpgradeLevels(cat, *it) & s.player.upgradeLicense)) == 0;
-      queue.push_back({f.item, f.count, f.mask});
+           stored + order.count <= RefineryEconomy::kMaxProduced &&
+           (order.mask & ~(reftrade::factoryUpgradeLevels(cat, *it) & sender.player.upgradeLicense)) == 0;
+      queue.push_back({order.item, order.count, order.mask});
     }
   }
   if (!ok) {
     ++refusedRefinery_;
-    if (r < refineries_.count() && refineries_.owner(r).player == s.player.index) sendStock(s, r);
+    if (refinery < refineries_.count() && refineries_.owner(refinery).player == sender.player.index)
+      sendStock(sender, refinery);
     return;
   }
-  refineries_.stock(r).queue = std::move(queue);
-  autoProduce(r);
-  saveRefineryNow(r);
-  sendStock(s, r);
-  sendSellInfo(r);
+  refineries_.stock(refinery).queue = std::move(queue);
+  autoProduce(refinery);
+  saveRefineryNow(refinery);
+  sendStock(sender, refinery);
+  sendSellInfo(refinery);
 }
 
-void Server::onUpgradeLicence(Session& s, const std::vector<uint8_t>& data) {
-  auto m = decodeUpgradeLicence(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed upgrade licence");
+void Server::onUpgradeLicence(Session& sender, const std::vector<uint8_t>& data) {
+  auto msg = decodeUpgradeLicence(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed upgrade licence");
   // the original server takes the byte; own (A257): licences are bought, never given back (the server keeps every
   // bit it knows), only by a started agent
   // A258: each new licence costs licencePrice (FUN_004f67f0) in a city that offers it (kUpgradeLevels mask,
   // the last report in the city's area), paid from the server's account
-  const int added = m->bits & ~s.player.upgradeLicense;
+  const int added = msg->bits & ~sender.player.upgradeLicense;
   int64_t price = 0;
-  const bool keeps = (m->bits & s.player.upgradeLicense) == s.player.upgradeLicense;
-  bool ok = s.started && !cfg_.combat() && keeps;
+  const bool keeps = (msg->bits & sender.player.upgradeLicense) == sender.player.upgradeLicense;
+  bool ok = sender.started && !cfg_.combat() && keeps;
   if (ok && added) {
-    ok = m->city >= 1 && nearCity(s, m->city);
+    ok = msg->city >= 1 && nearCity(sender, msg->city);
     for (int i = 0; i < 6 && ok; ++i)
       if (added >> i & 1) {
-        ok = (kUpgradeLevels[i].cityMask >> (m->city - 1)) & 1;
-        price += licencePrice(i, m->city == s.player.city);
+        ok = (kUpgradeLevels[i].cityMask >> (msg->city - 1)) & 1;
+        price += licencePrice(i, msg->city == sender.player.city);
       }
-    ok = ok && price <= s.player.account;
+    ok = ok && price <= sender.player.account;
   }
   if (!ok) {
     if (!keeps) ++refusedRefinery_;  // a licence given back (A257)
     else ++refusedPurchases_;        // no city offering it here / not enough credits (A258)
-    t_.send(s.conn, encode(UpgradeLicence{uint8_t(s.player.upgradeLicense & 0x3F)}), Delivery::Reliable);
-    sendCargo(s);
+    t_.send(sender.conn, encode(UpgradeLicence{uint8_t(sender.player.upgradeLicense & 0x3F)}), Delivery::Reliable);
+    sendCargo(sender);
     return;
   }
-  s.player.account -= int(price);
-  if (added) saveCargo(s);
-  s.player.upgradeLicense = m->bits;
-  savePlayerNow(s.player.index);
+  sender.player.account -= int(price);
+  if (added) saveCargo(sender);
+  sender.player.upgradeLicense = msg->bits;
+  savePlayerNow(sender.player.index);
 }
 
-void Server::onCamera(Session& s, const std::vector<uint8_t>& data, int64_t wallSeconds) {
-  auto m = decodeCamera(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed camera");
+void Server::onCamera(Session& sender, const std::vector<uint8_t>& data, int64_t wallSeconds) {
+  auto msg = decodeCamera(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed camera");
   // the original server store what the client sends. Own (A257): a printable name, set only at the
   // own SARAC (CameraReach of the last reported position), a new name (FUN_004d60b0 refreshes an existing one
   // locally), at most MaxCameras; delete only an existing one; the server sets lTime.
-  bool ok = m->kind < 2 && !cfg_.combat() && s.started;
+  bool ok = msg->kind < 2 && !cfg_.combat() && sender.started;
   std::vector<CameraEntry> list;
-  CameraEntry e = ok ? m->cameras[0] : CameraEntry{};
-  for (char c : e.name) ok = ok && static_cast<unsigned char>(c) >= 0x20;
-  ok = ok && !e.name.empty();
+  CameraEntry camera = ok ? msg->cameras[0] : CameraEntry{};
+  for (char character : camera.name) ok = ok && static_cast<unsigned char>(character) >= 0x20;
+  ok = ok && !camera.name.empty();
   if (ok) {
     try {
-      list = loadCameras(db_, s.player.index);
+      list = loadCameras(db_, sender.player.index);
     } catch (const db::Error&) {
       ok = false;
     }
   }
-  const auto it = std::find_if(list.begin(), list.end(), [&](const CameraEntry& c) { return c.name == e.name; });
-  if (ok && m->kind == 0) {
-    const int32_t pos[3] = {wrapWorld(float(e.x)), e.y, wrapWorld(float(e.z))};
-    ok = s.hasState && it == list.end() && int(list.size()) < camRules_.maxCameras &&
-         std::abs(int64_t{wrapDelta(pos[0], s.state.pos[0])}) + std::abs(int64_t{wrapDelta(pos[2], s.state.pos[2])}) <=
+  const auto it =
+      std::find_if(list.begin(), list.end(), [&](const CameraEntry& entry) { return entry.name == camera.name; });
+  if (ok && msg->kind == 0) {
+    const int32_t pos[3] = {wrapWorld(float(camera.x)), camera.y, wrapWorld(float(camera.z))};
+    ok = sender.hasState && it == list.end() && int(list.size()) < camRules_.maxCameras &&
+         std::abs(int64_t{wrapDelta(pos[0], sender.state.pos[0])}) +
+                 std::abs(int64_t{wrapDelta(pos[2], sender.state.pos[2])}) <=
              camRules_.cameraReach;
-    e.time = wallSeconds;
-    if (ok) list.push_back(e);
+    camera.time = wallSeconds;
+    if (ok) list.push_back(camera);
   } else if (ok) {
     ok = it != list.end();
     if (ok) list.erase(it);
@@ -771,8 +801,8 @@ void Server::onCamera(Session& s, const std::vector<uint8_t>& data, int64_t wall
     ++refusedCameras_;
     return;
   }
-  store("cameras of player " + std::to_string(s.player.index), Retry::LatestState,
-        [this, index = s.player.index, list] { saveCameras(db_, index, list); });
+  store("cameras of player " + std::to_string(sender.player.index), Retry::LatestState,
+        [this, index = sender.player.index, list] { saveCameras(db_, index, list); });
 }
 
 }  // namespace sarac::server

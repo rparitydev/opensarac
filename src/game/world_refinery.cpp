@@ -56,7 +56,7 @@ void World::setPlayer(Player* p) {
   transports_.ships.clear();  // saved transport ships (A97): route rebuilt, elapsed time and damage restored
   for (const Player::SavedTransport& st : p->transports)
     if (startTransport(st.refinery, st.city, st.goods)) {
-      transports_.ships.back().t = float(st.t);
+      transports_.ships.back().elapsedMs = float(st.t);
       transports_.ships.back().damage = st.damage;
       updateTransports(0.0f);
     }

@@ -18,6 +18,8 @@
 #include <functional>
 #include <vector>
 
+#include "game/city_standing.h"
+#include "game/damage_kind.h"
 #include "game/torpedo_sim.h"
 #include "render/raster.h"
 
@@ -31,7 +33,8 @@ constexpr float kPoliceMaxAbove = 15000;  // DAT_005b7554: no attack on a SARAC 
 
 // FUN_00470040: the boat's guided heavy torpedo (heavy.ob, damage 100, type 2) - 500 cm before the bow, start speed
 // 1000, vmax 6000, range 35000; held at the bow for weapon_rules::kHoldMs (shared with the server)
-constexpr int kPoliceTorpedoDamage = 100, kPoliceTorpedoType = 2;
+constexpr int kPoliceTorpedoDamage = 100;
+constexpr DamageKind kPoliceTorpedoType = DamageKind::HeavyTorpedo;
 inline void policeLaunch(const Vec3& pos, const Vec3& dir, torpedo_sim::Flight& t) {
   t = torpedo_sim::Flight{};
   t.dir = dir;
@@ -93,10 +96,10 @@ struct PoliceBoat {
 
 // FUN_004c3a80(city): points for a destroyed boat of SEL_CITY `boatCity` - the player's home city -> 7 (Maat own,
 // expelled), at war with it or banned there -> 5, otherwise 6 (shared by the client and the server)
-inline int policeKillPoints(int playerCity, int boatCity, bool banned, bool war, bool* expel) {
+inline int policeKillPoints(int playerCity, int boatCity, const CityStanding& standing, bool* expel) {
   if (expel) *expel = playerCity != 0 && playerCity == boatCity;
   if (playerCity != 0 && playerCity == boatCity) return 7;
-  return banned || war ? 5 : 6;
+  return standing.banned || standing.atWar ? 5 : 6;
 }
 
 struct PoliceInput {
@@ -160,7 +163,7 @@ class Police {
   }
   static bool shotDue(PoliceBoat& b, const Vec3& player, double nowMs, bool torpedoInFlight);
   // FUN_0046d790: damage of a boat; returns true when it was destroyed (wreck at the old place, a new boat follows)
-  bool damage(PoliceBoat& b, int amount, int type, double nowMs, Vec3* wreck = nullptr);
+  bool damage(PoliceBoat& b, int amount, DamageKind kind, double nowMs, Vec3* wreck = nullptr);
   std::vector<PoliceBoat>& boats() { return boats_; }
   const std::vector<PoliceBoat>& boats() const { return boats_; }
   // FUN_0046db80: position on the line (0..length) and direction (x, z, 1024) at a time

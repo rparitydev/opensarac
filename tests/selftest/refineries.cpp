@@ -22,79 +22,81 @@ void runRefineries() {
   // stopped next to a free box place of Refinery#1 -> placed, the player owns it; then the docking probe on a gate
   if (section({"refDock"})) {
     const Catalog cat = loadCatalog(*vfs);
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pl;
     pl.ship.load(*vfs);
     for (const auto& it : cat.items)
       if (it.keyword == "REFINERY_BOX_1" || it.keyword == "REFINERY_BOX_3") cargo::place(pl, it, -1, 2);  // installed
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
-    Refinery& r = w.refineries().refineries[0];
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
+    Refinery& r = world.refineries().refineries[0];
     // rules (placeRefineryBox): level 3 first -> 602, moving -> 140
     Refinery copy = r;
     const bool rules = placeRefineryBox(copy, 0, 3, true) == 602 && placeRefineryBox(copy, 0, 1, false) == 140;
     const RefineryPlace& p0 = r.places[1];
-    w.setPose(w.worldToCellX(float(p0.x)), w.worldToCellZ(float(p0.z - 1600)), 600, 0, 0);  // beam reaches 15..75 m
-    w.update(0.02f);
-    w.toggleBeam();
+    // beam reaches 15..75 m
+    world.setPose(world.worldToCellX(float(p0.x)), world.worldToCellZ(float(p0.z - 1600)), 600, 0, 0);
+    world.update(0.02f);
+    world.toggleBeam();
     weapons::select(pl, cat, 1);
     // FUN_00512d40: from behind the building (60 m north of place 0, heading south) the way crosses it -> 599/600
     std::string blockedMsg;
     {
       const RefineryPlace& q0 = r.places[0];
-      w.setPose(w.worldToCellX(float(q0.x)), w.worldToCellZ(float(q0.z + 6000)), 600, 180, 0);
-      w.update(0.02f);
-      w.setView(World::View::Cockpit);
-      w.aimBeamAt(Vec3{float(q0.x), 0, float(q0.z)});
-      blockedMsg = w.fireKey();
-      w.setPose(w.worldToCellX(float(p0.x)), w.worldToCellZ(float(p0.z - 1600)), 600, 0, 0);
-      w.update(0.02f);
+      world.setPose(world.worldToCellX(float(q0.x)), world.worldToCellZ(float(q0.z + 6000)), 600, 180, 0);
+      world.update(0.02f);
+      world.setView(World::View::Cockpit);
+      world.aimBeamAt(Vec3{float(q0.x), 0, float(q0.z)});
+      blockedMsg = world.fireKey();
+      world.setPose(world.worldToCellX(float(p0.x)), world.worldToCellZ(float(p0.z - 1600)), 600, 0, 0);
+      world.update(0.02f);
     }
-    const bool blocked = blockedMsg == cat.text(599) + "\n" + cat.text(600) && w.unitFlightsActive() == 0 && cargo::itemCount(pl) == 2;
+    const bool blocked = blockedMsg == cat.text(599) + "\n" + cat.text(600) && world.unitFlightsActive() == 0 &&
+                         cargo::itemCount(pl) == 2;
     std::printf("refinery unit way blocked %d '%s'\n", blocked, blockedMsg.c_str());
-    w.setView(World::View::Cockpit);  // FUN_005380c0: the beam point must lie on the platform
-    w.aimBeamAt(Vec3{float(p0.x + 800), 0, float(p0.z)});
+    world.setView(World::View::Cockpit);  // FUN_005380c0: the beam point must lie on the platform
+    world.aimBeamAt(Vec3{float(p0.x + 800), 0, float(p0.z)});
     int riBeside = -1;
-    const bool beside = w.selectedPlatform(&riBeside) < 0;  // 8 m beside it: no target
-    w.aimBeamAt(Vec3{float(p0.x), 0, float(p0.z)});
+    const bool beside = world.selectedPlatform(&riBeside) < 0;  // 8 m beside it: no target
+    world.aimBeamAt(Vec3{float(p0.x), 0, float(p0.z)});
     int riOn = -1;
-    const bool onIt = w.selectedPlatform(&riOn) == 1 && riOn == 0;
+    const bool onIt = world.selectedPlatform(&riOn) == 1 && riOn == 0;
     std::printf("refinery beam target: beside %d, on place 1 %d\n", beside, onIt);
-    std::string msg = w.fireKey();
+    std::string msg = world.fireKey();
     // FUN_005118a0: the unit flies (500 cm/s) and is set on arrival (FUN_0051a110), then the claim message
-    const bool flew = msg.empty() && w.unitFlightsActive() == 1 && r.state == 0;
+    const bool flew = msg.empty() && world.unitFlightsActive() == 1 && r.state == 0;
     int unitTicks = 0;
-    for (; unitTicks < 1000 && w.unitFlightsActive() > 0; ++unitTicks) w.update(0.02f);
-    if (msg.empty()) msg = w.popMessage();
+    for (; unitTicks < 1000 && world.unitFlightsActive() > 0; ++unitTicks) world.update(0.02f);
+    if (msg.empty()) msg = world.popMessage();
     std::printf("refinery unit flight: flew %d, %d ticks\n", flew, unitTicks);
     const bool claimed = flew && blocked && beside && onIt && r.state == 1 && r.level() == 1 && cargo::itemCount(pl) == 1 && pl.refineries.size() == 1;
     // dock: heading +x, probe = sub + reach on gate 0 (local (-491, -197, 455))
-    const float reach = w.shipClassData().dockingReach;
+    const float reach = world.shipClassData().dockingReach;
     const float gx = float(r.x) - 491, gz = float(r.z) + 455;
     const float sx = gx - reach;
     Vec3 gate{gx, 0, gz};
-    w.setPose(w.worldToCellX(sx), w.worldToCellZ(gz), 0, 90, 0);
-    const float groundAtSub = w.groundHeight(sx, gz);
+    world.setPose(world.worldToCellX(sx), world.worldToCellZ(gz), 0, 90, 0);
+    const float groundAtSub = world.groundHeight(sx, gz);
     (void)gate;
-    const int dockedBefore = w.dockableRefinery();
+    const int dockedBefore = world.dockableRefinery();
     // move the sub to the gate height (instance y - 197)
-    w.setPose(w.worldToCellX(sx), w.worldToCellZ(gz), w.refineryGateY(0) - groundAtSub, 90, 0);
-    const int noDevice = w.dockableRefinery();  // FUN_004c4160: docking device (+0x28C, key D) needed
-    const bool on = w.toggleDockingDevice();
-    const int docked = w.dockableRefinery();
-    w.toggleDockingDevice();                     // off ...
-    const bool tooSoon = !w.toggleDockingDevice();  // ... on again only after 2000 ms (FUN_004bef40, +0x2A4)
-    for (int i = 0; i < 101; ++i) w.update(0.02f);
-    const bool later = w.toggleDockingDevice();
+    world.setPose(world.worldToCellX(sx), world.worldToCellZ(gz), world.refineryGateY(0) - groundAtSub, 90, 0);
+    const int noDevice = world.dockableRefinery();  // FUN_004c4160: docking device (+0x28C, key D) needed
+    const bool on = world.toggleDockingDevice();
+    const int docked = world.dockableRefinery();
+    world.toggleDockingDevice();  // off ...
+    const bool tooSoon = !world.toggleDockingDevice();  // ... on again only after 2000 ms (FUN_004bef40, +0x2A4)
+    for (int i = 0; i < 101; ++i) world.update(0.02f);
+    const bool later = world.toggleDockingDevice();
     // FUN_00533600 / FUN_0054ee50: the own refinery is a blue 5x5 square on the sonar (16 frame pixels)
     int blueSq = 0;
     {
       // (with the docking device out the display shows the docking camera, FUN_00532890 -> FUN_0043b350)
-      if (w.dockingDevice()) w.toggleDockingDevice();
-      w.setView(World::View::Cockpit);
+      if (world.dockingDevice()) world.toggleDockingDevice();
+      world.setView(World::View::Cockpit);
       std::vector<uint16_t> fb(640 * 480, 0);
-      w.draw(fb.data());
+      world.draw(fb.data());
       for (int y = 302; y < 302 + 94; ++y)
         for (int x = 512; x < 512 + 112; ++x) blueSq += fb[size_t(y) * 640 + x] == 0x001F;
     }
@@ -102,11 +104,11 @@ void runRefineries() {
     refDockOk = CK(rules) && CK(claimed) && CK(noDevice == -1) && CK(on) && CK(docked == 0) && CK(tooSoon) && CK(later) && CK(blueSq >= 12);  // one frame pixel may lie under the centre marker
     // FUN_00519e70: the place is taken while the unit (level 3) flies -> a new unit lies as a salvage object nearby
     {
-      if (w.dockingDevice()) w.toggleDockingDevice();
+      if (world.dockingDevice()) world.toggleDockingDevice();
       const RefineryPlace& p2 = r.places[2];
-      w.setPose(w.worldToCellX(float(p2.x)), w.worldToCellZ(float(p2.z - 1600)), 600, 0, 0);
-      w.update(0.02f);
-      if (!w.beamOn()) w.toggleBeam();
+      world.setPose(world.worldToCellX(float(p2.x)), world.worldToCellZ(float(p2.z - 1600)), 600, 0, 0);
+      world.update(0.02f);
+      if (!world.beamOn()) world.toggleBeam();
       for (int slot = 1; slot <= 4; ++slot) {  // the weapon slot holding REFINERY_BOX_3
         const int wb = weapons::weaponBay(pl, slot);
         const CatalogItem* wi = wb >= 0 ? cat.find(pl.cargo[size_t(wb)]) : nullptr;
@@ -114,16 +116,16 @@ void runRefineries() {
       }
       cargo::sync(pl);  // FUN_005118a0 / FUN_00519e70: the device damage (+0x28) travels with the unit (+0x210)
       if (const int a = cargo::anchorOf(pl, weapons::weaponBay(pl, pl.activeWeapon)); a >= 0) pl.cargoDamage[size_t(a)] = 33333;
-      w.setView(World::View::Cockpit);
-      w.aimBeamAt(Vec3{float(p2.x), 0, float(p2.z)});
-      const int carc0 = w.carcassCount();
-      const std::string m3 = w.fireKey();
-      const bool flying3 = m3.empty() && w.unitFlightsActive() == 1;
+      world.setView(World::View::Cockpit);
+      world.aimBeamAt(Vec3{float(p2.x), 0, float(p2.z)});
+      const int carc0 = world.carcassCount();
+      const std::string m3 = world.fireKey();
+      const bool flying3 = m3.empty() && world.unitFlightsActive() == 1;
       r.places[2].level = 2;  // taken meanwhile
-      for (int t = 0; t < 1000 && w.unitFlightsActive() > 0; ++t) w.update(0.02f);
-      for (int t = 0; t < 5000 && w.carcassFalling(carc0); ++t) w.update(0.02f);  // sinks (FUN_005221c0)
-      const bool dropped = flying3 && w.carcassCount() == carc0 + 1 && r.places[2].level == 2 &&
-                           w.debugCarcassDamage(carc0) == 33333 && !w.carcassFalling(carc0);
+      for (int t = 0; t < 1000 && world.unitFlightsActive() > 0; ++t) world.update(0.02f);
+      for (int t = 0; t < 5000 && world.carcassFalling(carc0); ++t) world.update(0.02f);  // sinks (FUN_005221c0)
+      const bool dropped = flying3 && world.carcassCount() == carc0 + 1 && r.places[2].level == 2 &&
+                           world.debugCarcassDamage(carc0) == 33333 && !world.carcassFalling(carc0);
       std::printf("refinery unit on a taken place: flying %d '%s', dropped as salvage %d\n", flying3, m3.c_str(), dropped);
       refDockOk = CK(refDockOk) && CK(dropped);
     }
@@ -466,7 +468,7 @@ void runRefineries() {
   // direct torpedo hit damages it (FUN_00516000)
   if (section({"towerFlight"})) {
     const Catalog cat = loadCatalog(*vfs);
-    World w0(*vfs);
+    TestWorld w0(*vfs);
     int ri = -1, pi = -1;
     for (int i = 0; i < int(w0.refineries().refineries.size()) && ri < 0; ++i)
       for (int k = 0; k < int(w0.refineries().refineries[size_t(i)].places.size()); ++k)
@@ -479,10 +481,10 @@ void runRefineries() {
       for (const RefineryPlace& p : w0.refineries().refineries[size_t(ri)].places) rs.levels.push_back(p.torpedo ? 0 : 1);
       pl.refineries.push_back(rs);
     }
-    World w(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
+    TestWorld world(*vfs);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
     const CatalogItem* tower = nullptr;
     for (const auto& it : cat.items) if (it.keyword == "WEAPON_TORPEDO_TOWER") tower = &it;
     std::string fired = "-", msg;
@@ -495,27 +497,28 @@ void runRefineries() {
       cargo::sync(pl);
       if (const int a = cargo::anchorOf(pl, weapons::weaponBay(pl, pl.activeWeapon)); a >= 0)
         pl.cargoDamage[size_t(a)] = 12 * 10000 + 5;
-      const RefineryPlace& p = w.refineries().refineries[size_t(ri)].places[size_t(pi)];
-      w.setPose(w.worldToCellX(float(p.x)), w.worldToCellZ(float(p.z - 3000)), 1500, 0, 0);  // 30 m before it
-      w.update(0.02f);
-      if (!w.beamOn()) w.toggleBeam();
-      w.setView(World::View::Cockpit);  // FUN_005382d0: the beam point on the torpedo place
-      w.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
-      fired = w.fireKey();
-      flying = w.towerFlightsActive();
-      for (; ticks < 2000 && w.towerFlightsActive(); ++ticks) {
-        w.update(0.02f);
-        if (std::string m = w.popMessage(); !m.empty()) msg = m;
+      const RefineryPlace& p = world.refineries().refineries[size_t(ri)].places[size_t(pi)];
+      // 30 m before it
+      world.setPose(world.worldToCellX(float(p.x)), world.worldToCellZ(float(p.z - 3000)), 1500, 0, 0);
+      world.update(0.02f);
+      if (!world.beamOn()) world.toggleBeam();
+      world.setView(World::View::Cockpit);  // FUN_005382d0: the beam point on the torpedo place
+      world.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
+      fired = world.fireKey();
+      flying = world.towerFlightsActive();
+      for (; ticks < 2000 && world.towerFlightsActive(); ++ticks) {
+        world.update(0.02f);
+        if (std::string m = world.popMessage(); !m.empty()) msg = m;
       }
-      present = w.refineries().refineries[size_t(ri)].places[size_t(pi)].level == 1;
-      w.debugHitRefineryPlace(ri, pi, 40);  // the torpedo hits the tower object (FUN_00533500 -> FUN_00516000)
+      present = world.refineries().refineries[size_t(ri)].places[size_t(pi)].level == 1;
+      world.debugHitRefineryPlace(ri, pi, 40);  // the torpedo hits the tower object (FUN_00533500 -> FUN_00516000)
     }
-    const int dmg = ri >= 0 ? w.refineries().refineries[size_t(ri)].places[size_t(pi)].damage / 10000 : -1;
+    const int dmg = ri >= 0 ? world.refineries().refineries[size_t(ri)].places[size_t(pi)].damage / 10000 : -1;
     // FUN_0051aa20: the place is taken during the flight -> a new tower (+0x28 = 7 points * 10000) 1 m back, +0x154 =
     // 200 cm/s, sinking (FUN_005221c0) until it lies on the ground
     bool towerDropped = false;
     if (ri >= 0 && tower && present) {
-      auto& pl0 = w.refineries().refineries[size_t(ri)].places[size_t(pi)];
+      auto& pl0 = world.refineries().refineries[size_t(ri)].places[size_t(pi)];
       const int keepLevel = pl0.level, keepDamage = pl0.damage;
       pl0.level = 0;
       cargo::place(pl, *tower, -1, 2);
@@ -523,49 +526,50 @@ void runRefineries() {
       cargo::sync(pl);
       if (const int a = cargo::anchorOf(pl, weapons::weaponBay(pl, pl.activeWeapon)); a >= 0)
         pl.cargoDamage[size_t(a)] = 7 * 10000;
-      const RefineryPlace& p = w.refineries().refineries[size_t(ri)].places[size_t(pi)];
-      w.setPose(w.worldToCellX(float(p.x)), w.worldToCellZ(float(p.z - 3000)), 1500, 0, 0);
-      w.update(0.02f);
-      if (!w.beamOn()) w.toggleBeam();
-      w.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
-      const int before = w.carcassCount();
-      const bool fired2 = w.fireKey().empty() && w.towerFlightsActive() == 1;
+      const RefineryPlace& p = world.refineries().refineries[size_t(ri)].places[size_t(pi)];
+      world.setPose(world.worldToCellX(float(p.x)), world.worldToCellZ(float(p.z - 3000)), 1500, 0, 0);
+      world.update(0.02f);
+      if (!world.beamOn()) world.toggleBeam();
+      world.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
+      const int before = world.carcassCount();
+      const bool fired2 = world.fireKey().empty() && world.towerFlightsActive() == 1;
       pl0.level = 1;  // taken meanwhile
-      for (int t = 0; t < 2000 && w.towerFlightsActive(); ++t) w.update(0.02f);
-      const bool falling = w.carcassFalling(before);
-      for (int t = 0; t < 5000 && w.carcassFalling(before); ++t) w.update(0.02f);
-      towerDropped = fired2 && w.carcassCount() == before + 1 && w.carcassItem(before) == tower->id && falling &&
-                     !w.carcassFalling(before) && w.debugCarcassDamage(before) == 7 * 10000;
-      std::printf("tower dropped: fired %d, falling %d, damage %d\n", fired2, falling, w.debugCarcassDamage(before));
+      for (int t = 0; t < 2000 && world.towerFlightsActive(); ++t) world.update(0.02f);
+      const bool falling = world.carcassFalling(before);
+      for (int t = 0; t < 5000 && world.carcassFalling(before); ++t) world.update(0.02f);
+      towerDropped = fired2 && world.carcassCount() == before + 1 && world.carcassItem(before) == tower->id &&
+                     falling && !world.carcassFalling(before) && world.debugCarcassDamage(before) == 7 * 10000;
+      std::printf("tower dropped: fired %d, falling %d, damage %d\n", fired2, falling,
+                  world.debugCarcassDamage(before));
       pl0.level = keepLevel;
       pl0.damage = keepDamage;
     }
     // transport ship (FUN_00552960 / FUN_005516d0): waits 6.7 s, flies at 1805 cm/s to a Gabriel gate, then gone
-    const bool tStarted = ri >= 0 && w.startTransport(ri, "Gabriel");
+    const bool tStarted = ri >= 0 && world.startTransport(ri, "Gabriel");
     const bool hasModel = loadObject(*vfs, "object\\refinery\\transpor\\transp.ob").has_value();
-    const int tTicks = w.debugRunTransports(200000);  // transport logic only (whole world update took > 1 min)
-    const bool transportOk = tStarted && hasModel && tTicks > 935 && !w.transportsActive();  // phases 1..5 = 18.7 s
+    const int tTicks = world.debugRunTransports(200000);  // transport logic only (whole world update took > 1 min)
+    const bool transportOk = tStarted && hasModel && tTicks > 935 && !world.transportsActive();  // phases 1..5 = 18.7 s
     // route FUN_00550740 / FUN_005516d0: phases 1..12 in order, docked at L in phase 3 (6666 + 2000 ms), phase 9 at
     // ground + 22000 (DAT_005ddb30), the gate opens in phase 12 (1000 ms before the end), then the ship is gone
     bool routeOk = false;
-    if (ri >= 0 && w.startTransport(ri, "Gabriel")) {
+    if (ri >= 0 && world.startTransport(ri, "Gabriel")) {
       int last = 1, cruise = -1;
-      bool ordered = w.transportPhaseOf(0) == 1, opened = false;
-      for (int n = 0; n < 200000 && w.transportsActive(); ++n) {
-        w.debugTransportTick();
-        if (!w.transportsActive()) break;
-        const int ph = w.transportPhaseOf(0);
+      bool ordered = world.transportPhaseOf(0) == 1, opened = false;
+      for (int n = 0; n < 200000 && world.transportsActive(); ++n) {
+        world.debugTransportTick();
+        if (!world.transportsActive()) break;
+        const int ph = world.transportPhaseOf(0);
         if (ph < last) ordered = false;
         last = ph;
-        const Vec3 p = w.transportPos(0);
-        if (ph == 9 && cruise < 0) cruise = int(p.y - w.groundHeight(p.x, p.z));
-        if (w.transportGateOpened(0)) opened = ph == 12 || opened;
+        const Vec3 p = world.transportPos(0);
+        if (ph == 9 && cruise < 0) cruise = int(p.y - world.groundHeight(p.x, p.z));
+        if (world.transportGateOpened(0)) opened = ph == 12 || opened;
       }
       // savegame (own addition, A97): refinery, city, elapsed time, damage -> same phase and position after loading
       bool savedOk = false;
       {
         Player ps;
-        World ws(*vfs);
+        TestWorld ws(*vfs);
         ws.setPlayer(&ps);
         if (ws.startTransport(ri, "Gabriel")) {
           for (int n = 0; n < 1500; ++n) ws.debugTransportTick();  // 30 s: phase 6
@@ -579,7 +583,7 @@ void runRefineries() {
           std::filesystem::remove(file);
           if (rd && rd->player.transports.size() == 1) {
             Player p2 = rd->player;
-            World w2(*vfs);
+            TestWorld w2(*vfs);
             w2.setPlayer(&p2);
             const Vec3 a = ws.transportPos(0), b = w2.transportsActive() == 1 ? w2.transportPos(0) : Vec3{};
             savedOk = w2.transportsActive() == 1 && w2.transportPhaseOf(0) == ws.transportPhaseOf(0) &&
@@ -591,7 +595,7 @@ void runRefineries() {
       // 10000 ms (DAT_005d98e0), half way after 5 s
       bool liftOk = false;
       {
-        World wl(*vfs);
+        TestWorld wl(*vfs);
         int li = -1;
         for (int i = 0; i < int(wl.refineries().refineries.size()) && li < 0; ++i)
           if (wl.refineries().refineries[size_t(i)].level() == 0) li = i;
@@ -608,14 +612,15 @@ void runRefineries() {
           std::printf("refinery lift: top %d, low %d, mid %d, high %d\n", top, low, mid, int(wl.refineryMainY(li)));
         }
       }
-      routeOk = CK(liftOk) && CK(ordered) && CK(last == 12) && CK(cruise == 22000) && CK(opened) && CK(!w.transportsActive()) && CK(savedOk);
+      routeOk = CK(liftOk) && CK(ordered) && CK(last == 12) && CK(cruise == 22000) && CK(opened) &&
+                CK(!world.transportsActive()) && CK(savedOk);
       std::printf("transport route: last phase %d, cruise %d, gate %d\n", last, cruise, opened);
     }
     // route fingerprint per destination city (position, heading and phase every tick; --verbose): compared before and
     // after moving code, it must not change
     {
       Player pt;
-      World wt(*vfs);
+      TestWorld wt(*vfs);
       wt.setPlayer(&pt);
       for (int sel = 1; sel <= 6; ++sel) {
         if (ri < 0 || !wt.startTransport(ri, wt.cityNameBySel(sel))) {
@@ -646,97 +651,101 @@ void runRefineries() {
     int goodsId = -1, goodsCap = 0;  // a raw-goods type for the contents copy (+0x2DC)
     for (const auto& it : cat.items)
       if (goodsId < 0 && it.refill == Refill::Goods && it.fillMax > 0) { goodsId = it.id; goodsCap = it.fillMax; }
-    const int carc0 = w.carcassCount();
-    if (ri >= 0 && w.startTransport(ri, "Gabriel", {{goodsId, 2 * goodsCap + 1}})) {
-      w.debugRunTransports(50);
-      const Vec3 tp = w.transportPos(0);
-      const bool boxHit = w.debugTransportHitBy(tp) == 0 && w.debugTransportHitBy(tp + Vec3{30000, 0, 0}) == -1;
+    const int carc0 = world.carcassCount();
+    if (ri >= 0 && world.startTransport(ri, "Gabriel", {{goodsId, 2 * goodsCap + 1}})) {
+      world.debugRunTransports(50);
+      const Vec3 tp = world.transportPos(0);
+      const bool boxHit = world.debugTransportHitBy(tp) == 0 && world.debugTransportHitBy(tp + Vec3{30000, 0, 0}) == -1;
       // target selection FUN_00534690 takes it (vtable +0x50 = 1); info FUN_004407c0 type 0x2724: texts 256/295/258
-      w.setPose(w.worldToCellX(tp.x), w.worldToCellZ(tp.z - 3000), tp.y - w.groundHeight(tp.x, tp.z - 3000), 0, 0);
-      if (w.beamOn()) w.toggleBeam();  // info only without a captured object (DAT_00643cd8 == 0)
-      w.debugTargeting();
-      const auto info = w.targetInfoLines();
-      const bool targeted = CK(w.targetCandidate() == w.transportTargetCode(0)) && CK(info.size() == 4) &&
+      world.setPose(world.worldToCellX(tp.x), world.worldToCellZ(tp.z - 3000),
+                    tp.y - world.groundHeight(tp.x, tp.z - 3000), 0, 0);
+      if (world.beamOn()) world.toggleBeam();  // info only without a captured object (DAT_00643cd8 == 0)
+      world.debugTargeting();
+      const auto info = world.targetInfoLines();
+      const bool targeted = CK(world.targetCandidate() == world.transportTargetCode(0)) && CK(info.size() == 4) &&
                             CK(info[0] == cat.text(256)) && CK(info[2].find("Gabriel") != std::string::npos);
       std::printf("transport target: %s / %s\n", info.size() > 2 ? info[1].c_str() : "-", info.size() > 3 ? info[3].c_str() : "-");
-      w.debugTransportBlast(tp + Vec3{float(w.transportRadius() + 400), 0, 0}, 100);
-      const bool quarter = w.transportDamage(0) == 25;
+      world.debugTransportBlast(tp + Vec3{float(world.transportRadius() + 400), 0, 0}, 100);
+      const bool quarter = world.transportDamage(0) == 25;
       // lying mine 1000 cm under the ship: phase 1 no contact (vtable +0x74 = FUN_005528c0); from phase 4 it goes off
       // (FUN_00533d40 -> FUN_005494d0, gap < 2000) and its blast (< 4000) costs the full 30 points
-      const int mines0 = w.debugMineCount();
-      w.debugLyingMine(w.transportPos(0) - Vec3{0, 1000, 0}, 30);
-      const bool calm = w.debugMineCount() == mines0 + 1 && w.transportDamage(0) == 25;
-      w.debugRunTransports(700);  // 14 s more: phase 4 (after 13.7 s)
-      w.debugLyingMine(w.transportPos(0) - Vec3{0, 1000, 0}, 30);
-      const bool boom = calm && w.debugMineCount() == mines0 + 1 && w.transportDamage(0) == 55;
-      while (!w.popMessage().empty()) {}
-      w.debugTransportHit(0, 544);
-      const bool alive = w.transportsActive() == 1 && w.transportDamage(0) == 599;
-      w.debugTransportHit(0, 1);
-      const std::string m = w.popMessage();
+      const int mines0 = world.debugMineCount();
+      world.debugLyingMine(world.transportPos(0) - Vec3{0, 1000, 0}, 30);
+      const bool calm = world.debugMineCount() == mines0 + 1 && world.transportDamage(0) == 25;
+      world.debugRunTransports(700);  // 14 s more: phase 4 (after 13.7 s)
+      world.debugLyingMine(world.transportPos(0) - Vec3{0, 1000, 0}, 30);
+      const bool boom = calm && world.debugMineCount() == mines0 + 1 && world.transportDamage(0) == 55;
+      while (!world.popMessage().empty()) {}
+      world.debugTransportHit(0, 544);
+      const bool alive = world.transportsActive() == 1 && world.transportDamage(0) == 599;
+      world.debugTransportHit(0, 1);
+      const std::string m = world.popMessage();
       // FUN_00510aa0: the contents copy drops as packed containers (object 152) - capacity per container, 3 here
       int dropped = 0;
-      for (int k = carc0; k < w.carcassCount(); ++k) dropped += w.carcassItem(k) == 152 && w.carcassFalling(k);
+      for (int k = carc0; k < world.carcassCount(); ++k)
+        dropped += world.carcassItem(k) == 152 && world.carcassFalling(k);
       std::printf("transport cargo: %d containers dropped\n", dropped);
       transportHitOk = CK(dropped == 3) && CK(boxHit) && CK(targeted) && CK(quarter) && CK(boom) && CK(alive) &&
-                       CK(w.transportsActive() == 0) && CK(w.targetCandidate() == -1) &&
+                       CK(world.transportsActive() == 0) && CK(world.targetCandidate() == -1) &&
                        CK(m.rfind(cat.text(558).substr(0, 20), 0) == 0) && CK(m.find('%') == std::string::npos);
       std::printf("transport hit: '%s'\n", m.c_str());
       // a ship of the server (0x6A with ident and age): no own damage (0x6B queued), 0x9F text 556, 0x78
       // drops the cargo of the server, the own ship's arrival queues 0x7A with text 559
       bool netShip = false;
-      if (w.startTransportNet(4711, ri, 2, 20000, true)) {
-        const int ix = w.transportIndexOf(4711);
-        const bool again = !w.startTransportNet(4711, ri, 2, 0, true);
-        const int way = w.transportWayMs(4711);
-        w.debugRunTransports(1);
-        const bool phase = ix >= 0 && w.transportPhaseOf(ix) >= 4;
-        w.takeTransportReports();
-        w.debugTransportHit(ix, 50);
-        const auto rep = w.takeTransportReports();
-        const bool hitQueued = w.transportDamage(ix) == 0 && rep.size() == 1 && rep[0].kind == 2 && rep[0].id == 4711 &&
-                               rep[0].value == 50;
-        while (!w.popMessage().empty()) {}
+      if (world.startTransportNet(4711, ri, 2, 20000, true)) {
+        const int ix = world.transportIndexOf(4711);
+        const bool again = !world.startTransportNet(4711, ri, 2, 0, true);
+        const int way = world.transportWayMs(4711);
+        world.debugRunTransports(1);
+        const bool phase = ix >= 0 && world.transportPhaseOf(ix) >= 4;
+        world.takeTransportReports();
+        world.debugTransportHit(ix, 50);
+        const auto rep = world.takeTransportReports();
+        const bool hitQueued = world.transportDamage(ix) == 0 && rep.size() == 1 &&
+                               rep[0].kind == TransportReportKind::Hit && rep[0].id == 4711 && rep[0].value == 50;
+        while (!world.popMessage().empty()) {}
         const std::string t556 = cat.text(556).substr(0, cat.text(556).find('%'));
         auto newsHas556 = [&] {
-          for (const std::string& l : w.cityNewsFor(2).lines)
+          for (const std::string& l : world.cityNewsFor(2).lines)
             if (!t556.empty() && l.rfind(t556, 0) == 0) return true;
           return false;
         };
         const bool quiet = !newsHas556();
-        w.transportAttacked(4711);
+        world.transportAttacked(4711);
         // FUN_004a8d60 +0x2D0 = now -> the city news of the ship's city show text 556 (FUN_00552e70)
-        const bool attacked = w.popMessage().rfind(cat.text(556).substr(0, 14), 0) == 0 && quiet && newsHas556();
-        const int c0 = w.carcassCount();
-        const bool gone = w.transportDestroyedNet(4711, {{goodsId, goodsCap}}) && !w.transportKnown(4711) &&
-                          w.carcassCount() == c0 + 1 && w.carcassItem(c0) == 152;
-        while (!w.popMessage().empty()) {}
-        const bool arrives = w.startTransportNet(4712, ri, 2, uint32_t(std::max(way - 100, 0)), true);
-        w.debugRunTransports(50);
-        const auto rep2 = w.takeTransportReports();
-        const std::string m2 = w.popMessage();
-        const bool arrival = arrives && !w.transportKnown(4712) && rep2.size() == 1 && rep2[0].kind == 4 &&
-                             rep2[0].id == 4712 && m2.find("Gabriel") != std::string::npos;
+        const bool attacked = world.popMessage().rfind(cat.text(556).substr(0, 14), 0) == 0 && quiet && newsHas556();
+        const int c0 = world.carcassCount();
+        const bool gone = world.transportDestroyedNet(4711, {{goodsId, goodsCap}}) && !world.transportKnown(4711) &&
+                          world.carcassCount() == c0 + 1 && world.carcassItem(c0) == 152;
+        while (!world.popMessage().empty()) {}
+        const bool arrives = world.startTransportNet(4712, ri, 2, uint32_t(std::max(way - 100, 0)), true);
+        world.debugRunTransports(50);
+        const auto rep2 = world.takeTransportReports();
+        const std::string m2 = world.popMessage();
+        const bool arrival = arrives && !world.transportKnown(4712) && rep2.size() == 1 &&
+                             rep2[0].kind == TransportReportKind::Arrived && rep2[0].id == 4712 &&
+                             m2.find("Gabriel") != std::string::npos;
         std::printf("transport net: way %d ms, '%s'\n", way, m2.c_str());
         // ships fly on during a city stay (FUN_0041f8a0 -> FUN_00552ac0 with the city clock) - on the return
         // to sea the elapsed time runs at once: an own net ship that ended meanwhile queues 0x7A with text 559; a
         // single-player ship part-way keeps flying from the later phase, an ended one is gone without a report
         bool cityStay = false;
-        if (w.startTransportNet(4713, ri, 2, 0, true)) {
-          const int way3 = w.transportWayMs(4713);
-          w.takeTransportReports();
-          while (!w.popMessage().empty()) {}
-          w.advanceTransports(way3 + 1000);
-          const auto rep3 = w.takeTransportReports();
-          const std::string m3 = w.popMessage();
-          const bool netEnded = !w.transportKnown(4713) && rep3.size() == 1 && rep3[0].kind == 4 && rep3[0].id == 4713 &&
+        if (world.startTransportNet(4713, ri, 2, 0, true)) {
+          const int way3 = world.transportWayMs(4713);
+          world.takeTransportReports();
+          while (!world.popMessage().empty()) {}
+          world.advanceTransports(way3 + 1000);
+          const auto rep3 = world.takeTransportReports();
+          const std::string m3 = world.popMessage();
+          const bool netEnded = !world.transportKnown(4713) && rep3.size() == 1 &&
+                                rep3[0].kind == TransportReportKind::Arrived && rep3[0].id == 4713 &&
                                 m3.find("Gabriel") != std::string::npos;
           bool spMid = false, spEnded = false;
-          if (w.startTransport(ri, "Gabriel")) {
-            w.advanceTransports(10000);  // 6666 + 2000 ms down and in: docked at the refinery (phase 3)
-            spMid = w.transportsActive() == 1 && w.transportPhaseOf(0) == 3;
-            w.advanceTransports(100000000);
-            spEnded = w.transportsActive() == 0 && w.takeTransportReports().empty();
+          if (world.startTransport(ri, "Gabriel")) {
+            world.advanceTransports(10000);  // 6666 + 2000 ms down and in: docked at the refinery (phase 3)
+            spMid = world.transportsActive() == 1 && world.transportPhaseOf(0) == 3;
+            world.advanceTransports(100000000);
+            spEnded = world.transportsActive() == 0 && world.takeTransportReports().empty();
           }
           cityStay = CK(netEnded) && CK(spMid) && CK(spEnded);
         }
@@ -751,23 +760,23 @@ void runRefineries() {
     // unit and with it the ownership (FUN_00517430(0)) with text 557
     bool boxOk = false;
     if (ri >= 0) {
-      const Refinery& rr = w.refineries().refineries[size_t(ri)];
+      const Refinery& rr = world.refineries().refineries[size_t(ri)];
       int bi = -1;
       for (int k = 0; k < int(rr.places.size()) && bi < 0; ++k) if (!rr.places[size_t(k)].torpedo) bi = k;
       if (bi >= 0) {
         const RefineryPlace bp = rr.places[size_t(bi)];
-        const Vec3 at{float(bp.x), w.groundHeight(float(bp.x), float(bp.z)) + 100, float(bp.z)};
-        while (!w.popMessage().empty()) {}
+        const Vec3 at{float(bp.x), world.groundHeight(float(bp.x), float(bp.z)) + 100, float(bp.z)};
+        while (!world.popMessage().empty()) {}
         // a lying mine 1200 cm away: a third (FUN_00514d00, full < 1000, a third < 2000); 20000 cm away: nothing
         const int d0 = rr.places[size_t(bi)].damage / 10000;
-        w.debugMineBlast(at + Vec3{1200, 0, 0}, 30);
-        w.debugMineBlast(at + Vec3{20000, 0, 0}, 30);
+        world.debugMineBlast(at + Vec3{1200, 0, 0}, 30);
+        world.debugMineBlast(at + Vec3{20000, 0, 0}, 30);
         const bool blast = rr.places[size_t(bi)].damage / 10000 == d0 + 10;
-        w.debugHitRefineryPlace(ri, bi, 249 - rr.places[size_t(bi)].damage / 10000);
+        world.debugHitRefineryPlace(ri, bi, 249 - rr.places[size_t(bi)].damage / 10000);
         const bool stays = blast && rr.places[size_t(bi)].level == 1 && rr.places[size_t(bi)].damage == 2490000 &&
                            rr.state == 1;
-        w.debugHitRefineryPlace(ri, bi, 1);
-        const std::string m = w.popMessage();
+        world.debugHitRefineryPlace(ri, bi, 1);
+        const std::string m = world.popMessage();
         boxOk = CK(stays) && CK(rr.places[size_t(bi)].level == 0) && CK(rr.state == 0) && CK(m.find(rr.name) != std::string::npos) &&
                 CK(m.find(cat.text(557).substr(0, 10)) != std::string::npos);
         std::printf("refinery unit: stays %d, destroyed level %d state %d '%s'\n", stays, rr.places[size_t(bi)].level,
@@ -790,30 +799,30 @@ void runRefineries() {
     int loaded = 0;
     for (const Exp& e : exps)
       if (auto a = loadBi(*vfs, e.path); a && a->size == e.size && int(a->frames.size()) == e.frames) ++loaded;
-    World w(*vfs);
-    w.setPose(690, 500, 2500, 90, 0);
-    w.setView(World::View::Forward);
+    TestWorld world(*vfs);
+    world.setPose(690, 500, 2500, 90, 0);
+    world.setView(World::View::Forward);
     std::vector<uint16_t> fb(640 * 480);
     auto bright = [&] {
-      w.draw(fb.data());
+      world.draw(fb.data());
       long long sum = 0;
       for (uint16_t c : fb) sum += (c >> 11) + ((c >> 5) & 63) / 2 + (c & 31);
       return sum;
     };
     const long long before = bright();
-    w.spawnEffect("OBJECT\\EXPL\\EXPL.BI",
-                  w.subPos() + Vec3{std::sin(w.subYaw()) * 1500.0f, 0, std::cos(w.subYaw()) * 1500.0f});
-    for (int i = 0; i < 25; ++i) w.update(0.02f);  // frame 5
+    world.spawnEffect("OBJECT\\EXPL\\EXPL.BI",
+                      world.subPos() + Vec3{std::sin(world.subYaw()) * 1500.0f, 0, std::cos(world.subYaw()) * 1500.0f});
+    for (int i = 0; i < 25; ++i) world.update(0.02f);  // frame 5
     const long long during = bright();
     // the explosion itself (emitter Smoke = 1); its clouds live on (FUN_0052b480)
     auto explAlive = [&] {
-      for (const auto& e : w.debugEffects())
+      for (const auto& e : world.debugEffects())
         if (e.emit == 1) return true;
       return false;
     };
     int ticks = 25;
-    for (; ticks < 1000 && explAlive(); ++ticks) w.update(0.02f);
-    for (int i = 0; i < 1000 && w.effectsActive(); ++i) w.update(0.02f);
+    for (; ticks < 1000 && explAlive(); ++ticks) world.update(0.02f);
+    for (int i = 0; i < 1000 && world.effectsActive(); ++i) world.update(0.02f);
     // sprite operations (FUN_004b1c50 -> FUN_00446e10, +0x5C): expl.bi lighten (no pixel darker, some brighter),
     // blood.bi darken (no pixel brighter, some darker), the shredded animal's expl.bi invisible (vtable 0x5957fc)
     bool spriteOps = false;
@@ -821,9 +830,9 @@ void runRefineries() {
       World::Graphics g;
       g.visualEffects = false;
       g.lights = false;
-      w.setGraphics(g);
+      world.setGraphics(g);
       std::vector<uint16_t> f0(640 * 480), f1(640 * 480);
-      const Vec3 at = w.subPos() + Vec3{std::sin(w.subYaw()) * 1500.0f, 0, std::cos(w.subYaw()) * 1500.0f};
+      const Vec3 at = world.subPos() + Vec3{std::sin(world.subYaw()) * 1500.0f, 0, std::cos(world.subYaw()) * 1500.0f};
       auto cmp = [&](int& brighter, int& darker) {
         brighter = darker = 0;
         for (size_t i = 0; i < f0.size(); ++i) {
@@ -834,90 +843,99 @@ void runRefineries() {
           darker += dn;
         }
       };
-      w.draw(f0.data());
-      w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at);
-      w.draw(f1.data());
+      world.draw(f0.data());
+      world.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at);
+      world.draw(f1.data());
       int ub, ud, db, dd, ib, id;
       cmp(ub, ud);
-      for (int i = 0; i < 500 && w.effectsActive(); ++i) w.update(0.02f);
-      w.draw(f0.data());
-      w.spawnEffect("OBJECT\\BLOOD\\BLOOD.BI", at);
-      w.draw(f1.data());
+      for (int i = 0; i < 500 && world.effectsActive(); ++i) world.update(0.02f);
+      world.draw(f0.data());
+      world.spawnEffect("OBJECT\\BLOOD\\BLOOD.BI", at);
+      world.draw(f1.data());
       cmp(db, dd);
-      for (int i = 0; i < 500 && w.effectsActive(); ++i) w.update(0.02f);
-      w.draw(f0.data());
-      if (auto* e = w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at, 200, 100, true)) { e->op = 0; e->visible = false; }
-      w.draw(f1.data());
+      for (int i = 0; i < 500 && world.effectsActive(); ++i) world.update(0.02f);
+      world.draw(f0.data());
+      if (auto* effect =
+              world.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at, {.frameMs = 200, .sizeCm = 100, .fixedFile = true})) {
+        effect->op = 0;
+        effect->visible = false;
+      }
+      world.draw(f1.data());
       cmp(ib, id);
-      for (int i = 0; i < 1000 && w.effectsActive(); ++i) w.update(0.02f);
+      for (int i = 0; i < 1000 && world.effectsActive(); ++i) world.update(0.02f);
       std::printf("sprite ops: expl %d brighter / %d darker, blood %d / %d, invisible %d / %d\n", ub, ud, db, dd, ib, id);
       // point-light list DAT_006202d0 (FUN_0044fdf0 / FUN_0044feb0): kept across the frames, at most 5 - a laser lit
       // first keeps its entry when 5 explosions follow (one of them is left out), and leaves it when it is off screen
       World::Graphics gl = g;
       gl.lights = true;
-      w.setGraphics(gl);
-      w.debugAddLaser(at, Vec3{0, 0, 1});
-      w.draw(f1.data());
-      const bool laserFirst = w.pointLightCount() == 1 && w.debugLaserLit(0);
-      for (int k = 0; k < 5; ++k) w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at + Vec3{float(k * 50), 0, 0});
-      w.draw(f1.data());
-      const bool laserKept = w.pointLightCount() == 5 && w.debugLaserLit(0);
-      w.setGraphics(g);
-      for (int i = 0; i < 3000 && (w.effectsActive() || w.laserCount()); ++i) w.update(0.02f);
+      world.setGraphics(gl);
+      world.debugAddLaser(at, Vec3{0, 0, 1});
+      world.draw(f1.data());
+      const bool laserFirst = world.pointLightCount() == 1 && world.debugLaserLit(0);
+      for (int k = 0; k < 5; ++k) world.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at + Vec3{float(k * 50), 0, 0});
+      world.draw(f1.data());
+      const bool laserKept = world.pointLightCount() == 5 && world.debugLaserLit(0);
+      world.setGraphics(g);
+      for (int i = 0; i < 3000 && (world.effectsActive() || world.laserCount()); ++i) world.update(0.02f);
       const bool lightListOk = CK(laserFirst) && CK(laserKept);
       std::printf("light list: laser first %d, kept with 5 explosions %d\n", laserFirst, laserKept);
       // emitters (vtable +0x34): an explosion puffs a cloud at once (size / 3, 250 ms) that rises (FUN_0052c200);
       // the shredded animal's light bleeds darkening blood.bi (size s, 100 ms)
-      w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at, 100, 300, true);
-      w.update(0.02f);
-      auto fx = w.debugEffects();
+      world.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at, {.frameMs = 100, .sizeCm = 300, .fixedFile = true});
+      world.update(0.02f);
+      auto fx = world.debugEffects();
       const bool smoke = CK(fx.size() == 2) && CK(fx.size() == 2 && fx[1].emit == 0 && fx[1].size == 100 && fx[1].frameMs == 250 &&
                                                   fx[1].op == 0);
       const float y0 = fx.size() == 2 ? fx[1].y : 0;
-      for (int i = 0; i < 40; ++i) w.update(0.02f);
-      fx = w.debugEffects();
+      for (int i = 0; i < 40; ++i) world.update(0.02f);
+      fx = world.debugEffects();
       int clouds = 0;
       for (const auto& e : fx) clouds += e.emit == 0;
       const bool rises = CK(fx.size() > 2) && CK(fx.size() > 2 && fx[1].y > y0 + 20) && CK(clouds >= 4) && CK(clouds <= 7);
-      for (int i = 0; i < 1000 && w.effectsActive(); ++i) w.update(0.02f);
-      if (auto* e = w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at, 200, 120, true)) { e->op = 0; e->visible = false; e->emit = decltype(e->emit)(2); }
-      w.update(0.02f);
-      fx = w.debugEffects();
+      for (int i = 0; i < 1000 && world.effectsActive(); ++i) world.update(0.02f);
+      if (auto* effect =
+              world.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at, {.frameMs = 200, .sizeCm = 120, .fixedFile = true})) {
+        effect->op = 0;
+        effect->visible = false;
+        effect->emit = decltype(effect->emit)(2);
+      }
+      world.update(0.02f);
+      fx = world.debugEffects();
       const bool bleed = CK(fx.size() == 2) && CK(fx.size() == 2 && fx[1].op == 2 && fx[1].size == 120 && fx[1].frameMs == 100);
-      for (int i = 0; i < 1000 && w.effectsActive(); ++i) w.update(0.02f);
+      for (int i = 0; i < 1000 && world.effectsActive(); ++i) world.update(0.02f);
       // FUN_00549210: an explosion sets off a lying mine 3500 cm away when its 400 ms are reached (frame 4 at 100 ms)
-      const Vec3 fwd{std::sin(w.subYaw()), 0, std::cos(w.subYaw())};
-      w.debugLyingMine(at + fwd * 3500.0f, 0);
-      const int m0 = w.debugMineCount();
-      w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at, 100, 0, true);
+      const Vec3 fwd{std::sin(world.subYaw()), 0, std::cos(world.subYaw())};
+      world.debugLyingMine(at + fwd * 3500.0f, 0);
+      const int m0 = world.debugMineCount();
+      world.spawnEffect("OBJECT\\EXPL\\EXPL.BI", at, {.frameMs = 100, .sizeCm = 0, .fixedFile = true});
       int m19 = -1, m20 = -1;
       for (int i = 1; i <= 20; ++i) {
-        w.update(0.02f);
-        if (i == 19) m19 = w.debugMineCount();
-        if (i == 20) m20 = w.debugMineCount();
+        world.update(0.02f);
+        if (i == 19) m19 = world.debugMineCount();
+        if (i == 20) m20 = world.debugMineCount();
       }
-      for (int i = 0; i < 1000 && w.effectsActive(); ++i) w.update(0.02f);
+      for (int i = 0; i < 1000 && world.effectsActive(); ++i) world.update(0.02f);
       const bool chain = CK(m0 == 1) && CK(m19 == 1) && CK(m20 == 0);
       // engine bubbles (FUN_00520a20): engines on -> two cloud.bi (250 ms, size 100) at EnginesForward (+-380, -127,
       // -40 - v/20) of the Barracuda, at the latest every 200 ms
-      w.subAction(SubAction::ThrottleUp, true);
-      w.update(0.02f);
-      w.subAction(SubAction::ThrottleUp, false);
-      std::vector<World::EffectDebug> pair;
+      world.subAction(SubAction::ThrottleUp, true);
+      world.update(0.02f);
+      world.subAction(SubAction::ThrottleUp, false);
+      std::vector<TestWorld::EffectDebug> pair;
       std::vector<Vec3> pairPos;
       int bubbleTicks = 0;
       for (; bubbleTicks < 20 && pairPos.size() < 2; ++bubbleTicks) {
-        w.update(0.02f);
-        pairPos = w.debugEffectPositions(100, 250);
+        world.update(0.02f);
+        pairPos = world.debugEffectPositions(100, 250);
       }
       float sep = 0;
       if (pairPos.size() >= 2) {
         const Vec3 d = pairPos[0] - pairPos[1];
         sep = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
       }
-      for (int i = 0; i < 1000 && w.effectsActive(); ++i) w.update(0.02f);
-      const bool engineBubbles = CK(w.sub().engines) && CK(pairPos.size() == 2) && CK(bubbleTicks <= 10) &&
-                                 CK(sep > 755 && sep < 765);
+      for (int i = 0; i < 1000 && world.effectsActive(); ++i) world.update(0.02f);
+      const bool engineBubbles =
+          CK(world.sub().engines) && CK(pairPos.size() == 2) && CK(bubbleTicks <= 10) && CK(sep > 755 && sep < 765);
       std::printf("engine bubbles: %zu after %d ticks, separation %.0f\n", pairPos.size(), bubbleTicks, sep);
       std::printf("sprite emit: smoke %d rises %d (%d clouds) bleed %d, mine chain %d/%d/%d\n", smoke, rises, clouds, bleed,
                   m0, m19, m20);
@@ -953,19 +971,19 @@ void runRefineries() {
     }
     // option Explosionen off (DAT_0060f29e = 0): lowexpl.bi (14 frames) instead of expl.bi (21): 70 instead of 105 ticks
     {
-      World::Graphics g = w.graphics();
+      World::Graphics g = world.graphics();
       g.explosions = false;
-      w.setGraphics(g);
+      world.setGraphics(g);
     }
-    w.spawnEffect("OBJECT\\EXPL\\EXPL.BI", w.subPos() + Vec3{0, 0, 1500});
+    world.spawnEffect("OBJECT\\EXPL\\EXPL.BI", world.subPos() + Vec3{0, 0, 1500});
     int lowTicks = 0;
-    for (; lowTicks < 1000 && explAlive(); ++lowTicks) w.update(0.02f);
-    for (int i = 0; i < 1000 && w.effectsActive(); ++i) w.update(0.02f);
-    w.setGraphics({});
+    for (; lowTicks < 1000 && explAlive(); ++lowTicks) world.update(0.02f);
+    for (int i = 0; i < 1000 && world.effectsActive(); ++i) world.update(0.02f);
+    world.setGraphics({});
     std::printf("explosion option off: gone after %d ticks\n", lowTicks);
     const bool lowExpl = lowTicks >= 69 && lowTicks <= 72;
     int ffr = 0, fms = 0, fdist = 0;
-    const int flicks = w.debugFlick("OBJECT\\ANIMALS\\FISH1\\FISH1.OB", &ffr, &fms, &fdist);
+    const int flicks = world.debugFlick("OBJECT\\ANIMALS\\FISH1\\FISH1.OB", &ffr, &fms, &fdist);
     std::printf("flick textures: FISH1 %d facets, %d frames / %d ms, %d distinct images\n", flicks, ffr, fms, fdist);
     // TRN\SARAC.CL$ line 2 "88, 48, 18" -> (88 & 0xF8) << 8 | (48 & 0xFC) << 3 | 18 >> 3 (FUN_00543f70 / FUN_0045c450)
     // crawler (FUN_00541fc0) T 60, a 800, b 600: straight T * 1024 / 2pi = 9778 ms to z = b; at e 4889 z = 299 (half);
@@ -977,9 +995,11 @@ void runRefineries() {
     World::crawlOffset(9778 + 256 * 60, 60, 800, 600, cx3, cz3, cdx3, cdz3);
     std::printf("crawler: %d,%d %d,%d %d,%d dir %.2f,%.2f\n", cx1, cz1, cx2, cz2, cx3, cz3, cdx3, cdz3);
     const bool crawlOk = cx1 == 0 && cz1 == 299 && cx2 == 0 && cz2 == 600 && cx3 == 800 && cz3 == 0 && cdz3 < -0.99f;
-    const uint16_t gc1 = w.groundColor(1), gcWant = uint16_t((88 & 0xF8) << 8 | (48 & 0xFC) << 3 | 18 >> 3);
-    std::printf("ground colours: texture 1 %04X (want %04X), texture 0 %04X\n", gc1, gcWant, w.groundColor(0));
-    spriteOk = CK(spriteOps) && CK(pointLights) && CK(lowExpl) && CK(crawlOk) && CK(gc1 == gcWant) && CK(w.groundColor(0) == 0) && CK(flicks == 2) && CK(ffr == 10) && CK(fms == 70) && CK(fdist == 10) && CK(loaded == 7) && CK(during > before + 100000) && CK(ticks >= 104) && CK(ticks <= 106);
+    const uint16_t gc1 = world.groundColor(1), gcWant = uint16_t((88 & 0xF8) << 8 | (48 & 0xFC) << 3 | 18 >> 3);
+    std::printf("ground colours: texture 1 %04X (want %04X), texture 0 %04X\n", gc1, gcWant, world.groundColor(0));
+    spriteOk = CK(spriteOps) && CK(pointLights) && CK(lowExpl) && CK(crawlOk) && CK(gc1 == gcWant) &&
+               CK(world.groundColor(0) == 0) && CK(flicks == 2) && CK(ffr == 10) && CK(fms == 70) && CK(fdist == 10) &&
+               CK(loaded == 7) && CK(during > before + 100000) && CK(ticks >= 104) && CK(ticks <= 106);
     std::printf("sprites: %d/7 .bi loaded, brightness %lld -> %lld, explosion gone after %d ticks\n", loaded, before,
                 during, ticks);
   }
@@ -1010,12 +1030,12 @@ void runRefineries() {
   // on the 8 platforms of outpost 0 -> owner Gabriel (2); before: docking refused ("außer Funktion")
   if (section({"outpostDock"})) {
     const Catalog cat = loadCatalog(*vfs);
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pl;
     pl.ship.load(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
     const CatalogItem* box = nullptr;
     for (const auto& it : cat.items) if (it.keyword == "CITY_2_CONTROL_BOX") box = &it;
     for (const auto& it : cat.items)  // life support for the eight box flights
@@ -1023,18 +1043,22 @@ void runRefineries() {
         const ShipSystems::Tank t = ShipSystems::tankFromItem(it);
         if (const int s = pl.ship.freeTankSlot(t.kind); s >= 0) pl.ship.installTank(s, t);
       }
-    const Outpost o0 = w.outposts().empty() ? Outpost{} : w.outposts()[0];
-    const float reach = w.shipClassData().dockingReach;
+    const Outpost o0 = world.outposts().empty() ? Outpost{} : world.outposts()[0];
+    const float reach = world.shipClassData().dockingReach;
     // FUN_0051b830: within ship radius + 800 of the docking point, heading against the gate normal (> 60 deg)
     Vec3 gc, gn;
-    const bool hasGate = w.outpostGate(0, 0, gc, gn);
+    const bool hasGate = world.outpostGate(0, 0, gc, gn);
     auto poseAtDock = [&]() {
-      const Vec3 d = w.outpostDockPoint(0, 0);
+      const Vec3 d = world.outpostDockPoint(0, 0);
       float nx = gn.x, nz = gn.z;
       const float nl = std::hypot(nx, nz);
-      if (nl > 0) { nx /= nl; nz /= nl; }
+      if (nl > 0) {
+        nx /= nl;
+        nz /= nl;
+      }
       const float sx = d.x + nx * reach * 0.5f, sz = d.z + nz * reach * 0.5f;
-      w.setPose(w.worldToCellX(sx), w.worldToCellZ(sz), d.y - w.groundHeight(sx, sz), std::atan2(-nx, -nz) * 57.2958f, 0);
+      world.setPose(world.worldToCellX(sx), world.worldToCellZ(sz), d.y - world.groundHeight(sx, sz),
+                    std::atan2(-nx, -nz) * 57.2958f, 0);
     };
     // fingerprint (--verbose): messages, boxes, saved states, docking and pose at each step
     uint64_t fp = 1469598103934665603ull;
@@ -1043,11 +1067,11 @@ void runRefineries() {
     auto fstr = [&](const std::string& m) { for (const char c : m) fmix(c); fmix(-1); };
     auto fsnap = [&](const std::string& m) {
       fstr(m);
-      for (const OutpostPart& q : w.outposts()[0].platforms) fmix(q.box);
+      for (const OutpostPart& q : world.outposts()[0].platforms) fmix(q.box);
       for (const auto& st : pl.outposts) { fmix(st.index); for (const int b : st.boxes) fmix(b); }
-      fmix(w.dockableOutpost());
-      fmix(w.boxFlightsActive());
-      const Vec3 sp = w.subPos();
+      fmix(world.dockableOutpost());
+      fmix(world.boxFlightsActive());
+      const Vec3 sp = world.subPos();
       fmix(int64_t(sp.x * 16)); fmix(int64_t(sp.y * 16)); fmix(int64_t(sp.z * 16));
     };
     bool ok = box && o0.platforms.size() == 8 && !o0.docking.empty() && hasGate;
@@ -1055,13 +1079,18 @@ void runRefineries() {
     std::string refusedMsg;
     if (ok) {
       poseAtDock();
-      refusedDock = w.startDockingIfPossible() ? 1 : -1;  // owner 0 -> 224/213
-      refusedMsg = w.popMessage();
+      refusedDock = world.startDockingIfPossible() ? 1 : -1;  // owner 0 -> 224/213
+      refusedMsg = world.popMessage();
       fsnap(refusedMsg);
       for (int k = 0; k < 3; ++k) {  // once per approach: again only after leaving the reach
-        fmix(w.startDockingIfPossible());
-        fsnap(w.popMessage());
-        if (k == 1) { w.setPose(w.worldToCellX(gc.x + gn.x * 9000), w.worldToCellZ(gc.z + gn.z * 9000), 600, 0, 0); w.update(0.02f); fmix(w.startDockingIfPossible()); poseAtDock(); }
+        fmix(world.startDockingIfPossible());
+        fsnap(world.popMessage());
+        if (k == 1) {
+          world.setPose(world.worldToCellX(gc.x + gn.x * 9000), world.worldToCellZ(gc.z + gn.z * 9000), 600, 0, 0);
+          world.update(0.02f);
+          fmix(world.startDockingIfPossible());
+          poseAtDock();
+        }
       }
     }
     std::string last;
@@ -1076,93 +1105,112 @@ void runRefineries() {
       float ax = float(p.x - o0.building.x), az = float(p.z - o0.building.z);
       const float al = std::hypot(ax, az);
       if (al > 0) { ax /= al; az /= al; } else { ax = 0; az = -1; }
-      w.setPose(w.worldToCellX(float(p.x) + ax * 1600), w.worldToCellZ(float(p.z) + az * 1600), 600,
-                std::atan2(-ax, -az) * 57.2958f, 0);
-      w.update(0.02f);
-      if (!w.beamOn()) w.toggleBeam();
-      w.setView(World::View::Cockpit);  // FUN_005381c0: the beam point on the platform
-      w.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
-      const std::string fired = w.fireKey();  // the box flies (500 cm/s) and is placed on arrival
-      const bool flying = w.boxFlightsActive() == 1 && w.outposts()[0].platforms[size_t(k)].box == 0 && fired.empty();
-      for (int t = 0; t < 2000 && w.boxFlightsActive(); ++t) w.update(0.02f);
-      if (std::string m = w.popMessage(); !m.empty()) last = m;
+      world.setPose(world.worldToCellX(float(p.x) + ax * 1600), world.worldToCellZ(float(p.z) + az * 1600), 600,
+                    std::atan2(-ax, -az) * 57.2958f, 0);
+      world.update(0.02f);
+      if (!world.beamOn()) world.toggleBeam();
+      world.setView(World::View::Cockpit);  // FUN_005381c0: the beam point on the platform
+      world.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
+      const std::string fired = world.fireKey();  // the box flies (500 cm/s) and is placed on arrival
+      const bool flying =
+          world.boxFlightsActive() == 1 && world.outposts()[0].platforms[size_t(k)].box == 0 && fired.empty();
+      for (int t = 0; t < 2000 && world.boxFlightsActive(); ++t) world.update(0.02f);
+      if (std::string m = world.popMessage(); !m.empty()) last = m;
       fsnap(fired + last);
-      placed += flying && w.outposts()[0].platforms[size_t(k)].box == 2;
+      placed += flying && world.outposts()[0].platforms[size_t(k)].box == 2;
     }
     // FUN_0051da00: the platform is taken while the box flies -> the box drops as a device with its damage
     bool dropped = false;
     if (ok) {
-      w.outpostsMutable()[0].platforms[0].box = 0;
+      world.outpostsMutable()[0].platforms[0].box = 0;
       cargo::place(pl, *box, -1, 2);
       weapons::select(pl, cat, 1);
       { cargo::sync(pl); const int wb = weapons::weaponBay(pl, pl.activeWeapon); const int a = cargo::anchorOf(pl, wb);
         if (a >= 0) pl.cargoDamage[size_t(a)] = 37 * 10000 + 123; }
       const OutpostPart& p = o0.platforms[0];
-      w.setPose(w.worldToCellX(float(p.x)), w.worldToCellZ(float(p.z - 2000)), 600, 0, 0);
-      w.update(0.02f);
-      if (!w.beamOn()) w.toggleBeam();
-      w.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
-      const int before = w.carcassCount();
-      const std::string fired = w.fireKey();
-      w.outpostsMutable()[0].platforms[0].box = 3;
-      for (int t = 0; t < 2000 && w.boxFlightsActive(); ++t) w.update(0.02f);
-      dropped = fired.empty() && w.carcassCount() == before + 1 && w.carcassItem(before) == box->id &&
-                w.debugCarcassDamage(before) == 37 * 10000 && w.outposts()[0].platforms[0].box == 3 && w.popMessage().empty();
+      world.setPose(world.worldToCellX(float(p.x)), world.worldToCellZ(float(p.z - 2000)), 600, 0, 0);
+      world.update(0.02f);
+      if (!world.beamOn()) world.toggleBeam();
+      world.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
+      const int before = world.carcassCount();
+      const std::string fired = world.fireKey();
+      world.outpostsMutable()[0].platforms[0].box = 3;
+      for (int t = 0; t < 2000 && world.boxFlightsActive(); ++t) world.update(0.02f);
+      dropped = fired.empty() && world.carcassCount() == before + 1 && world.carcassItem(before) == box->id &&
+                world.debugCarcassDamage(before) == 37 * 10000 && world.outposts()[0].platforms[0].box == 3 &&
+                world.popMessage().empty();
       std::printf("outpost box dropped: fired '%s' carcasses %d -> %d damage %d\n", fired.c_str(), before,
-                  w.carcassCount(), w.debugCarcassDamage(before));
+                  world.carcassCount(), world.debugCarcassDamage(before));
       fsnap(fired);
-      w.outpostsMutable()[0].platforms[0].box = 2;
+      world.outpostsMutable()[0].platforms[0].box = 2;
     }
     int docked = -2, ticks = 0, after = -2;
     bool bannedRefused = false, leftInFront = false;
     if (ok) {
       pl.banned = 1 << 1;  // expelled from Gabriel (owner 2): 111 / 115 / "aus Gabriel"
       poseAtDock();
-      bannedRefused = !w.startDockingIfPossible() && w.popMessage().find(cat.text(115)) != std::string::npos;
-      fmix(w.startDockingIfPossible());  // the same refusal again: no new message
-      fsnap(w.popMessage());
+      bannedRefused = !world.startDockingIfPossible() && world.popMessage().find(cat.text(115)) != std::string::npos;
+      fmix(world.startDockingIfPossible());  // the same refusal again: no new message
+      fsnap(world.popMessage());
       pl.banned = 0;
       poseAtDock();
-      if (w.startDockingIfPossible())  // glide through the gate (FUN_0051b210 like FUN_00420630)
-        while (w.dockableOutpost() < 0 && ticks < 500) { w.update(0.02f); ++ticks; }
-      docked = w.dockableOutpost();
-      w.undockOutpost(0);  // FUN_0051b210(.., 0): in front of the gate, along its normal
-      after = w.dockableOutpost();
-      const Vec3 p = w.subPos();
+      if (world.startDockingIfPossible())  // glide through the gate (FUN_0051b210 like FUN_00420630)
+        while (world.dockableOutpost() < 0 && ticks < 500) {
+          world.update(0.02f);
+          ++ticks;
+        }
+      docked = world.dockableOutpost();
+      world.undockOutpost(0);  // FUN_0051b210(.., 0): in front of the gate, along its normal
+      after = world.dockableOutpost();
+      const Vec3 p = world.subPos();
       leftInFront = (p.x - gc.x) * gn.x + (p.z - gc.z) * gn.z > 0;
-      fsnap(w.popMessage());
-      fmix(w.startDockingIfPossible());  // right after leaving: no refusal message (owner set, so it docks)
-      fsnap(w.popMessage());
-      w.undockOutpost(0);
-      fsnap(w.popMessage());
+      fsnap(world.popMessage());
+      fmix(world.startDockingIfPossible());  // right after leaving: no refusal message (owner set, so it docks)
+      fsnap(world.popMessage());
+      world.undockOutpost(0);
+      fsnap(world.popMessage());
     }
     if (ok) {  // online (A262): the launch request waits for the echo, a second one is not sent
-      w.setNetRefineries(true);
-      w.outpostsMutable()[0].platforms[1].box = 0;
+      world.setNetRefineries(true);
+      world.outpostsMutable()[0].platforms[1].box = 0;
       cargo::place(pl, *box, -1, 2);
       weapons::select(pl, cat, 1);
       const OutpostPart& p = o0.platforms[1];
       float ax = float(p.x - o0.building.x), az = float(p.z - o0.building.z);
       const float al = std::hypot(ax, az);
       if (al > 0) { ax /= al; az /= al; } else { ax = 0; az = -1; }
-      w.setPose(w.worldToCellX(float(p.x) + ax * 1600), w.worldToCellZ(float(p.z) + az * 1600), 600,
-                std::atan2(-ax, -az) * 57.2958f, 0);
-      w.update(0.02f);
-      if (!w.beamOn()) w.toggleBeam();
-      w.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
+      world.setPose(world.worldToCellX(float(p.x) + ax * 1600), world.worldToCellZ(float(p.z) + az * 1600), 600,
+                    std::atan2(-ax, -az) * 57.2958f, 0);
+      world.update(0.02f);
+      if (!world.beamOn()) world.toggleBeam();
+      world.aimBeamAt(Vec3{float(p.x), 0, float(p.z)});
       for (int k = 0; k < 2; ++k) {
-        fstr(w.fireKey());
-        fmix(w.outpostLaunchPending());
-        pendings += w.outpostLaunchPending();
-        for (const auto& m : w.takeOutpostNet()) { ++netOut; fmix(m.kind); fmix(m.outpost); fmix(m.platform); fmix(m.city); fmix(m.damage); }
+        fstr(world.fireKey());
+        fmix(world.outpostLaunchPending());
+        pendings += world.outpostLaunchPending();
+        for (const auto& m : world.takeOutpostNet()) {
+          ++netOut;
+          fmix(m.kind);
+          fmix(m.outpost);
+          fmix(m.platform);
+          fmix(m.city);
+          fmix(m.damage);
+        }
       }
-      w.outpostLaunch(0, 1, 2, true, false, {}, {});
-      fmix(w.outpostLaunchPending());
-      for (int t = 0; t < 2000 && w.boxFlightsActive(); ++t) w.update(0.02f);
-      for (const auto& m : w.takeOutpostNet()) { ++netOut; fmix(m.kind); fmix(m.outpost); fmix(m.platform); fmix(m.city); fmix(m.damage); }
-      fsnap(w.popMessage());
-      w.setNetRefineries(false);
-      w.outpostsMutable()[0].platforms[1].box = 2;  // online the server sets it (0x44)
+      world.outpostLaunch(0, 1, 2, true, false, {}, {});
+      fmix(world.outpostLaunchPending());
+      for (int t = 0; t < 2000 && world.boxFlightsActive(); ++t) world.update(0.02f);
+      for (const auto& m : world.takeOutpostNet()) {
+        ++netOut;
+        fmix(m.kind);
+        fmix(m.outpost);
+        fmix(m.platform);
+        fmix(m.city);
+        fmix(m.damage);
+      }
+      fsnap(world.popMessage());
+      world.setNetRefineries(false);
+      world.outpostsMutable()[0].platforms[1].box = 2;  // online the server sets it (0x44)
     }
     if (gVerbose) std::printf("outpostDockTrack: online %d requests pending, %d messages, %016llx\n", pendings, netOut,
                               (unsigned long long)fp);
@@ -1173,53 +1221,55 @@ void runRefineries() {
     fe.enterOutpost(0, 3, 2);
     const bool upg = !fe.dryDock().allowRepair && fe.dryDock().allowUpgrade;
     std::printf("outpost modes: repair-only %d upgrade-only %d\n", rep, upg);
-    outpostDockOk = CK(rep) && CK(upg) && CK(ok) && CK(rules) && CK(refusedDock == -1) && CK(refusedMsg.find(cat.text(213)) != std::string::npos) &&
-                    CK(placed == 8) && CK(w.outpostOwner(0) == 2) && CK(last.find("Gabriel") != std::string::npos) &&
-                    CK(docked == 0) && CK(pl.outposts.size() == 1) && CK(dropped) && CK(bannedRefused) && CK(after == -1) &&
-                    CK(leftInFront);
+    outpostDockOk = CK(rep) && CK(upg) && CK(ok) && CK(rules) && CK(refusedDock == -1) &&
+                    CK(refusedMsg.find(cat.text(213)) != std::string::npos) && CK(placed == 8) &&
+                    CK(world.outpostOwner(0) == 2) && CK(last.find("Gabriel") != std::string::npos) &&
+                    CK(docked == 0) && CK(pl.outposts.size() == 1) && CK(dropped) && CK(bannedRefused) &&
+                    CK(after == -1) && CK(leftInFront);
     std::printf("outpost dock: refused %d '%s', boxes %d, owner %d '%s', docked %d after %d ticks, banned %d, out %d\n",
-                refusedDock, refusedMsg.c_str(), placed, w.outposts().empty() ? -1 : w.outpostOwner(0), last.c_str(), docked,
-                ticks, bannedRefused, leftInFront);
+                refusedDock, refusedMsg.c_str(), placed, world.outposts().empty() ? -1 : world.outpostOwner(0),
+                last.c_str(), docked, ticks, bannedRefused, leftInFront);
   }
   // Outpost alignment (FUN_0054c8c0 with flag 1): the building's up vector is the unit ground normal (FUN_0054a040)
   if (section({"outpostAlign"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     int aligned = 0, tilted = 0;
-    for (int i = 0; i < int(w.outposts().size()); ++i) {
-      const auto [full, up] = w.debugOutpostBuildingUp(i);
+    for (int i = 0; i < int(world.outposts().size()); ++i) {
+      const auto [full, up] = world.debugOutpostBuildingUp(i);
       const float len = std::sqrt(up.x * up.x + up.y * up.y + up.z * up.z);
       if (full && std::abs(len - 1.0f) < 1e-3f && up.y > 0.5f) ++aligned;
       if (full && up.y < 0.9999f) ++tilted;
     }
-    outpostAlignOk = CK(!w.outposts().empty()) && CK(aligned == int(w.outposts().size()));
-    std::printf("outpost align: %d/%zu aligned, %d tilted\n", aligned, w.outposts().size(), tilted);
+    outpostAlignOk = CK(!world.outposts().empty()) && CK(aligned == int(world.outposts().size()));
+    std::printf("outpost align: %d/%zu aligned, %d tilted\n", aligned, world.outposts().size(), tilted);
   }
   // Outpost combat (FUN_0051bce0 / FUN_0051bd60 / FUN_0051bff0): direct torpedo hits on a Gabriel box mark the player as
   // attacker of Gabriel and destroy the box after 250 damage (+1 hit) -> owner 0 "ist deaktiviert"; the guns then fire
   // lasers (10 damage) at the player within 500 m
   if (section({"outpostFight"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pl;
     pl.ship.load(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
-    bool ok = !w.outposts().empty();
-    if (ok) for (auto& p : w.outpostsMutable()[0].platforms) p.box = 2;
-    const OutpostPart p0 = ok ? w.outposts()[0].platforms[0] : OutpostPart{};
-    const Vec3 at{float(p0.x), w.groundHeight(float(p0.x), float(p0.z)) + 100, float(p0.z)};
-    const int ownerBefore = ok ? w.outpostOwner(0) : -1;
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
+    bool ok = !world.outposts().empty();
+    if (ok)
+      for (auto& p : world.outpostsMutable()[0].platforms) p.box = 2;
+    const OutpostPart p0 = ok ? world.outposts()[0].platforms[0] : OutpostPart{};
+    const Vec3 at{float(p0.x), world.groundHeight(float(p0.x), float(p0.z)) + 100, float(p0.z)};
+    const int ownerBefore = ok ? world.outpostOwner(0) : -1;
     int hits = 0;
     std::string msg;
-    while (ok && w.outposts()[0].platforms[0].box != 0 && hits < 20) {
-      w.debugHitOutpostPlatform(0, 0, 100);
+    while (ok && world.outposts()[0].platforms[0].box != 0 && hits < 20) {
+      world.debugHitOutpostPlatform(0, 0, 100);
       ++hits;
-      if (const std::string m = w.popMessage(); !m.empty()) msg = m;
+      if (const std::string m = world.popMessage(); !m.empty()) msg = m;
     }
-    const bool flagged = (w.attackedCities() & (1u << 2)) != 0;
+    const bool flagged = (world.attackedCities() & (1u << 2)) != 0;
     // sub 300 m from a gun, standing still; 3 s of simulation
-    const OutpostPart g = ok ? w.outposts()[0].guns[2] : OutpostPart{};
-    w.setPose(w.worldToCellX(float(g.x)), w.worldToCellZ(float(g.z) - 30000), 1000, 0, 0);
+    const OutpostPart g = ok ? world.outposts()[0].guns[2] : OutpostPart{};
+    world.setPose(world.worldToCellX(float(g.x)), world.worldToCellZ(float(g.z) - 30000), 1000, 0, 0);
     const int hull0 = pl.ship.hullPercent();
     size_t maxLasers = 0;
     // FUN_00523570: every laser on the screen is a point light (only with "Lichteffekte")
@@ -1228,20 +1278,21 @@ void runRefineries() {
     World::Graphics noLights;
     noLights.lights = false;
     for (int t = 0; t < 600; ++t) {
-      w.update(0.02f);
-      maxLasers = std::max(maxLasers, w.laserCount());
-      if (w.laserCount() > 0 && laserLights == 0) {
-        w.draw(lfb.data());
-        laserLights = w.pointLightCount();
-        w.setGraphics(noLights);
-        w.draw(lfb.data());
-        laserLightsOff = w.pointLightCount();
-        w.setGraphics({});
+      world.update(0.02f);
+      maxLasers = std::max(maxLasers, world.laserCount());
+      if (world.laserCount() > 0 && laserLights == 0) {
+        world.draw(lfb.data());
+        laserLights = world.pointLightCount();
+        world.setGraphics(noLights);
+        world.draw(lfb.data());
+        laserLightsOff = world.pointLightCount();
+        world.setGraphics({});
       }
     }
     const int hull1 = pl.ship.hullPercent();
-    outpostFightOk = CK(ok) && CK(ownerBefore == 2) && CK(hits == 4) && CK(flagged) && CK(w.outpostOwner(0) == 0) &&
-                     CK(msg.find("Gabriel") != std::string::npos) && CK(maxLasers > 0) && CK(hull1 > hull0) &&  // hull damage percent rises
+    outpostFightOk = CK(ok) && CK(ownerBefore == 2) && CK(hits == 4) && CK(flagged) && CK(world.outpostOwner(0) == 0) &&
+                     CK(msg.find("Gabriel") != std::string::npos) && CK(maxLasers > 0) &&
+                     CK(hull1 > hull0) &&  // hull damage percent rises
                      CK(laserLights > 0) && CK(laserLightsOff == 0);
     std::printf("outpost fight: owner %d, hits until destroyed %d, flag %d, '%s', lasers %zu, hull %d -> %d\n",
                 ownerBefore, hits, flagged, msg.c_str(), maxLasers, hull0, hull1);
@@ -1250,17 +1301,17 @@ void runRefineries() {
   // banning without their beacon, sticky inside, all cleared outside, in the capsule and by a teleport; attack flags
   // (FUN_0051bcfd) too; the own state carries bits 0..3 (byte +0x13 bits 4..7)
   if (section({"outpostGuns"})) {
-    World w(*vfs);
+    TestWorld world(*vfs);
     Player pl;
     pl.ship.load(*vfs);
-    w.setCargo(&pl.cargo);
-    w.setPlayer(&pl);
-    w.setShip(&pl.ship);
-    w.setHomeCity("Gabriel", 2);
-    const bool ok = !w.outposts().empty();
-    const Outpost o = ok ? w.outposts()[0] : Outpost{};
+    world.setCargo(&pl.cargo);
+    world.setPlayer(&pl);
+    world.setShip(&pl.ship);
+    world.setHomeCity("Gabriel", 2);
+    const bool ok = !world.outposts().empty();
+    const Outpost o = ok ? world.outposts()[0] : Outpost{};
     auto zoneAny = [&](float x, float z) {
-      for (const Outpost& q : w.outposts())
+      for (const Outpost& q : world.outposts())
         if (sarac::inOutpostGunZone(q, x, z)) return true;
       return false;
     };
@@ -1268,21 +1319,21 @@ void runRefineries() {
     float ox = ix;
     for (int k = 1; k < 60 && zoneAny(ox, iz); ++k) ox = ix - 25000.0f * float(k);
     auto at = [&](float x, float z) {
-      w.setPose(w.worldToCellX(x), w.worldToCellZ(z), 1000, 0, 0);
-      w.update(0.02f);
-      return int(w.gunCities());
+      world.setPose(world.worldToCellX(x), world.worldToCellZ(z), 1000, 0, 0);
+      world.update(0.02f);
+      return int(world.gunCities());
     };
     const bool edges = sarac::inOutpostGunZone(o, o.x - 74999.0, o.z) && !sarac::inOutpostGunZone(o, o.x - 75000.0, o.z) &&
                        !sarac::inOutpostGunZone(o, o.x, o.z + o.sizeZ + 75000.0) && !zoneAny(ox, iz) && zoneAny(ix, iz);
     const int peace = ok ? at(ix, iz) : -1;
-    const bool any = (w.attackedCities() & 0x20) != 0;  // +0x18C: city-0 guns fire at everybody in the zone
+    const bool any = (world.attackedCities() & 0x20) != 0;  // +0x18C: city-0 guns fire at everybody in the zone
     std::array<std::array<uint8_t, 6>, 6> war{};
     war[0][1] = war[1][0] = 1;  // Passage / Gabriel
-    w.applyWarFlags(war, false);
+    world.applyWarFlags(war, false);
     const int atWar = ok ? at(ix, iz) : -1;
-    const int report = w.ownReport().guns;
+    const int report = world.ownReport().guns;
     const int outside = ok ? at(ox, iz) : -1;
-    const bool cleared = w.attackedCities() == 0;
+    const bool cleared = world.attackedCities() == 0;
     int beaconId = -1;
     for (const CatalogItem& ci : cat.items)
       if (beaconId < 0 && cargo::isBeacon(ci)) beaconId = ci.id;
@@ -1294,27 +1345,27 @@ void runRefineries() {
     pl.banned = 1 << 2;  // banned from city 3 (the war bit again: no beacon any more)
     const int banned = ok ? at(ix, iz) : -1;
     pl.banned = 0;
-    w.applyWarFlags({}, false);
+    world.applyWarFlags({}, false);
     const int sticky = ok ? at(ix, iz) : -1;  // no clearing inside the zone
     // an attack flag: a hit on a platform of city 4, cleared when leaving the zone
-    if (ok) w.outpostsMutable()[0].platforms[0].box = 4;
-    if (ok) w.debugHitOutpostPlatform(0, 0, 10);
+    if (ok) world.outpostsMutable()[0].platforms[0].box = 4;
+    if (ok) world.debugHitOutpostPlatform(0, 0, 10);
     const int attacked = ok ? at(ix, iz) : -1;
     const int left = ok ? at(ox, iz) : -1;
     const int back = ok ? at(ix, iz) : -1;
     // a teleport and the capsule clear everything
-    if (ok) w.debugHitOutpostPlatform(0, 0, 10);
-    w.teleportTo(ix, iz, 10);
-    const bool teleported = w.attackedCities() == 0;
-    if (ok) w.debugHitOutpostPlatform(0, 0, 10);
-    w.releaseCapsule();  // Alt+P (FUN_00460280): destroyed on purpose -> capsule
-    for (int i = 0; i < 5; ++i) w.update(0.02f);
-    const bool capsule = w.inCapsule() && w.attackedCities() == 0;
+    if (ok) world.debugHitOutpostPlatform(0, 0, 10);
+    world.teleportTo(ix, iz, 10);
+    const bool teleported = world.attackedCities() == 0;
+    if (ok) world.debugHitOutpostPlatform(0, 0, 10);
+    world.releaseCapsule();  // Alt+P (FUN_00460280): destroyed on purpose -> capsule
+    for (int i = 0; i < 5; ++i) world.update(0.02f);
+    const bool capsule = world.inCapsule() && world.attackedCities() == 0;
     // A272: the guns also fire at foreign SARACs with the city's gun flag (FUN_0051bff0, proxy +0x17C..+0x188
     // from status +0x13, +0x18C always) - lasers only to be seen; a city-0 gun at every proxy, a city-4 gun only at a
     // proxy with bit 4
     auto proxyLasers = [&](int box, uint8_t guns) {
-      World w2(*vfs);
+      TestWorld w2(*vfs);
       Player p2;
       p2.ship.load(*vfs);
       w2.setCargo(&p2.cargo);

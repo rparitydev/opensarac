@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+#include "game/damage_kind.h"
+
 namespace sarac {
 class Vfs;
 
@@ -98,7 +100,7 @@ class ShipSystems {
   // FUN_00410f60 (no armor installed yet -> nothing is absorbed). amount = damage points, zone 0..6.
   // KLP objects outside ShipSystems (cargo items with durability) that share the rest damage (vtable +0x100 != 0)
   struct KlpRef { int* damage; int max; };
-  void takeDamage(int amount, int zone, int type = 10, std::vector<KlpRef>* extra = nullptr);
+  void takeDamage(int amount, int zone, DamageKind kind = DamageKind::Collision, std::vector<KlpRef>* extra = nullptr);
   // FUN_0042c980 (oxygen) / FUN_0042ccc0 (power): damaged tanks lose d (d <= 80) or (d - 80) * d (d > 80) * 20 / 60000
   // * 0.01 units per 20-ms tick (d = damage %); returns the units lost
   int leakTick();

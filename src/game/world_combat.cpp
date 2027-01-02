@@ -303,7 +303,10 @@ void World::launchPoliceTorpedo(int boat, const Vec3& pos, const Vec3& dir) {
   t.model = heavy;
   t.damage = kPoliceTorpedoDamage;
   t.police = boat;
-  t.netType = kPoliceTorpedoType;  // +0x20C = 2 (FUN_005251f0(heavy.ob, 2, ..), asm 0x4700db); no stepInfo entry
+  // +0x20C = 2 (FUN_005251f0(heavy.ob, 2, ..), asm 0x4700db): a heavy torpedo, hitting with kPoliceTorpedoType; no
+  // stepInfo entry
+  static_assert(damageKindOf(WeaponType::HeavyTorpedo) == kPoliceTorpedoType);
+  t.netType = WeaponType::HeavyTorpedo;
   torpedoes_.push_back(t);
   if (mixer_) {  // FUN_00459590(ECX = boat, TORPEDO): follows the boat; MAAT (0x271E) +0x160 stays 0 (ctor only)
     const int h = mixer_->play(Sfx::Torpedo, 0.6f);
@@ -337,14 +340,16 @@ void World::spawnDebris(const Model* m, const Vec3& pos, const Vec3& side, const
 
 void World::updateDebris() {  // per 20-ms tick (FUN_0052c890)
   wrecks_.tick(uint32_t(clockMs_), debrisRng_, [this](const std::array<int, 3>& q) {
-    spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", {float(q[0]), float(q[1] + 100), float(q[2])}, 250,
-                90);  // asm 0x52c8f1: (cloud.bi, .., 250 ms, light 0, rise 2500, size 90, op 0)
+    // asm 0x52c8f1: (cloud.bi, .., 250 ms, light 0, rise 2500, size 90, op 0)
+    const Vec3 above{float(q[0]), float(q[1] + 100), float(q[2])};
+    spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", above, {.frameMs = 250, .sizeCm = 90});
   });
 }
 
-void World::hitPolice(PoliceBoat& b, int amount, bool byPlayer, int type) {
-  if (type == 0xE || type == 0xF) return;  // FUN_0046d790: net types ignored
-  if (byPlayer && type != 4) attacker_[size_t(b.city)] = true;  // FUN_004c39a0(city + 1, 1) (not for damage type 4)
+void World::hitPolice(PoliceBoat& b, int amount, bool byPlayer, DamageKind kind) {
+  if (isNetDamage(kind)) return;  // FUN_0046d790: net types ignored
+  // FUN_004c39a0(city + 1, 1): the player becomes the city's attacker (not for a lying mine)
+  if (byPlayer && kind != DamageKind::LyingMine) attacker_[size_t(b.city)] = true;
   if (netRefineries_) {  // online: 0x39 to the server, which decides (0x3A); mines: serverMineGone (0x98)
     if (b.state != 4 && amount > 0)
       policeNet_.push_back({4, b.city + 1, b.n, 0, std::min(amount, 0x82), 0, 0, b.pos, b.dir});
@@ -352,14 +357,14 @@ void World::hitPolice(PoliceBoat& b, int amount, bool byPlayer, int type) {
   }
   Vec3 wreck;
   const float yaw = std::atan2(b.dir.x, b.dir.z);
-  if (!police_.damage(b, amount, type, clockMs_, &wreck)) return;
+  if (!police_.damage(b, amount, kind, clockMs_, &wreck)) return;
   policeWreck(b, wreck, yaw);
   // FUN_004c3a80(city + 1): home city -> 7 with expulsion; at war / banned there -> 5; otherwise 6
   const int sel = b.city + 1;
   const bool banned = player_ && ((player_->banned >> b.city) & 1);
   if (!player_) return;
   bool expel = false;
-  const int ev = policeKillPoints(homeSelId_, sel, banned, false, &expel);  // no wars here
+  const int ev = policeKillPoints(homeSelId_, sel, {.banned = banned}, &expel);  // no wars here
   awardPoints(player_->points, prizes_, ev, 0, expel);
   if (expel && onExpel) onExpel();
 }
@@ -438,7 +443,7 @@ void World::damageTransport(size_t i, int points) {
   // (FUN_005330f0); wreck pieces FUN_00534540
   Transport& t = transports_.ships[i];
   if (t.net) {  // FUN_00552590 with VNet: no own damage, 0x6B to the server (the mine report 0x99: netTransportMines)
-    if (points > 0) transports_.out.push_back({2, uint16_t(t.id), points, 0});
+    if (points > 0) transports_.out.push_back({TransportReportKind::Hit, uint16_t(t.id), points, 0});
     return;
   }
   if (t.damage + points < 600) { t.damage += points; return; }

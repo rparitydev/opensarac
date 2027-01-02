@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)  # FetchContent EXCLUDE_FROM_ALL
-project(OpenSARAC VERSION 1.0.4 LANGUAGES C CXX)  # C: GameNetworkingSockets
+project(OpenSARAC VERSION 1.0.5 LANGUAGES C CXX)  # C: GameNetworkingSockets
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -333,6 +333,7 @@ add_executable(sarac_selftest
   tests/selftest/net_outposts.cpp tests/selftest/net_animals.cpp tests/selftest/net_terrain.cpp
   tests/selftest/net_launch.cpp tests/selftest/net_sarac_info.cpp tests/selftest/net_police.cpp
   tests/selftest/net_tow.cpp tests/selftest/net_weapons.cpp tests/selftest/net_session.cpp tests/selftest/load.cpp
+  tests/selftest/test_world.cpp
   tests/selftest/server_books.cpp tests/selftest/radio_install.cpp)
 target_include_directories(sarac_selftest PRIVATE tests)
 target_link_libraries(sarac_selftest PRIVATE sarac_server sarac_net sarac_online)  # sarac_game via sarac_server

@@ -30,8 +30,8 @@ void PrivateChat::clearInvite() {
   inviteDialog_ = cockpitQuestion_ = false;
 }
 
-void PrivateChat::receive(int station, int kind, int room, const std::string& name, int64_t nowMs, bool dialogOpen,
-                          bool jammed, bool atSea, bool atOutpost) {
+void PrivateChat::receive(int station, int kind, int room, const std::string& name, int64_t nowMs,
+                          const ChatSituation& here) {
   // asm 0x41ebb9: an invitation while another one is shown (dialog 0x19) is ignored; while waiting (0x18) the running
   // timer keeps it out as well
   if (kind == 3 && (inviteDialog_ || (wait_ >= 0 && deadline_ != 0))) return;
@@ -54,7 +54,7 @@ void PrivateChat::receive(int station, int kind, int room, const std::string& na
       if (wait_ >= 0) wait_ = kFull;
       break;
     case 3: {  // invitation (asm 0x41ed29)
-      if (radio_.privateChannel() != 0 || atOutpost || (jammed && atSea)) {
+      if (radio_.privateChannel() != 0 || here.atOutpost || (here.jammed && here.atSea)) {
         out_.push_back({station, 2, 0});
         return;
       }
@@ -66,7 +66,7 @@ void PrivateChat::receive(int station, int kind, int room, const std::string& na
       inviteRoom_ = room;
       inviteName_ = name.substr(0, 31);
       deadline_ = nowMs + 10000;  // FUN_0041efd0
-      if (dialogOpen) {  // FUN_004796e0: CHAT_PRV, handler FUN_004e4c10
+      if (here.dialogOpen) {  // FUN_004796e0: CHAT_PRV, handler FUN_004e4c10
         inviteDialog_ = true;
         inviteSecs_ = 9;
       } else {  // FUN_0043a880(4, 10000, name, 25 "lädt Dich zu einem privaten Chat ein", "%s / %s" 30 / 31, 0x41e910)
@@ -77,7 +77,7 @@ void PrivateChat::receive(int station, int kind, int room, const std::string& na
     }
     case 5:  // the party left: leave as well (FUN_0041eab0 sends 5 too), then FUN_004797e0 / cockpit 23 + 24 (3 s)
       leave(station);
-      if (!dialogOpen) notice_ = {text_(23) + "\n" + text_(24), 3000, false};
+      if (!here.dialogOpen) notice_ = {text_(23) + "\n" + text_(24), 3000, false};
       else leftDialog_ = true;  // FUN_004797e0: CHAT_EPC.DLG with handler FUN_004e41c0 over the open dialog
       break;
     case 6:  // asm 0x41ef03: room 0 (Player_DockRequested FUN_004c0130 locally) -> 0x17 kind 6 room 0 to the partner;

@@ -62,7 +62,7 @@ struct EscortTolerance { int percent = 10, slackCm = 300, liftCm = 200; };
 bool escortBound(const int32_t from[3], int64_t dtMs, int32_t to[3], const EscortTolerance& tol);
 
 // table PoliceBoats (City, Boat, Damage): only the damage survives a restart (the times are the old server's)
-bool loadPolice(db::Connection& c, PoliceBoard& board);
-void savePolice(db::Connection& c, const PoliceBoard& board);
+bool loadPolice(db::Connection& conn, PoliceBoard& board);
+void savePolice(db::Connection& conn, const PoliceBoard& board);
 
 }  // namespace sarac::server

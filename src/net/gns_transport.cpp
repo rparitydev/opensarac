@@ -32,10 +32,10 @@ public:
     {
       std::lock_guard lock(gMutex);
       conns = conns_;
-      for (auto c : conns_) gConnections.erase(c);
+      for (auto conn : conns_) gConnections.erase(conn);
       if (listen_ != k_HSteamListenSocket_Invalid) gListeners.erase(listen_);
     }
-    for (auto c : conns) api_->CloseConnection(c, 0, "shutdown", true);
+    for (auto conn : conns) api_->CloseConnection(conn, 0, "shutdown", true);
     if (listen_ != k_HSteamListenSocket_Invalid) api_->CloseListenSocket(listen_);
     api_->DestroyPollGroup(group_);
   }
@@ -72,105 +72,106 @@ public:
     SteamNetworkingConfigValue_t opt;
     opt.SetPtr(k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged, reinterpret_cast<void*>(onStatusChanged));
     std::lock_guard lock(gMutex);  // registered before the first callback can run
-    const HSteamNetConnection c = api_->ConnectByIPAddress(addr, 1, &opt);
-    if (c == k_HSteamNetConnection_Invalid) {
+    const HSteamNetConnection conn = api_->ConnectByIPAddress(addr, 1, &opt);
+    if (conn == k_HSteamNetConnection_Invalid) {
       if (err) *err = "cannot connect to '" + address + "'";
       return 0;
     }
-    api_->SetConnectionPollGroup(c, group_);
-    conns_.insert(c);
-    gConnections[c] = this;
-    return c;
+    api_->SetConnectionPollGroup(conn, group_);
+    conns_.insert(conn);
+    gConnections[conn] = this;
+    return conn;
   }
 
-  bool send(ConnId c, const void* data, size_t size, Delivery d) override {
-    const int flags = d == Delivery::Reliable ? k_nSteamNetworkingSend_Reliable : k_nSteamNetworkingSend_UnreliableNoNagle;
-    return api_->SendMessageToConnection(c, data, static_cast<uint32>(size), flags, nullptr) == k_EResultOK;
+  bool send(ConnId conn, const void* data, size_t size, Delivery delivery) override {
+    const int flags =
+        delivery == Delivery::Reliable ? k_nSteamNetworkingSend_Reliable : k_nSteamNetworkingSend_UnreliableNoNagle;
+    return api_->SendMessageToConnection(conn, data, static_cast<uint32>(size), flags, nullptr) == k_EResultOK;
   }
 
-  void close(ConnId c, const std::string& reason) override {
+  void close(ConnId conn, const std::string& reason) override {
     {
       std::lock_guard lock(gMutex);
-      if (!conns_.erase(c)) return;
-      gConnections.erase(c);
+      if (!conns_.erase(conn)) return;
+      gConnections.erase(conn);
     }
-    api_->CloseConnection(c, 0, reason.c_str(), true);
+    api_->CloseConnection(conn, 0, reason.c_str(), true);
   }
 
   void poll(std::vector<Event>& out) override {
     api_->RunCallbacks();  // status changes of all transports; routed into their `pending_`
     {
       std::lock_guard lock(gMutex);
-      for (auto& e : pending_) out.push_back(std::move(e));
+      for (auto& event : pending_) out.push_back(std::move(event));
       pending_.clear();
     }
     ISteamNetworkingMessage* msgs[64];
     for (;;) {
-      const int n = api_->ReceiveMessagesOnPollGroup(group_, msgs, 64);
-      if (n <= 0) break;
-      for (int i = 0; i < n; ++i) {
-        Event e;
-        e.type = Event::Type::Message;
-        e.conn = msgs[i]->m_conn;
-        auto p = static_cast<const uint8_t*>(msgs[i]->m_pData);
-        e.data.assign(p, p + msgs[i]->m_cbSize);
-        out.push_back(std::move(e));
+      const int count = api_->ReceiveMessagesOnPollGroup(group_, msgs, 64);
+      if (count <= 0) break;
+      for (int i = 0; i < count; ++i) {
+        Event event;
+        event.type = Event::Type::Message;
+        event.conn = msgs[i]->m_conn;
+        auto bytes = static_cast<const uint8_t*>(msgs[i]->m_pData);
+        event.data.assign(bytes, bytes + msgs[i]->m_cbSize);
+        out.push_back(std::move(event));
         msgs[i]->Release();
       }
     }
   }
 
-  ConnStats stats(ConnId c) const override {
-    ConnStats s;
+  ConnStats stats(ConnId conn) const override {
+    ConnStats result;
     SteamNetConnectionRealTimeStatus_t st;
-    if (api_->GetConnectionRealTimeStatus(c, &st, 0, nullptr) == k_EResultOK) {
-      s.pingMs = st.m_nPing;
-      s.quality = st.m_flConnectionQualityLocal;
-      s.outBytesPerSec = st.m_flOutBytesPerSec;
-      s.inBytesPerSec = st.m_flInBytesPerSec;
+    if (api_->GetConnectionRealTimeStatus(conn, &st, 0, nullptr) == k_EResultOK) {
+      result.pingMs = st.m_nPing;
+      result.quality = st.m_flConnectionQualityLocal;
+      result.outBytesPerSec = st.m_flOutBytesPerSec;
+      result.inBytesPerSec = st.m_flInBytesPerSec;
     }
-    return s;
+    return result;
   }
 
-  static std::string addressOf(const SteamNetworkingIPAddr& a) {
+  static std::string addressOf(const SteamNetworkingIPAddr& addr) {
     char buf[SteamNetworkingIPAddr::k_cchMaxString];
-    if (a.IsIPv4()) {
-      a.ToString(buf, sizeof buf, false);
+    if (addr.IsIPv4()) {
+      addr.ToString(buf, sizeof buf, false);
       return buf;
     }
-    std::snprintf(buf, sizeof buf, "%02x%02x:%02x%02x:%02x%02x:%02x%02x::/64", a.m_ipv6[0], a.m_ipv6[1], a.m_ipv6[2],
-                  a.m_ipv6[3], a.m_ipv6[4], a.m_ipv6[5], a.m_ipv6[6], a.m_ipv6[7]);
+    std::snprintf(buf, sizeof buf, "%02x%02x:%02x%02x:%02x%02x:%02x%02x::/64", addr.m_ipv6[0], addr.m_ipv6[1],
+                  addr.m_ipv6[2], addr.m_ipv6[3], addr.m_ipv6[4], addr.m_ipv6[5], addr.m_ipv6[6], addr.m_ipv6[7]);
     return buf;
   }
 
   // called with gMutex held
   void statusChanged(SteamNetConnectionStatusChangedCallback_t* info) {
-    const HSteamNetConnection c = info->m_hConn;
+    const HSteamNetConnection conn = info->m_hConn;
     switch (info->m_info.m_eState) {
       case k_ESteamNetworkingConnectionState_Connecting:
-        if (info->m_info.m_hListenSocket != k_HSteamListenSocket_Invalid && !conns_.count(c)) {
-          if (api_->AcceptConnection(c) != k_EResultOK) {
-            api_->CloseConnection(c, 0, "accept failed", false);
+        if (info->m_info.m_hListenSocket != k_HSteamListenSocket_Invalid && !conns_.count(conn)) {
+          if (api_->AcceptConnection(conn) != k_EResultOK) {
+            api_->CloseConnection(conn, 0, "accept failed", false);
             return;
           }
-          api_->SetConnectionPollGroup(c, group_);
-          conns_.insert(c);
-          gConnections[c] = this;
+          api_->SetConnectionPollGroup(conn, group_);
+          conns_.insert(conn);
+          gConnections[conn] = this;
         }
         break;
       case k_ESteamNetworkingConnectionState_Connected:
-        pending_.push_back({Event::Type::Connected, c, {}, addressOf(info->m_info.m_addrRemote)});
+        pending_.push_back({Event::Type::Connected, conn, {}, addressOf(info->m_info.m_addrRemote)});
         break;
       case k_ESteamNetworkingConnectionState_ClosedByPeer:
       case k_ESteamNetworkingConnectionState_ProblemDetectedLocally:
-        if (conns_.erase(c)) {
-          gConnections.erase(c);
+        if (conns_.erase(conn)) {
+          gConnections.erase(conn);
           // only connections that were reported as connected (or outgoing attempts) report a disconnect
           if (info->m_eOldState == k_ESteamNetworkingConnectionState_Connected ||
               info->m_info.m_hListenSocket == k_HSteamListenSocket_Invalid)
-            pending_.push_back({Event::Type::Disconnected, c, {}, info->m_info.m_szEndDebug});
+            pending_.push_back({Event::Type::Disconnected, conn, {}, info->m_info.m_szEndDebug});
         }
-        api_->CloseConnection(c, 0, nullptr, false);
+        api_->CloseConnection(conn, 0, nullptr, false);
         break;
       default:
         break;
@@ -187,10 +188,10 @@ private:
 
 void onStatusChanged(SteamNetConnectionStatusChangedCallback_t* info) {
   std::lock_guard lock(gMutex);
-  GnsTransport* t = nullptr;
-  if (auto it = gConnections.find(info->m_hConn); it != gConnections.end()) t = it->second;
-  else if (auto il = gListeners.find(info->m_info.m_hListenSocket); il != gListeners.end()) t = il->second;
-  if (t) t->statusChanged(info);
+  GnsTransport* transport = nullptr;
+  if (auto it = gConnections.find(info->m_hConn); it != gConnections.end()) transport = it->second;
+  else if (auto il = gListeners.find(info->m_info.m_hListenSocket); il != gListeners.end()) transport = il->second;
+  if (transport) transport->statusChanged(info);
   else if (info->m_info.m_eState == k_ESteamNetworkingConnectionState_ClosedByPeer ||
            info->m_info.m_eState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally)
     SteamNetworkingSockets()->CloseConnection(info->m_hConn, 0, nullptr, false);

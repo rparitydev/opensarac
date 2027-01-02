@@ -37,45 +37,45 @@ void runNetTerrain() {
     int id0 = -1;
     Vec3 p0;
     {
-      World w(*vfs);
-      for (int t = 0; t < 40 && !w.debugSpawn(3, 0, key0, id0, p0); ++t) {
-        Vec3 q = w.sub().pos;
+      TestWorld world(*vfs);
+      for (int t = 0; t < 40 && !world.debugSpawn(3, 0, key0, id0, p0); ++t) {
+        Vec3 q = world.sub().pos;
         q.x += 60000.0f * float(1 + t % 5);
         q.z += 60000.0f * float(1 + t / 5);
-        w.teleportSub(q);
+        world.teleportSub(q);
       }
       auto listed = [&](long long k) {
         long long kk;
         int ii;
         Vec3 pp;
-        for (int i = 0; w.debugSpawn(3, i, kk, ii, pp); ++i)
+        for (int i = 0; world.debugSpawn(3, i, kk, ii, pp); ++i)
           if (kk == k) return true;
         return false;
       };
       const bool before = key0 >= 0 && listed(key0);
-      w.applyTerrainCells(false, 0, 0, 0, {key0});
-      const bool hidden = w.netTaken(key0) && !listed(key0);
+      world.applyTerrainCells(false, 0, 0, 0, {key0});
+      const bool hidden = world.netTaken(key0) && !listed(key0);
       const long long cell = key0 / (256 * 64);
-      const int kx = int(cell % w.terrainWidth()), kz = int(cell / w.terrainWidth());
-      w.applyTerrainCells(true, kx + 9, kz, 5, {});  // another area: kept
-      const bool kept = w.netTaken(key0);
-      w.applyTerrainCells(true, kx + 2, kz - 1, 5, {});
-      const bool back = !w.netTaken(key0) && listed(key0);
+      const int kx = int(cell % world.terrainWidth()), kz = int(cell / world.terrainWidth());
+      world.applyTerrainCells(true, kx + 9, kz, 5, {});  // another area: kept
+      const bool kept = world.netTaken(key0);
+      world.applyTerrainCells(true, kx + 2, kz - 1, 5, {});
+      const bool back = !world.netTaken(key0) && listed(key0);
       // asked once per cell (online), not again in the same cell
-      w.setNetRefineries(true);
+      world.setNetRefineries(true);
       Vec3 at;
-      const bool ask = w.takeTerrainAsk(at) && !w.takeTerrainAsk(at);
+      const bool ask = world.takeTerrainAsk(at) && !world.takeTerrainAsk(at);
       // a docking gate of the others opens
       int gi = -1;
       for (int i = 0; i < 5000 && gi < 0; ++i)
-        if (w.gateMode(i, 0) == 0) gi = i;
-      if (gi >= 0) w.applyDockFlight(gi, 0);
-      const bool gate = gi >= 0 && w.gateMode(gi, 0) == 1;
-      w.applyDockFlight(gi, 99);  // no such gate: nothing
+        if (world.gateMode(i, 0) == 0) gi = i;
+      if (gi >= 0) world.applyDockFlight(gi, 0);
+      const bool gate = gi >= 0 && world.gateMode(gi, 0) == 1;
+      world.applyDockFlight(gi, 99);  // no such gate: nothing
       // effects of an unknown station / the own one change nothing
-      const size_t fx0 = w.debugEffectCount();
-      w.applyWeaponEffect(0, 77, 80);
-      const bool unknown = w.debugEffectCount() == fx0;
+      const size_t fx0 = world.debugEffectCount();
+      world.applyWeaponEffect(0, 77, 80);
+      const bool unknown = world.debugEffectCount() == fx0;
       client = CK(before) && CK(hidden) && CK(kept) && CK(back) && CK(ask) && CK(gate) && CK(unknown);
     }
     // the network
@@ -246,34 +246,35 @@ void runNetTerrain() {
     // the gate choice: a SARAC in front of a gate makes it busy; all busy -> any gate
     bool choice = false;
     {
-      World w(*vfs);
+      TestWorld world(*vfs);
       int city = -1;
       for (int c = 0; c < 4 && city < 0; ++c)
-        if (w.cityGates(c).size() >= 2) city = c;
+        if (world.cityGates(c).size() >= 2) city = c;
       bool avoided = city >= 0, any = city >= 0, exitDist = false, randomAll = false;
       if (city >= 0) {
-        const auto gates = w.cityGates(city);
+        const auto gates = world.cityGates(city);
         // the busy test measures from the place after undocking (FUN_00420b60: centre + normal *
         // (+0xC8 + 1300)), not from the gate centre
-        const Vec3 g0 = w.gateExitPoint(gates[0].first, gates[0].second);
+        const Vec3 g0 = world.gateExitPoint(gates[0].first, gates[0].second);
         Vec3 c0;
-        w.gateCentre(gates[0].first, gates[0].second, c0);
+        world.gateCentre(gates[0].first, gates[0].second, c0);
         const Vec3 off = g0 - c0;
         exitDist = std::fabs(std::sqrt(off.x * off.x + off.y * off.y + off.z * off.z) -
-                             (w.sub().shipClass().dockingReach - 800.0f + 1300.0f)) < 1.0f;
+                             (world.sub().shipClass().dockingReach - 800.0f + 1300.0f)) < 1.0f;
         for (int k = 0; k < 40; ++k) {
-          avoided = avoided && w.chooseExitGate(city, {g0}) && w.exitGate() != gates[0];
+          avoided = avoided && world.chooseExitGate(city, {g0}) && world.exitGate() != gates[0];
         }
         std::vector<Vec3> all;
-        for (const auto& [i, g] : gates) all.push_back(w.gateExitPoint(i, g));
-        any = w.chooseExitGate(city, all) && std::find(gates.begin(), gates.end(), w.exitGate()) != gates.end();
+        for (const auto& [i, g] : gates) all.push_back(world.gateExitPoint(i, g));
+        any = world.chooseExitGate(city, all) && std::find(gates.begin(), gates.end(), world.exitGate()) != gates.end();
         // offline / no answer (asm 0x53228c): a random gate of all - more than one gate over 60 picks
         std::set<std::pair<int, int>> seen;
         for (int k = 0; k < 60; ++k)
-          if (w.chooseExitGate(city, {})) seen.insert(w.exitGate());
+          if (world.chooseExitGate(city, {})) seen.insert(world.exitGate());
         randomAll = seen.size() >= 2;
       }
-      choice = CK(city >= 0) && CK(avoided) && CK(any) && CK(exitDist) && CK(randomAll) && CK(!w.chooseExitGate(99, {}));
+      choice =
+          CK(city >= 0) && CK(avoided) && CK(any) && CK(exitDist) && CK(randomAll) && CK(!world.chooseExitGate(99, {}));
     }
     // the network
     bool net = false;
@@ -346,7 +347,7 @@ void runNetTerrain() {
         // world's start place beside Gabriel is refused (corrected to a gate of the home city), so is another gate
         bool startPlace = false;
         {
-          World w(*vfs);
+          TestWorld world(*vfs);
           const int home = World::cityIndexOfSel(1);  // Janus (SEL_CITY 1) in the world's order
           auto at = [&](const Vec3& p) {
             SubState s;
@@ -354,7 +355,7 @@ void runNetTerrain() {
             s.pos[0] = wrapWorld(p.x); s.pos[1] = int32_t(p.y); s.pos[2] = wrapWorld(p.z);
             return s;
           };
-          const SubState start = at(w.subPos());
+          const SubState start = at(world.subPos());
           auto is = [&](const SubState& s) { return ada.hasState && ada.state.pos[0] == s.pos[0] && ada.state.pos[2] == s.pos[2]; };
           srv->setCheckJumps(true);
           srv->setCheckStartPlace(true);
@@ -378,10 +379,11 @@ void runNetTerrain() {
           A.send(encode(CitySaracsRequest{1}), Delivery::Reliable);
           const bool homeCity = pump([&] { return !answers(0, mq).empty(); }, 2000) && answers(0, mq)[0].city == 1;
           const CitySaracs chosen = homeCity ? answers(0, mq).back() : CitySaracs{};
-          const bool gateKnown = chosen.last && chosen.inst != CitySaracs::kNoGate && w.setExitGate(home, chosen.inst, chosen.gate);
-          if (gateKnown) w.setExitGate(home, chosen.inst, chosen.gate);
-          w.undock(home);
-          const SubState janus = at(w.subPos());
+          const bool gateKnown =
+              chosen.last && chosen.inst != CitySaracs::kNoGate && world.setExitGate(home, chosen.inst, chosen.gate);
+          if (gateKnown) world.setExitGate(home, chosen.inst, chosen.gate);
+          world.undock(home);
+          const SubState janus = at(world.subPos());
           now += 2000;
           const bool direct = pump([&] { A.setOwnState(janus); return is(janus); }, 10000) && ada.exitSel == 0;
           // a jump near the city that is no gate's exit is not a city exit (A307): the jump is refused (the speed check

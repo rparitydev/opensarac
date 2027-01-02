@@ -2,6 +2,7 @@
 // (FUN_00533320), the near / far blast of lying mines (a third beyond the near radius), the sonic emitter's bands
 // (FUN_00558fb0) and the damage type a torpedo hits with.
 #pragma once
+#include "game/damage_kind.h"
 
 namespace sarac::blast_rules {
 
@@ -29,8 +30,11 @@ inline int emitterShare(int reach, int damage, int gap) {
 
 // damage type of a torpedo hit (EDX of +0x48 / FUN_00533320, asm 0x5245ee / 0x524d86): 0x11 for a refinery tower's
 // torpedo (+0x21C, A214), else its type +0x20C: heavy 2, shock 0x13, guided harpoon 3, all others (light) 1
-inline int torpedoDamageType(bool tower, int netType) {
-  return tower ? 0x11 : netType == 2 || netType == 0x13 || netType == 3 ? netType : 1;
+inline DamageKind torpedoDamageType(bool tower, WeaponType netType) {
+  if (tower) return DamageKind::Tower;
+  const bool ownKind =
+      netType == WeaponType::HeavyTorpedo || netType == WeaponType::ShockTorpedo || netType == WeaponType::Harpoon;
+  return ownKind ? damageKindOf(netType) : DamageKind::LightTorpedo;
 }
 
 }  // namespace sarac::blast_rules

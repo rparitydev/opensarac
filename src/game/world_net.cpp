@@ -66,7 +66,7 @@ RemoteReport World::ownReport() const {
   r.guns = gunCities();  // byte +0x13 bits 4..7: +0x17C..+0x188 (FUN_004c39f0), +0x18C is set by the receiver
   // Movers_Tick -> vtable +0x5C Weapon_NetStepInfo FUN_00521820: every own moving weapon with a type number, at most
   // 12 (FUN_004ab140 refuses the rest: "Too many weapons in stepInfo packet")
-  const auto add = [&](uint8_t type, uint8_t id, const Vec3& p, const Vec3& d, int sp, int mx, float roll = 0) {
+  const auto add = [&](WeaponType type, uint8_t id, const Vec3& p, const Vec3& d, int sp, int mx, float roll = 0) {
     if (r.weapons.size() < kMaxWeaponSteps) r.weapons.push_back({type, id, p, d, sp, mx, roll});
   };
   // the entry carries the rows +0x80 / +0x98 (FUN_00576097); the side row as its turn about the direction
@@ -75,8 +75,8 @@ RemoteReport World::ownReport() const {
       add(t.netType, t.netId, t.pos, t.dir, t.speed, t.maxSpeed,
           t.rows ? rollOfRows(t.dir, Vec3{float(t.sI[0]), float(t.sI[1]), float(t.sI[2])} * (1.0f / 1024)) : 0.0f);
   if (net_ && net_->netId)  // package 0x0E (FUN_005235d0) in flight, then the net 0x0F (FUN_00523b00); **assumption** A215
-    add(net_->phase < 0 ? 0x0E : 0x0F, net_->netId, net_->pos, net_->dir, net_->phase < 0 ? net_->speed : 0,
-        net_->phase < 0 ? net_->maxSpeed : 0);
+    add(net_->phase < 0 ? WeaponType::NetPackage : WeaponType::Net, net_->netId, net_->pos, net_->dir,
+        net_->phase < 0 ? net_->speed : 0, net_->phase < 0 ? net_->maxSpeed : 0);
   // the kingpin (vtable +0x5C FUN_00525a50 -> Net_StatusAddKingpin, entry 0xFF): the tow target DAT_00643994 +0x20E
   if (kingpin_.on && kingpin_.netId) {
     KingpinStep k;
@@ -102,13 +102,13 @@ WeaponCopies::Hooks World::copyHooks() {
   };
   h.touches = [this](const WeaponCopy& c) { return weaponCopyTouches(c); };
   h.bubble = [this](const Vec3& at) {
-    if (Effect* e = spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", at, 200, 70)) {
-      e->maxSpeed = 500;
-      e->inc = (500 * 20) / std::max(1, int(e->anim->frames.size()) * 200);
+    if (Effect* effect = spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", at, {.frameMs = 200, .sizeCm = 70})) {
+      effect->maxSpeed = 500;
+      effect->inc = (500 * 20) / std::max(1, int(effect->anim->frames.size()) * 200);
     }
   };
-  h.explosion = [this](int type, const Vec3& at) {
-    spawnEffect(type == 0x13 ? "OBJECT\\EXPL\\BLEXPL.BI" : "OBJECT\\EXPL\\EXPL.BI", at);
+  h.explosion = [this](WeaponType type, const Vec3& at) {
+    spawnEffect(type == WeaponType::ShockTorpedo ? "OBJECT\\EXPL\\BLEXPL.BI" : "OBJECT\\EXPL\\EXPL.BI", at);
   };
   h.placeKingpin = [this](KingpinCopy& k) { kingpinCopyPlace(k); };
   return h;
@@ -184,11 +184,11 @@ float World::rollOfRows(const Vec3& f, const Vec3& side) {
   return std::atan2(side.x * hu.x + side.y * hu.y + side.z * hu.z, side.x * hs.x + side.y * hs.y + side.z * hs.z);
 }
 
-int World::moverBoxPoints(const Model* m, const Vec3& pos, const Vec3& f, const Vec3& sd, const Vec3& up, Vec3 out[10]) {
-  if (!m) return torpedo_sim::boxPoints(nullptr, pos, f, sd, up, out);
+int World::moverBoxPoints(const Model* m, const Vec3& pos, const Vec3& f, const Vec3& side, const Vec3& up, Vec3 out[10]) {
+  if (!m) return torpedo_sim::boxPoints(nullptr, pos, f, side, up, out);
   const ObModel& b = m->ob;
   const int box[6] = {int(b.maxX), int(b.minX), int(b.maxY), int(b.minY), int(b.maxZ), int(b.minZ)};
-  return torpedo_sim::boxPoints(box, pos, f, sd, up, out);  // shared
+  return torpedo_sim::boxPoints(box, pos, f, side, up, out);  // shared
 }
 
 bool World::weaponCopyTouches(const WeaponCopy& c) {
@@ -283,7 +283,7 @@ void World::drawWeaponCopies() {
     }
   for (const WeaponCopy& c : weaponCopies_.list) {
     if (c.hidden || !c.model) continue;
-    const Vec3 d = c.type == 0x0F ? c.dir * -1.0f : c.dir;  // the open net points back
+    const Vec3 d = c.type == WeaponType::Net ? c.dir * -1.0f : c.dir;  // the open net points back
     Instance in{c.model, c.pos, 1, 0, 0, 1};
     in.full = true;
     in.az = d;
@@ -364,7 +364,7 @@ void World::ownHit(int amount, int part, bool ground, uint16_t shooter) {
   // A292: online the collision damage goes to the server's damage book too - source 2 object, 3 own ram
   // damage (ref = the rammed station), 4 ground
   if (ship_ && netDepth_ && !was && !inCapsule() && !invulnerable_ && amount > 0)
-    envHits_.push_back({ground ? 4 : shooter ? 3 : 2, shooter & 0xFF, 10, part, amount});
+    envHits_.push_back({ground ? 4 : shooter ? 3 : 2, shooter & 0xFF, DamageKind::Collision, part, amount});
   if (ship_) damageShip(amount, part);
   char buf[128];
   std::snprintf(buf, sizeof buf, "%s: Schaden %d - H\xFCllenschaden %d%%", ground ? "Grundber\xFChrung" : "Kollision",
@@ -408,10 +408,10 @@ void World::processRams() {
     } else {
       const int own = impactDamage(impact, even ? 2 : 1);
       const int towed = towRedirect(c.point);
-      if (own > 0 && open && towed >= 0) hitRemote(size_t(towed), own, 10, 0, even ? 2 : 1);
+      if (own > 0 && open && towed >= 0) hitRemote(size_t(towed), own, DamageKind::Collision, 0, even ? 2 : 1);
       else if (own > 0 && open) ownHit(own, even ? 2 : 1, false, v.station);
     }
-    if (other > 0 && open) hitRemote(size_t(c.idx), other, 10, 0, face);
+    if (other > 0 && open) hitRemote(size_t(c.idx), other, DamageKind::Collision, 0, face);
     if (dock && !destroyed()) playerDockStart(size_t(c.idx));
   }
 }
@@ -483,7 +483,7 @@ void World::dockRequestFrom(uint16_t station, const DockPose& pose) {
   pd_.waitMs = 0;
   pd_.out.push_back({1, station, {}});
   // asm 0x4c0294: FUN_0041ebb0(ECX = partner, DL = 6, room 0) -> the trade room is asked for (0x17 kind 6)
-  if (netChat_) priv_.receive(station, 6, 0, {}, 0, false, false, true, false);
+  if (netChat_) priv_.receive(station, 6, 0, {}, 0, {.atSea = true});
   if (netChat_) trade_.open(station);  // DAT_005dbd40 |= 0x4002: the trade dialog with the partner
   msg_.text = catalog_.text(123);
   msg_.nextMs = 3000;
@@ -585,7 +585,7 @@ int World::remoteFace(size_t i, const Vec3& at, const Vec3& dir) const {
 }
 
 // Original entries carry the amount in one byte: larger amounts are split.
-void World::hitRemote(size_t i, int amount, int kind, int origin, int zone) {
+void World::hitRemote(size_t i, int amount, DamageKind kind, int origin, int zone) {
   if (i >= remote_.size() || amount <= 0) return;
   while (amount > 0) {
     const int a = std::min(amount, 255);
@@ -594,15 +594,15 @@ void World::hitRemote(size_t i, int amount, int kind, int origin, int zone) {
   }
 }
 
-void World::applyRemoteHit(uint16_t from, const std::string& name, int kind, int zone, int amount) {
+void World::applyRemoteHit(uint16_t from, const std::string& name, DamageKind kind, int zone, int amount) {
   if (!ship_ || destroyed() || inCapsule()) return;
   damageShip(amount, zone, kind);
-  if (from == 0 && kind == 10 && zone == 0) {  // A282: the server's pressure damage (FUN_004bf650): TOODEEP
-    if (mixer_) mixer_->play(Sfx::TooDeep, 0.8f);
-  } else if (from == 0 && kind == 10) {  // A292: a collision damage the server proved - no text
-  } else if (from == 0 && kind == kPoliceTorpedoType) {  // A293: the server's police hit - no text
-  } else if (from == 0 && kind == 0xC) {  // A283: the server's animal collision - no text (animalCollision)
-  } else if (from == 0 && kind == 0x11) {  // A291: the server's tower hit nobody reported - no text
+  if (from == 0 && kind == DamageKind::Collision && zone == 0) {  // A282: the server's pressure damage (FUN_004bf650)
+    if (mixer_) mixer_->play(Sfx::TooDeep, 0.8f);                   // TOODEEP
+  } else if (from == 0 && kind == DamageKind::Collision) {  // A292: a collision damage the server proved - no text
+  } else if (from == 0 && kind == kPoliceTorpedoType) {     // A293: the server's police hit - no text
+  } else if (from == 0 && kind == DamageKind::Animal) {     // A283: the server's animal collision - no text
+  } else if (from == 0 && kind == DamageKind::Tower) {      // A291: the server's tower hit nobody reported - no text
   } else {
     showNetMessage((name.empty() ? "?" : name) + " " + catalog_.text(39));  // "hat Dich getroffen"
   }
@@ -621,17 +621,17 @@ void World::serverDestroyed() {
 }
 
 bool World::takeDestroyedReport(uint16_t& shooter) {
-  int type = 0;
-  return takeDestroyedReport(shooter, type);
+  DamageKind kind = DamageKind::Silent;
+  return takeDestroyedReport(shooter, kind);
 }
 
-bool World::takeDestroyedReport(uint16_t& shooter, int& damageType) {
+bool World::takeDestroyedReport(uint16_t& shooter, DamageKind& damageKind) {
   if (!destroyedPending_) return false;
   destroyedPending_ = false;
   shooter = destroyedBy_;
-  damageType = destroyedType_;
+  damageKind = destroyedType_;
   // FUN_004ab7e0 case 0x11: the refinery of +0x3F0 belongs to another player (+0x54 == 2) -> 0x8D first
-  if (damageType == 0x11 && towerHit_ >= 0 && size_t(towerHit_) < refineries_.refineries.size() &&
+  if (damageKind == DamageKind::Tower && towerHit_ >= 0 && size_t(towerHit_) < refineries_.refineries.size() &&
       refineries_.refineries[size_t(towerHit_)].state == 2) {
     towerKillPending_ = true;
     towerKillRefinery_ = towerHit_;
@@ -650,23 +650,6 @@ bool World::mineHostile(int tag, int city) const {
 }
 
 std::string World::text(int id) const { return catalog_.text(id); }
-
-void World::debugFireTorpedo(const Vec3& from, const Vec3& dir, int damage, uint8_t netType) {
-  Torpedo t;
-  t.pos = from;
-  t.dir = dir;
-  t.dI[0] = int(dir.x * 1024);
-  t.dI[1] = int(dir.y * 1024);
-  t.dI[2] = int(dir.z * 1024);
-  t.range = 35000;
-  t.maxSpeed = 6000;
-  t.speed = 3000;
-  t.damage = damage;
-  t.netType = netType;
-  t.model = model(netType == 3 ? "object\\weapon\\harpoon\\harpoon.ob" : "object\\weapon\\torpedo\\torpedo.ob");
-  t.netId = nextWeaponId();
-  torpedoes_.push_back(t);
-}
 
 bool World::towerFire(int refinery, int place, int upgrades) {
   if (refinery < 0 || size_t(refinery) >= refineryLinks_.placeInst.size() || place < 0 ||

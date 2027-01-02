@@ -59,56 +59,56 @@ bool Server::start(int64_t wallSeconds, std::string* err) {
     if (err) *err = "game data: GameDir not set";
     return false;
   }
-  std::string e;
-  if (!game_.load(cfg_.gameDir, cfg_.gameMode == kTeamCombat || cfg_.gameMode == kFreeForAll, &e)) {
-    if (err) *err = "game data: " + e;
+  std::string loadError;
+  if (!game_.load(cfg_.gameDir, cfg_.gameMode == kTeamCombat || cfg_.gameMode == kFreeForAll, &loadError)) {
+    if (err) *err = "game data: " + loadError;
     return false;
   }
-  if (!mines_.load(cfg_.gameDir, &e)) {
-    if (err) *err = "game data: " + e;
+  if (!mines_.load(cfg_.gameDir, &loadError)) {
+    if (err) *err = "game data: " + loadError;
     return false;
   }
   // city prices from the economy files; the stored state of the last run (stocks, prices, war flags, time of
   // the last calculation) continues, else the start state is stored at once
-  if (!economy_.load(cfg_.economyDir, &e)) {
-    if (err) *err = "economy: " + e;
+  if (!economy_.load(cfg_.economyDir, &loadError)) {
+    if (err) *err = "economy: " + loadError;
     return false;
   }
-  if (!scores_.load(cfg_.economyDir, &e)) {  // the original server
-    if (err) *err = "economy: " + e;
+  if (!scores_.load(cfg_.economyDir, &loadError)) {  // the original server
+    if (err) *err = "economy: " + loadError;
     return false;
   }
-  if (!refRules_.load(cfg_.economyDir, &e)) {  // the original server
-    if (err) *err = "economy: " + e;
+  if (!refRules_.load(cfg_.economyDir, &loadError)) {  // the original server
+    if (err) *err = "economy: " + loadError;
     return false;
   }
-  if (!camRules_.load(cfg_.economyDir, &e)) {  // remote cameras (own rules, A257)
-    if (err) *err = "economy: " + e;
+  if (!camRules_.load(cfg_.economyDir, &loadError)) {  // remote cameras (own rules, A257)
+    if (err) *err = "economy: " + loadError;
     return false;
   }
-  if (!salvage_.load(cfg_.economyDir, &e)) {  // lost objects / carcasses (own rules, A259)
-    if (err) *err = "economy: " + e;
+  if (!salvage_.load(cfg_.economyDir, &loadError)) {  // lost objects / carcasses (own rules, A259)
+    if (err) *err = "economy: " + loadError;
     return false;
   }
-  if (!transRules_.load(cfg_.economyDir, &e)) {  // transport ships (own rules, A260)
-    if (err) *err = "economy: " + e;
+  if (!transRules_.load(cfg_.economyDir, &loadError)) {  // transport ships (own rules, A260)
+    if (err) *err = "economy: " + loadError;
     return false;
   }
-  if (!outpostRules_.load(cfg_.economyDir, &e)) {  // original box damage limit + own rules (A262)
-    if (err) *err = "economy: " + e;
+  if (!outpostRules_.load(cfg_.economyDir, &loadError)) {  // original box damage limit + own rules (A262)
+    if (err) *err = "economy: " + loadError;
     return false;
   }
   outposts_.init(game_.outposts(), outpostRules_);
-  if (!policeRules_.load(cfg_.economyDir, &e)) {  // original boat damage limit + own rules (A263)
-    if (err) *err = "economy: " + e;
+  if (!policeRules_.load(cfg_.economyDir, &loadError)) {  // original boat damage limit + own rules (A263)
+    if (err) *err = "economy: " + loadError;
     return false;
   }  // the original server ctor: every outpost its home's
-  if (!animalRules_.load(cfg_.economyDir, &e)) {  // the original server 255 s + own rules (A264)
-    if (err) *err = "economy: " + e;
+  if (!animalRules_.load(cfg_.economyDir, &loadError)) {  // the original server 255 s + own rules (A264)
+    if (err) *err = "economy: " + loadError;
     return false;
   }
-  if (!terrainRules_.load(cfg_.economyDir, &e)) {  // the original server + own rules (A265)
-    if (err) *err = "economy: " + e;
+  if (!terrainRules_.load(cfg_.economyDir, &loadError)) {  // the original server + own rules (A265)
+    if (err) *err = "economy: " + loadError;
     return false;
   }
   // FULL_GAME: one entry per animal (the clients' distribution, FUN_0047ffe0)
@@ -126,8 +126,8 @@ bool Server::start(int64_t wallSeconds, std::string* err) {
     }
     (void)economy_.takeEvents();
     economySaved_ = economy_.changes();
-  } catch (const db::Error& x) {
-    if (err) *err = std::string("database: ") + x.what();
+  } catch (const db::Error& error) {
+    if (err) *err = std::string("database: ") + error.what();
     return false;
   }
   try {  // the original server - the refineries of the last run (else the free start state stored)
@@ -138,8 +138,8 @@ bool Server::start(int64_t wallSeconds, std::string* err) {
       for (int c = 1; c <= 4; ++c) bonus_.push_back({wallSeconds, c, 0});
       addRefineryBonus(db_, bonus_, 0);
     }
-  } catch (const db::Error& x) {
-    if (err) *err = std::string("database: ") + x.what();
+  } catch (const db::Error& error) {
+    if (err) *err = std::string("database: ") + error.what();
     return false;
   }
   try {  // the boats' damage: the killed animals (ages relative to the new clock 0)
@@ -150,40 +150,40 @@ bool Server::start(int64_t wallSeconds, std::string* err) {
     takenSaved_ = taken_.changes();
     loadDeposits(db_, deposits_);
     depositsSaved_ = deposits_.changes();
-  } catch (const db::Error& x) {
-    if (err) *err = std::string("database: ") + x.what();
+  } catch (const db::Error& error) {
+    if (err) *err = std::string("database: ") + error.what();
     return false;
   }
   try {  // the original server (else the start state is stored)
     if (!loadOutposts(db_, outposts_) && !cfg_.combat()) saveOutposts(db_, outposts_);
-  } catch (const db::Error& x) {
-    if (err) *err = std::string("database: ") + x.what();
+  } catch (const db::Error& error) {
+    if (err) *err = std::string("database: ") + error.what();
     return false;
   }
   try {  // the original server - the ships in flight go on (their start time is wall clock time)
     loadTransports(db_, transports_);
     transportsSaved_ = transports_.changes();
-  } catch (const db::Error& x) {
-    if (err) *err = std::string("database: ") + x.what();
+  } catch (const db::Error& error) {
+    if (err) *err = std::string("database: ") + error.what();
     return false;
   }
   try {  // A217: the mines of the last run lie where they were
     mines_.restore(loadMines(db_));
     minesSaved_ = mines_.changes();
-  } catch (const db::Error& x) {
-    if (err) *err = std::string("database: ") + x.what();
+  } catch (const db::Error& error) {
+    if (err) *err = std::string("database: ") + error.what();
     return false;
   }
   return t_.listen(cfg_.port, err);
 }
 
 int Server::onlineCount() const {
-  return static_cast<int>(std::count_if(stations_.begin(), stations_.end(), [](ConnId c) { return c != 0; }));
+  return static_cast<int>(std::count_if(stations_.begin(), stations_.end(), [](ConnId conn) { return conn != 0; }));
 }
 
-const Server::Session* Server::station(uint16_t s) const {
-  if (s == 0 || s > stations_.size() || !stations_[s - 1u]) return nullptr;
-  auto it = sessions_.find(stations_[s - 1u]);
+const Server::Session* Server::station(uint16_t number) const {
+  if (number == 0 || number > stations_.size() || !stations_[number - 1u]) return nullptr;
+  auto it = sessions_.find(stations_[number - 1u]);
   return it == sessions_.end() ? nullptr : &it->second;
 }
 
@@ -209,34 +209,35 @@ void Server::tick(int64_t nowMs, int64_t wallSeconds) {
   }
   std::vector<Event> ev;
   t_.poll(ev);
-  for (auto& e : ev) {
-    switch (e.type) {
+  for (auto& event : ev) {
+    switch (event.type) {
       case Event::Type::Connected:
         {
           Session ns;
-          ns.conn = e.conn;
+          ns.conn = event.conn;
           ns.connectedAt = nowMs;
-          ns.address = e.reason;
+          ns.address = event.reason;
           const auto pending = std::count_if(sessions_.begin(), sessions_.end(), [&](const auto& x) {
             return !x.second.loggedIn && !ns.address.empty() && x.second.address == ns.address;
           });
-          Session& s = sessions_[e.conn] = std::move(ns);
+          Session& session = sessions_[event.conn] = std::move(ns);
           if (cfg_.maxPendingPerAddress > 0 && pending >= cfg_.maxPendingPerAddress) {  // A303
             ++refusedAuthLimit_;
-            reject(s, static_cast<int>(RejectReason::TooManyAttempts), "too many connections");
+            reject(session, static_cast<int>(RejectReason::TooManyAttempts), "too many connections");
           }
         }
         break;
       case Event::Type::Disconnected:
-        t_.open(e);  // forgets the keys
-        if (auto it = sessions_.find(e.conn); it != sessions_.end()) {
+        t_.open(event);  // forgets the keys
+        if (auto it = sessions_.find(event.conn); it != sessions_.end()) {
           logout(it->second, wallSeconds);
           sessions_.erase(it);
         }
         break;
       case Event::Type::Message:
-        if (!t_.open(e)) break;  // A312: not sealed with the session keys (relayed and changed, added, repeated)
-        if (auto it = sessions_.find(e.conn); it != sessions_.end()) onMessage(it->second, e.data, nowMs, wallSeconds);
+        if (!t_.open(event)) break;  // A312: not sealed with the session keys (relayed and changed, added, repeated)
+        if (auto it = sessions_.find(event.conn); it != sessions_.end())
+          onMessage(it->second, event.data, nowMs, wallSeconds);
         break;
     }
   }
@@ -252,10 +253,10 @@ void Server::tick(int64_t nowMs, int64_t wallSeconds) {
   }
   mineTick(nowMs, wallSeconds);
   hitTick(nowMs);  // damage book
-  for (auto& [c, v] : sessions_)
-    if (!v.towerSims.empty()) towerHitTick(v, nowMs);  // sure tower hits nobody reported
-  for (auto& [c, v] : sessions_)
-    if (!v.envExpects.empty()) envTick(v, nowMs);  // proven collision damage nobody reported
+  for (auto& [conn, session] : sessions_)
+    if (!session.towerSims.empty()) towerHitTick(session, nowMs);  // sure tower hits nobody reported
+  for (auto& [conn, session] : sessions_)
+    if (!session.envExpects.empty()) envTick(session, nowMs);  // proven collision damage nobody reported
   animalTick(nowMs);  // animal collisions
   transportTick(wallSeconds);
   towerTick(nowMs);                  // torpedo towers fire (A261)
@@ -274,17 +275,18 @@ void Server::tick(int64_t nowMs, int64_t wallSeconds) {
     }
   }
   // **assumption** A207 (own): connections that do not log in within the timeout are closed
-  for (auto& [c, s] : sessions_)
-    if (!s.loggedIn && !s.closing &&
-        (s.login ? nowMs - s.login->sinceMs > cfg_.authTimeoutMs : nowMs - s.connectedAt > cfg_.loginTimeoutMs)) {
-      s.closing = true;
-      dropQueue_.push_back(c);
+  for (auto& [conn, session] : sessions_)
+    if (!session.loggedIn && !session.closing &&
+        (session.login ? nowMs - session.login->sinceMs > cfg_.authTimeoutMs
+                       : nowMs - session.connectedAt > cfg_.loginTimeoutMs)) {
+      session.closing = true;
+      dropQueue_.push_back(conn);
     }
-  for (ConnId c : dropQueue_) {
-    if (auto it = sessions_.find(c); it != sessions_.end()) {
+  for (ConnId conn : dropQueue_) {
+    if (auto it = sessions_.find(conn); it != sessions_.end()) {
       logout(it->second, wallSeconds);
       sessions_.erase(it);
-      t_.close(c, "closed by server");
+      t_.close(conn, "closed by server");
     }
   }
   dropQueue_.clear();
@@ -319,10 +321,10 @@ void Server::stop(int64_t wallSeconds) {
     saveAnimals(db_, animals_, std::max(lastNowMs_, tickNowMs_), int64_t{animalRules_.forgetSeconds} * 1000);
     animalsSaved_ = animals_.changes();
   });
-  for (auto& [c, s] : sessions_) {
-    if (s.loggedIn) t_.send(c, encodeBye(), Delivery::Reliable);
-    logout(s, wallSeconds);
-    t_.close(c, "server shutdown");
+  for (auto& [conn, session] : sessions_) {
+    if (session.loggedIn) t_.send(conn, encodeBye(), Delivery::Reliable);
+    logout(session, wallSeconds);
+    t_.close(conn, "server shutdown");
   }
   retryWrites(lastNowMs_, true);  // A323: a last try; what still fails is lost and says so
   if (log_ && pendingWrites() > 0)
@@ -330,489 +332,501 @@ void Server::stop(int64_t wallSeconds) {
   sessions_.clear();
 }
 
-void Server::onMessage(Session& s, const std::vector<uint8_t>& data, int64_t nowMs, int64_t wallSeconds) {
-  if (s.closing) return;
+void Server::onMessage(Session& sender, const std::vector<uint8_t>& data, int64_t nowMs, int64_t wallSeconds) {
+  if (sender.closing) return;
   lastNowMs_ = nowMs;
   lastWallS_ = wallSeconds;
   const auto type = peekType(data);
-  if (!type) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed message");
+  if (!type) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed message");
   switch (*type) {
     case MsgType::Hello:
-      if (s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "already logged in");
-      return login(s, data, nowMs);
+      if (sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "already logged in");
+      return login(sender, data, nowMs);
     case MsgType::AuthReply:
-      return authReply(s, data, nowMs);
+      return authReply(sender, data, nowMs);
     case MsgType::KeyAdd:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onKeyAdd(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onKeyAdd(sender, data);
     case MsgType::TimeRequest: {
-      auto m = decodeTimeRequest(data);
-      if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed time request");
-      t_.send(s.conn, encode(TimeReply{m->clientTime, nowMs}), Delivery::Unreliable);
+      auto msg = decodeTimeRequest(data);
+      if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed time request");
+      t_.send(sender.conn, encode(TimeReply{msg->clientTime, nowMs}), Delivery::Unreliable);
       return;
     }
     case MsgType::SubState:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onSubState(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onSubState(sender, data, nowMs);
     case MsgType::Hits:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onHits(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onHits(sender, data, nowMs);
     case MsgType::DockRequest:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onDockRequest(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onDockRequest(sender, data, nowMs);
     case MsgType::DockAccept:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onDockAccept(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onDockAccept(sender, data, nowMs);
     case MsgType::DockRelease:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onDockRelease(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onDockRelease(sender, data);
     case MsgType::TowRequest:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onTowRequest(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onTowRequest(sender, data, nowMs);
     case MsgType::TowAnswer:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onTowAnswer(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onTowAnswer(sender, data, nowMs);
     case MsgType::TowRelease:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onTowRelease(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onTowRelease(sender, data, nowMs);
     case MsgType::CityEntered:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onCityEntered(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onCityEntered(sender, data);
     case MsgType::Destroyed:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onDestroyed(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onDestroyed(sender, data);
     case MsgType::ChatChannel:  // original 0x16
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onChatChannel(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onChatChannel(sender, data);
     case MsgType::ChatSay:  // original 0x08
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onChatSay(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onChatSay(sender, data);
     case MsgType::ChatPrivate:  // original 0x17
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onChatPrivate(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onChatPrivate(sender, data, nowMs);
     case MsgType::CityPricesRequest:  // original 0x1E
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onCityPrices(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onCityPrices(sender, data);
     case MsgType::RefineryBox:  // original 0x4F / 0x51
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryBox(s, data, nowMs, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryBox(sender, data, nowMs, wallSeconds);
     case MsgType::RefineryDamage:  // original 0x53
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryDamage(s, data, nowMs, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryDamage(sender, data, nowMs, wallSeconds);
     case MsgType::RefineryVisit:  // original 0x79
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryVisit(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryVisit(sender, data);
     case MsgType::RefineryRegulators:  // original 0x5D
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryRegulators(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryRegulators(sender, data);
     case MsgType::RefineryGoods:  // original 0x77 / 0x76
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryGoods(s, data, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryGoods(sender, data, wallSeconds);
     case MsgType::RefineryQueue:  // original 0x82
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryQueue(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryQueue(sender, data);
     case MsgType::Purchase:  // own: dock / shipyard / teleporter
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onPurchase(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onPurchase(sender, data);
     case MsgType::MoneyTransfer:  // original 0x25 kind 1 the original server
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onMoneyTransfer(s, data, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onMoneyTransfer(sender, data, wallSeconds);
     case MsgType::Camera:  // original 0x9C / 0x9D
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onCamera(s, data, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onCamera(sender, data, wallSeconds);
     case MsgType::UpgradeLicence:  // original 0x88
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onUpgradeLicence(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onUpgradeLicence(sender, data);
     case MsgType::RefineryStock:  // original 0x4C
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryStock(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryStock(sender, data);
     case MsgType::TransportReport:  // original 0x68 / 0x6B / 0x6D / 0x6F / 0x7A / 0x99
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onTransportReport(s, data, nowMs, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onTransportReport(sender, data, nowMs, wallSeconds);
     case MsgType::TowerKill:  // original 0x8D
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onTowerKill(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onTowerKill(sender, data, nowMs);
     case MsgType::EnvHit:  // own: environment damage the client dealt itself
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onEnvHit(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onEnvHit(sender, data, nowMs);
     case MsgType::RefineryName:  // original 0x7C
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryName(s, data, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryName(sender, data, wallSeconds);
     case MsgType::RefineryUpgradePrices:  // original 0x83
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryUpgradePrices(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryUpgradePrices(sender, data);
     case MsgType::OutpostInfo:  // original 0x40
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onOutpostInfo(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onOutpostInfo(sender, data);
     case MsgType::OutpostBox:  // original 0x42 / 0x44
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onOutpostBox(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onOutpostBox(sender, data, nowMs);
     case MsgType::OutpostDamage:  // original 0x46
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onOutpostDamage(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onOutpostDamage(sender, data, nowMs);
     case MsgType::PoliceRequest:  // original 0x27 / 0x9A
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onPoliceRequest(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onPoliceRequest(sender, data);
     case MsgType::PoliceBoatState:  // original 0x29 / 0x2A
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onPoliceState(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onPoliceState(sender, data, nowMs);
     case MsgType::PoliceLeave:  // original 0x2B
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onPoliceLeave(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onPoliceLeave(sender, data);
     case MsgType::PoliceDamage:  // original 0x39 / 0x98
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onPoliceDamage(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onPoliceDamage(sender, data, nowMs);
     case MsgType::AnimalAttack:  // original 0x12 / 0x14 / 0x95
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onAnimalAttack(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onAnimalAttack(sender, data, nowMs);
     case MsgType::AnimalKilled:  // original 0x13
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onAnimalKilled(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onAnimalKilled(sender, data, nowMs);
     case MsgType::AnimalEvent:  // original 0x35 / 0x2C / 0xBB: passed on to all
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onAnimalEvent(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onAnimalEvent(sender, data, nowMs);
     case MsgType::TerrainCellsRequest:  // original 0x36
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onTerrainCells(s, data, nowMs, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onTerrainCells(sender, data, nowMs, wallSeconds);
     case MsgType::WeaponEffect:  // original 0x81 / 0x8A / 0xB0: passed on to all
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onWeaponEffect(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onWeaponEffect(sender, data, nowMs);
     case MsgType::LauncherShot:  // original 0xAE: passed on to all
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onLauncherShot(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onLauncherShot(sender, data, nowMs);
     case MsgType::CitySaracsRequest:  // original 0x3D
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onCitySaracs(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onCitySaracs(sender, data, nowMs);
     case MsgType::DockFlight:  // original 0x21: passed on to all
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onDockFlight(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onDockFlight(sender, data, nowMs);
     case MsgType::AnimalSquare:  // original 0x37
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onAnimalSquare(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onAnimalSquare(sender, data, nowMs);
     case MsgType::MissionsRequest:  // original 0x71
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      sendMissions(s);
-      return sendOutpostMissions(s);  // the original server: the outposts' 0x73 as well
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      sendMissions(sender);
+      return sendOutpostMissions(sender);  // the original server: the outposts' 0x73 as well
     case MsgType::RefineryOwnerAction:  // original 0x80 / 0x7D
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryOwnerAction(s, data, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryOwnerAction(sender, data, wallSeconds);
     case MsgType::RefineryPost:  // original 0x61
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryPost(s, data, nowMs, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryPost(sender, data, nowMs, wallSeconds);
     case MsgType::RefineryMailbox:  // original 0x62
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryMailbox(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryMailbox(sender, data);
     case MsgType::RefineryReport:  // original 0x97 / 0x96
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryReport(s, data, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryReport(sender, data, wallSeconds);
     case MsgType::RefineryRepair:  // original 0x64 / 0x66
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryRepair(s, data, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryRepair(sender, data, wallSeconds);
     case MsgType::RefineryAccount:  // original 0x5B
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onRefineryAccount(s, data, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onRefineryAccount(sender, data, wallSeconds);
     case MsgType::ScoreEvent:  // original 0x90
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onScoreEvent(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onScoreEvent(sender, data);
     case MsgType::SalaryRequest:  // original 0x92
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onSalary(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onSalary(sender, data);
     case MsgType::CityTrade:  // original 0x20
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onCityTrade(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onCityTrade(sender, data);
     case MsgType::Trade:  // original 0x2F..0x34: relayed to the station in the message (net_messages.md)
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onTrade(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onTrade(sender, data, nowMs);
     case MsgType::ReportPlayer:  // original 0x93 / 0x94
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onReportPlayer(s, data, nowMs, wallSeconds);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onReportPlayer(sender, data, nowMs, wallSeconds);
     case MsgType::ChatFind:  // original 0xB3
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onChatFind(s, data);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onChatFind(sender, data);
     case MsgType::ScoresRequest:  // original 0x23
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      if (data.size() != 2) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed scores request");
-      return sendScores(s);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      if (data.size() != 2)
+        return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed scores request");
+      return sendScores(sender);
     case MsgType::CargoRequest:  // original 0x05
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
       if (data.size() != 2)  // the type only
-        return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed cargo request");
-      return sendCargo(s);
+        return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed cargo request");
+      return sendCargo(sender);
     case MsgType::CargoState:  // original 0x04
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onCargoState(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onCargoState(sender, data, nowMs);
     case MsgType::Pickup:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onPickup(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onPickup(sender, data, nowMs);
     case MsgType::WeaponEnded:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onWeaponEnded(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onWeaponEnded(sender, data, nowMs);
     case MsgType::MineLay:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      return onMineLay(s, data, nowMs);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      return onMineLay(sender, data, nowMs);
     case MsgType::MineIgnite:
-      if (!s.loggedIn) return reject(s, static_cast<int>(RejectReason::BadMessage), "not logged in");
-      mines_.ignite(s.station);
+      if (!sender.loggedIn) return reject(sender, static_cast<int>(RejectReason::BadMessage), "not logged in");
+      mines_.ignite(sender.station);
       return;
     case MsgType::Bye:
-      logout(s, wallSeconds);
-      s.closing = true;
-      dropQueue_.push_back(s.conn);
+      logout(sender, wallSeconds);
+      sender.closing = true;
+      dropQueue_.push_back(sender.conn);
       return;
     default:
       // nothing else is defined yet; before login nothing but Hello/TimeRequest is accepted
-      return reject(s, static_cast<int>(RejectReason::BadMessage), "unexpected message");
+      return reject(sender, static_cast<int>(RejectReason::BadMessage), "unexpected message");
   }
 }
 
 // Checks as in the original server (version, free station, database) plus own ones (**assumption** A207:
 // game mode, name rules, name already in game).
-void Server::login(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {
-  if (s.login) return reject(s, static_cast<int>(RejectReason::BadMessage), "login already running");
-  auto h = decodeHello(data);
-  if (!h) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed hello");
-  if (h->magic != kProtocolMagic || h->version != kProtocolVersion)
-    return reject(s, static_cast<int>(RejectReason::Version),
+void Server::login(Session& session, const std::vector<uint8_t>& data, int64_t nowMs) {
+  if (session.login) return reject(session, static_cast<int>(RejectReason::BadMessage), "login already running");
+  auto hello = decodeHello(data);
+  if (!hello) return reject(session, static_cast<int>(RejectReason::BadMessage), "malformed hello");
+  if (hello->magic != kProtocolMagic || hello->version != kProtocolVersion)
+    return reject(session, static_cast<int>(RejectReason::Version),
                   versionRejectText(kProtocolVersion, OPENSARAC_VERSION, cfg_.downloadUrl));
-  if (h->gameMode != cfg_.gameMode) return reject(s, static_cast<int>(RejectReason::BadMessage), "wrong game");
+  if (hello->gameMode != cfg_.gameMode)
+    return reject(session, static_cast<int>(RejectReason::BadMessage), "wrong game");
   // A213: the arena number names the game instance (Game_StartMode FUN_00475350 "..._%i"); this server is
   // the instance of cfg.arena - another number is another game
-  if (h->arena != cfg_.arena) {
+  if (hello->arena != cfg_.arena) {
     ++refusedArena_;
-    return reject(s, static_cast<int>(RejectReason::BadMessage), "wrong arena");
+    return reject(session, static_cast<int>(RejectReason::BadMessage), "wrong arena");
   }
-  if (!validPlayerName(h->name)) return reject(s, static_cast<int>(RejectReason::BadName), "invalid name");
+  if (!validPlayerName(hello->name)) return reject(session, static_cast<int>(RejectReason::BadName), "invalid name");
   auto free = std::find(stations_.begin(), stations_.end(), ConnId{0});
-  if (free == stations_.end()) return reject(s, static_cast<int>(RejectReason::Full), "server full");
+  if (free == stations_.end()) return reject(session, static_cast<int>(RejectReason::Full), "server full");
   // A303: too many wrong passwords from this address - not even a right one is taken until the window is over
-  if (authFailures_.reached(s.address, nowMs, cfg_.authFailuresPerAddress, cfg_.authWindowMs)) {
+  if (authFailures_.reached(session.address, nowMs, cfg_.authFailuresPerAddress, cfg_.authWindowMs)) {
     ++refusedAuthLimit_;
-    return reject(s, static_cast<int>(RejectReason::TooManyAttempts), "too many attempts");
+    return reject(session, static_cast<int>(RejectReason::TooManyAttempts), "too many attempts");
   }
   try {
-    if (nameBusy(h->name)) return reject(s, static_cast<int>(RejectReason::NameInUse), "name in use");
-    Session::Login l;
-    l.name = h->name;
-    l.sinceMs = nowMs;
-    l.serverNonce = auth::randomKey();
-    if (auto v = accounts_.find(h->name)) {
-      l.verifier = *v;
+    if (nameBusy(hello->name)) return reject(session, static_cast<int>(RejectReason::NameInUse), "name in use");
+    Session::Login attempt;
+    attempt.name = hello->name;
+    attempt.sinceMs = nowMs;
+    attempt.serverNonce = auth::randomKey();
+    if (auto stored = accounts_.find(hello->name)) {
+      attempt.verifier = *stored;
     } else {  // a new name, or an agent from before the accounts: whoever comes first sets the password
-      l.newAccount = true;
-      l.verifier.salt = auth::randomSalt();
-      l.verifier.iterations = static_cast<uint32_t>(cfg_.passwordIterations);
-      if (newAccounts_.reached(s.address, nowMs, cfg_.newAccountsPerAddress, cfg_.authWindowMs)) {
+      attempt.newAccount = true;
+      attempt.verifier.salt = auth::randomSalt();
+      attempt.verifier.iterations = static_cast<uint32_t>(cfg_.passwordIterations);
+      if (newAccounts_.reached(session.address, nowMs, cfg_.newAccountsPerAddress, cfg_.authWindowMs)) {
         ++refusedAuthLimit_;
-        return reject(s, static_cast<int>(RejectReason::TooManyAttempts), "too many new accounts");
+        return reject(session, static_cast<int>(RejectReason::TooManyAttempts), "too many new accounts");
       }
     }
-    if (!l.newAccount && cfg_.maxDeviceKeys > 0) l.keys = accounts_.keys(h->name);  // A313
-    sendChallenge(s, std::move(l));
+    if (!attempt.newAccount && cfg_.maxDeviceKeys > 0) attempt.keys = accounts_.keys(hello->name);  // A313
+    sendChallenge(session, std::move(attempt));
   } catch (const db::Error&) {
-    return reject(s, static_cast<int>(RejectReason::Database), "database error");
+    return reject(session, static_cast<int>(RejectReason::Database), "database error");
   }
 }
 
-void Server::sendChallenge(Session& s, Session::Login&& l) {
-  AuthChallenge c{l.newAccount, l.verifier.salt, l.verifier.iterations, l.serverNonce,
-                  static_cast<uint32_t>(cfg_.passwordIterations)};
-  l.keyOffered = !l.keys.empty() && !l.retried;
-  if (l.keyOffered) {
-    l.eph = auth::ephemeral();
-    c.keyLogin = true;
-    c.serverEph = l.eph.pub;
+void Server::sendChallenge(Session& session, Session::Login&& attempt) {
+  AuthChallenge challenge{attempt.newAccount, attempt.verifier.salt, attempt.verifier.iterations, attempt.serverNonce,
+                          static_cast<uint32_t>(cfg_.passwordIterations)};
+  attempt.keyOffered = !attempt.keys.empty() && !attempt.retried;
+  if (attempt.keyOffered) {
+    attempt.eph = auth::ephemeral();
+    challenge.keyLogin = true;
+    challenge.serverEph = attempt.eph.pub;
   }
-  t_.send(s.conn, encode(c), Delivery::Reliable);
-  s.login = std::move(l);
+  t_.send(session.conn, encode(challenge), Delivery::Reliable);
+  session.login = std::move(attempt);
 }
 
 // A313: a device key after a login - registered with the account, at most MaxDeviceKeys
-void Server::onKeyAdd(Session& s, const std::vector<uint8_t>& data) {
-  auto m = decodeKeyAdd(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed device key");
+void Server::onKeyAdd(Session& sender, const std::vector<uint8_t>& data) {
+  auto msg = decodeKeyAdd(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed device key");
   try {
-    if (cfg_.maxDeviceKeys <= 0 || !auth::validPublicKey(m->device)) {
+    if (cfg_.maxDeviceKeys <= 0 || !auth::validPublicKey(msg->device)) {
       ++refusedKeys_;
       return;
     }
-    const auto have = accounts_.keys(s.player.name);
-    if (std::find(have.begin(), have.end(), m->device) != have.end()) return;
-    if (int(have.size()) >= cfg_.maxDeviceKeys || !accounts_.find(s.player.name)) {
+    const auto have = accounts_.keys(sender.player.name);
+    if (std::find(have.begin(), have.end(), msg->device) != have.end()) return;
+    if (int(have.size()) >= cfg_.maxDeviceKeys || !accounts_.find(sender.player.name)) {
       ++refusedKeys_;
       return;
     }
-    if (accounts_.addKey(s.player.name, m->device, lastWallS_)) ++keysAdded_;
+    if (accounts_.addKey(sender.player.name, msg->device, lastWallS_)) ++keysAdded_;
   } catch (const db::Error&) {
     ++refusedKeys_;
   }
 }
 
 bool Server::nameBusy(const std::string& name) {
-  for (const auto& [c, o] : sessions_)
-    if (o.loggedIn && o.player.name == name) return true;
+  for (const auto& [conn, session] : sessions_)
+    if (session.loggedIn && session.player.name == name) return true;
   return players_.nameInGame(name);
 }
 
 // A303: the second half of the login - only a valid proof (or the first password of a name) leads to the agent
-void Server::authReply(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {
-  auto m = decodeAuthReply(data);
-  if (s.loggedIn || !s.login || !m || m->newAccount != s.login->newAccount || (m->keyLogin && !s.login->keyOffered))
-    return reject(s, static_cast<int>(RejectReason::BadMessage), "unexpected login answer");
+void Server::authReply(Session& session, const std::vector<uint8_t>& data, int64_t nowMs) {
+  auto msg = decodeAuthReply(data);
+  if (session.loggedIn || !session.login || !msg || msg->newAccount != session.login->newAccount ||
+      (msg->keyLogin && !session.login->keyOffered))
+    return reject(session, static_cast<int>(RejectReason::BadMessage), "unexpected login answer");
   // A310: a new password only for a known name and with a salt (its keys come masked, A312: checked below)
-  if (m->change && (m->newAccount || std::all_of(m->newSalt.begin(), m->newSalt.end(), [](uint8_t b) { return b == 0; }))) {
+  if (msg->change && (msg->newAccount ||
+                      std::all_of(msg->newSalt.begin(), msg->newSalt.end(), [](uint8_t byte) { return byte == 0; }))) {
     ++refusedPasswordChanges_;
-    return reject(s, static_cast<int>(RejectReason::BadMessage), "bad password change");
+    return reject(session, static_cast<int>(RejectReason::BadMessage), "bad password change");
   }
-  Session::Login l = std::move(*s.login);
-  s.login.reset();  // every challenge is good for one answer
-  if (authFailures_.reached(s.address, nowMs, cfg_.authFailuresPerAddress, cfg_.authWindowMs)) {
+  Session::Login attempt = std::move(*session.login);
+  session.login.reset();  // every challenge is good for one answer
+  if (authFailures_.reached(session.address, nowMs, cfg_.authFailuresPerAddress, cfg_.authWindowMs)) {
     ++refusedAuthLimit_;
-    return reject(s, static_cast<int>(RejectReason::TooManyAttempts), "too many attempts");
+    return reject(session, static_cast<int>(RejectReason::TooManyAttempts), "too many attempts");
   }
-  if (l.newAccount) {
-    if (newAccounts_.reached(s.address, nowMs, cfg_.newAccountsPerAddress, cfg_.authWindowMs)) {
+  if (attempt.newAccount) {
+    if (newAccounts_.reached(session.address, nowMs, cfg_.newAccountsPerAddress, cfg_.authWindowMs)) {
       ++refusedAuthLimit_;
-      return reject(s, static_cast<int>(RejectReason::TooManyAttempts), "too many new accounts");
+      return reject(session, static_cast<int>(RejectReason::TooManyAttempts), "too many new accounts");
     }
-    l.verifier.storedKey = m->proof;
-    l.verifier.serverKey = m->serverKey;
+    attempt.verifier.storedKey = msg->proof;
+    attempt.verifier.serverKey = msg->serverKey;
   }
-  const auth::Exchange x{l.name, m->clientNonce, l.serverNonce, l.verifier.salt, l.verifier.iterations};
-  auth::Key secret = l.verifier.serverKey;  // A312: a new account's session secret (sent in the open)
-  const bool keyLogin = m->keyLogin;
+  const auth::Exchange x{attempt.name, msg->clientNonce, attempt.serverNonce, attempt.verifier.salt,
+                         attempt.verifier.iterations};
+  auth::Key secret = attempt.verifier.serverKey;  // A312: a new account's session secret (sent in the open)
+  const bool keyLogin = msg->keyLogin;
   if (keyLogin) {  // A313: the signature of a registered device key, the secret from X25519
-    if (std::find(l.keys.begin(), l.keys.end(), m->device) == l.keys.end()) {
+    if (std::find(attempt.keys.begin(), attempt.keys.end(), msg->device) == attempt.keys.end()) {
       ++refusedKeys_;  // not (or no longer) registered: the password, in a fresh exchange
-      l.retried = true;
-      l.serverNonce = auth::randomKey();
-      return sendChallenge(s, std::move(l));
+      attempt.retried = true;
+      attempt.serverNonce = auth::randomKey();
+      return sendChallenge(session, std::move(attempt));
     }
-    const auto t = auth::keyTranscript(x, l.eph.pub, m->clientEph, m->device);
-    const auto shared = auth::agree(l.eph.priv, m->clientEph);
-    if (!shared || !auth::verifySignature(m->device, t, m->signature)) {
+    const auto transcript = auth::keyTranscript(x, attempt.eph.pub, msg->clientEph, msg->device);
+    const auto shared = auth::agree(attempt.eph.priv, msg->clientEph);
+    if (!shared || !auth::verifySignature(msg->device, transcript, msg->signature)) {
       ++refusedKeys_;
-      authFailures_.add(s.address, nowMs, cfg_.authWindowMs);
-      return reject(s, static_cast<int>(RejectReason::BadPassword), "wrong device key signature");
+      authFailures_.add(session.address, nowMs, cfg_.authWindowMs);
+      return reject(session, static_cast<int>(RejectReason::BadPassword), "wrong device key signature");
     }
-    secret = auth::keySecret(*shared, t);
-  } else if (!l.newAccount && !auth::checkClientProof(l.verifier, x, m->proof, secret)) {
+    secret = auth::keySecret(*shared, transcript);
+  } else if (!attempt.newAccount && !auth::checkClientProof(attempt.verifier, x, msg->proof, secret)) {
     ++refusedPasswords_;
-    authFailures_.add(s.address, nowMs, cfg_.authWindowMs);
-    return reject(s, static_cast<int>(RejectReason::BadPassword), "wrong password");
+    authFailures_.add(session.address, nowMs, cfg_.authWindowMs);
+    return reject(session, static_cast<int>(RejectReason::BadPassword), "wrong password");
   }
-  if (m->change) {  // A310 / A312: the new keys were masked with the session's secret
-    auth::xorInto(m->newStoredKey, auth::sessionMask(secret, x, "new stored key"));
-    auth::xorInto(m->newServerKey, auth::sessionMask(secret, x, "new server key"));
+  if (msg->change) {  // A310 / A312: the new keys were masked with the session's secret
+    auth::xorInto(msg->newStoredKey, auth::sessionMask(secret, x, "new stored key"));
+    auth::xorInto(msg->newServerKey, auth::sessionMask(secret, x, "new server key"));
     const auth::Key zero{};
-    if (auth::equal(m->newStoredKey, zero) || auth::equal(m->newServerKey, zero)) {
+    if (auth::equal(msg->newStoredKey, zero) || auth::equal(msg->newServerKey, zero)) {
       ++refusedPasswordChanges_;
-      return reject(s, static_cast<int>(RejectReason::BadMessage), "bad password change");
+      return reject(session, static_cast<int>(RejectReason::BadMessage), "bad password change");
     }
   }
   // the world went on while the password was typed
   auto free = std::find(stations_.begin(), stations_.end(), ConnId{0});
-  if (free == stations_.end()) return reject(s, static_cast<int>(RejectReason::Full), "server full");
+  if (free == stations_.end()) return reject(session, static_cast<int>(RejectReason::Full), "server full");
   bool isNew = false, passwordChanged = false;
   try {
-    if (nameBusy(l.name)) return reject(s, static_cast<int>(RejectReason::NameInUse), "name in use");
-    const auto now = accounts_.find(l.name);
-    if (l.newAccount ? now.has_value() : !now || !auth::equal(now->storedKey, l.verifier.storedKey))
-      return reject(s, static_cast<int>(RejectReason::BadPassword), "account changed, please try again");
-    if (l.newAccount) {
-      accounts_.create(l.name, l.verifier, lastWallS_);
-      newAccounts_.add(s.address, nowMs, cfg_.authWindowMs);
+    if (nameBusy(attempt.name)) return reject(session, static_cast<int>(RejectReason::NameInUse), "name in use");
+    const auto now = accounts_.find(attempt.name);
+    if (attempt.newAccount ? now.has_value() : !now || !auth::equal(now->storedKey, attempt.verifier.storedKey))
+      return reject(session, static_cast<int>(RejectReason::BadPassword), "account changed, please try again");
+    if (attempt.newAccount) {
+      accounts_.create(attempt.name, attempt.verifier, lastWallS_);
+      newAccounts_.add(session.address, nowMs, cfg_.authWindowMs);
     }
-    if (m->change) {  // A310: the proof of the old password is valid - the new one replaces it
-      passwordChanged = accounts_.update(
-          l.name, auth::Verifier{m->newSalt, static_cast<uint32_t>(cfg_.passwordIterations), m->newStoredKey, m->newServerKey});
+    if (msg->change) {  // A310: the proof of the old password is valid - the new one replaces it
+      passwordChanged =
+          accounts_.update(attempt.name, auth::Verifier{msg->newSalt, static_cast<uint32_t>(cfg_.passwordIterations),
+                                                        msg->newStoredKey, msg->newServerKey});
       if (passwordChanged) ++passwordChanges_;
     }
-    auto p = players_.find(l.name, cfg_.gameMode);
-    if (!p) {
-      p = players_.create(l.name, l.name, cfg_.gameMode, 1);
+    auto record = players_.find(attempt.name, cfg_.gameMode);
+    if (!record) {
+      record = players_.create(attempt.name, attempt.name, cfg_.gameMode, 1);
       isNew = true;
     }
-    p->inGame = true;
-    players_.update(*p);
-    s.player = *p;
+    record->inGame = true;
+    players_.update(*record);
+    session.player = *record;
     // the inventory of the record; a new record has the original start values (the original server: Account 0,
     // cargo " ", SaracType 0) - the start capital comes with the first city (onDestroyed)
-    if (!inv::fromText(s.player.cargoSpace[0], s.items) || !game_.validCargo(s.player.saracType, s.items)) s.items.clear();
+    if (!inv::fromText(session.player.cargoSpace[0], session.items) ||
+        !game_.validCargo(session.player.saracType, session.items))
+      session.items.clear();
     {  // the ship's parts (CargoSpace2; " " = not known yet, the client's first report is taken, A258)
       Player probe;
-      s.shipKnown = s.player.cargoSpace[1].find_first_not_of(' ') != std::string::npos &&
-                    inv::shipFromText(s.player.cargoSpace[1], s.ship) &&
-                    game_.playerOf(s.player.saracType, s.items, s.ship, probe);
-      if (!s.shipKnown) s.ship.clear();
+      session.shipKnown = session.player.cargoSpace[1].find_first_not_of(' ') != std::string::npos &&
+                          inv::shipFromText(session.player.cargoSpace[1], session.ship) &&
+                          game_.playerOf(session.player.saracType, session.items, session.ship, probe);
+      if (!session.shipKnown) session.ship.clear();
     }
     // A270: grants of the last session not yet in an accepted report (CargoSpace3, own use of the column)
-    if (!inv::fromText(s.player.cargoSpace[2], s.granted)) s.granted.clear();
+    if (!inv::fromText(session.player.cargoSpace[2], session.granted)) session.granted.clear();
     if (cfg_.combat()) {  // A275: every combat game starts with a fresh agent (FrontEnd::startCombat)
-      combatFresh(s.player.saracType, s.items, s.ship);
-      s.shipKnown = true;
-      s.granted.clear();
+      combatFresh(session.player.saracType, session.items, session.ship);
+      session.shipKnown = true;
+      session.granted.clear();
     }
-    s.started = s.player.city != 0 || s.player.account != 0 || !s.items.empty();
-    s.salaryMs = std::max<int64_t>(s.player.salaryTime, 0) * 1000;
+    session.started = session.player.city != 0 || session.player.account != 0 || !session.items.empty();
+    session.salaryMs = std::max<int64_t>(session.player.salaryTime, 0) * 1000;
     // known player: rank from the score table (net_messages.md "Bekannter Spieler", the original server)
-    if (scores_.loaded()) s.player.rank = scores_.rankOf(uint32_t(std::max(s.player.score, 0)));
+    if (scores_.loaded()) session.player.rank = scores_.rankOf(uint32_t(std::max(session.player.score, 0)));
     // Player from the refineries he owns (the original keeps a counter, offline losses are not counted, A251)
-    s.player.refineryCount = refineries_.ownedBy(s.player.index);
+    session.player.refineryCount = refineries_.ownedBy(session.player.index);
     // A276: the current city is a column of the record (CurrentCity) - who left in a city is still
     // in it until his first position report
-    s.inCity = s.player.currentCity >= 1 && s.player.currentCity <= 6 ? s.player.currentCity : 0;
+    session.inCity =
+        session.player.currentCity >= 1 && session.player.currentCity <= 6 ? session.player.currentCity : 0;
   } catch (const db::Error&) {
-    return reject(s, static_cast<int>(RejectReason::Database), "database error");
+    return reject(session, static_cast<int>(RejectReason::Database), "database error");
   }
   // a new occupant of a station: nobody has been sent its state yet
-  t_.seal(s.conn, auth::sessionKeys(secret, x, false));  // A312: from the login answer on, everything is sealed
+  t_.seal(session.conn, auth::sessionKeys(secret, x, false));  // A312: from the login answer on, everything is sealed
   if (keyLogin) ++keyLogins_;
   const auto newStation = static_cast<uint16_t>(free - stations_.begin() + 1);
-  for (auto& [c, o] : sessions_) o.sent.erase(newStation);
-  *free = s.conn;
-  s.station = static_cast<uint16_t>(free - stations_.begin() + 1);
-  s.loggedIn = true;
-  mines_.attachOwner(s.player.index, s.station);  // his saved / earlier mines answer to Alt+Space again
+  for (auto& [conn, other] : sessions_) other.sent.erase(newStation);
+  *free = session.conn;
+  session.station = static_cast<uint16_t>(free - stations_.begin() + 1);
+  session.loggedIn = true;
+  mines_.attachOwner(session.player.index, session.station);  // his saved / earlier mines answer to Alt+Space again
   {  // A226: the record's counters with the login answer (FUN_004a2380), also in the combat games
-    Welcome w{s.station, nowMs, isNew};
+    Welcome welcome{session.station, nowMs, isNew};
     if (!isNew) {
-      w.kills = uint16_t(std::clamp<long long>(s.player.kills, 0, 0xFFFF));
-      w.downed = uint16_t(std::clamp<long long>(s.player.downed, 0, 0xFFFF));
-      w.crashes = uint16_t(std::clamp<long long>(s.player.crashes, 0, 0xFFFF));
+      welcome.kills = uint16_t(std::clamp<long long>(session.player.kills, 0, 0xFFFF));
+      welcome.downed = uint16_t(std::clamp<long long>(session.player.downed, 0, 0xFFFF));
+      welcome.crashes = uint16_t(std::clamp<long long>(session.player.crashes, 0, 0xFFFF));
     }
-    if (!keyLogin) w.serverProof = auth::serverProof(l.verifier.serverKey, x);  // a key login: the seal is the answer
-    w.passwordChanged = passwordChanged;
-    t_.send(s.conn, encode(w), Delivery::Reliable);
+    // a key login: the seal is the answer
+    if (!keyLogin) welcome.serverProof = auth::serverProof(attempt.verifier.serverKey, x);
+    welcome.passwordChanged = passwordChanged;
+    t_.send(session.conn, encode(welcome), Delivery::Reliable);
   }
-  t_.send(s.conn, encode(gameInfo(cfg_.gameMode, cfg_.arena)), Delivery::Reliable);
-  t_.send(s.conn, encode(cityInfo()), Delivery::Reliable);  // original 0x0E with the login answer (the original server)
-  if (!cfg_.combat()) t_.send(s.conn, encode(Score{s.player.score}), Delivery::Reliable);  // the stored score
-  sendMissions(s);
-  sendOfflineMoney(s);
-  sendLoginBonus(s, lastWallS_);  // the original server (0x25 kind 3)
+  t_.send(session.conn, encode(gameInfo(cfg_.gameMode, cfg_.arena)), Delivery::Reliable);
+  // original 0x0E with the login answer (the original server)
+  t_.send(session.conn, encode(cityInfo()), Delivery::Reliable);
+  if (!cfg_.combat())
+    t_.send(session.conn, encode(Score{session.player.score}), Delivery::Reliable);  // the stored score
+  sendMissions(session);
+  sendOfflineMoney(session);
+  sendLoginBonus(session, lastWallS_);  // the original server (0x25 kind 3)
   if (!cfg_.combat()) {
-    t_.send(s.conn, encode(warFlags()), Delivery::Reliable);  // the original server: 0x26
-    outposts_.playerEnter(s.player.index, s.station);
-    sendOutposts(s);  // the original server: 0x41 per outpost (+ 0x73)
-    sendRefineries(s, lastWallS_);
-    sendTransports(s, lastWallS_);  // the original server (the client asks with 0x68)
+    t_.send(session.conn, encode(warFlags()), Delivery::Reliable);  // the original server: 0x26
+    outposts_.playerEnter(session.player.index, session.station);
+    sendOutposts(session);  // the original server: 0x41 per outpost (+ 0x73)
+    sendRefineries(session, lastWallS_);
+    sendTransports(session, lastWallS_);  // the original server (the client asks with 0x68)
     // player (Players.UpgradeLicense) like the login data (FUN_004a2380 -> FUN_00516560)
-    t_.send(s.conn, encode(UpgradeLicence{uint8_t(s.player.upgradeLicense & 0x3F)}), Delivery::Reliable);
-    store("read the cameras of player " + std::to_string(s.player.index), Retry::NoRetry, [&] {  // the original server (0x9E)
+    t_.send(session.conn, encode(UpgradeLicence{uint8_t(session.player.upgradeLicense & 0x3F)}), Delivery::Reliable);
+    // the original server (0x9E)
+    store("read the cameras of player " + std::to_string(session.player.index), Retry::NoRetry, [&] {
       net::Camera list;
       list.kind = 2;
-      list.cameras = loadCameras(db_, s.player.index);
-      t_.send(s.conn, encode(list), Delivery::Reliable);
+      list.cameras = loadCameras(db_, session.player.index);
+      t_.send(session.conn, encode(list), Delivery::Reliable);
     });
   }  // the client asks per refinery (0x4A) - OpenSARAC: all at once
   // player list: the newcomer gets everybody, everybody gets the newcomer
   for (size_t i = 0; i < stations_.size(); ++i)
-    if (stations_[i] && stations_[i] != s.conn)
-      if (const Session* o = station(static_cast<uint16_t>(i + 1)))
-        t_.send(s.conn, encode(playerInfo(*o)),
-                Delivery::Reliable);
-  sendToAll(encode(playerInfo(s)));
-  t_.send(s.conn, encodeStartInfoDone(), Delivery::Reliable);  // 0x8C: the end of the original server
+    if (stations_[i] && stations_[i] != session.conn)
+      if (const Session* existing = station(static_cast<uint16_t>(i + 1)))
+        t_.send(session.conn, encode(playerInfo(*existing)), Delivery::Reliable);
+  sendToAll(encode(playerInfo(session)));
+  t_.send(session.conn, encodeStartInfoDone(), Delivery::Reliable);  // 0x8C: the end of the original server
 }
 
 }  // namespace sarac::server

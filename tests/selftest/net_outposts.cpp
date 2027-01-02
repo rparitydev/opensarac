@@ -115,33 +115,34 @@ void runNetOutposts() {
     // client: the server's messages (FUN_004a5b70 / FUN_004a5ea0 / FUN_004a7a20 / FUN_004a7b10 / FUN_004a89f0)
     bool client = false;
     {
-      World w(*vfs);
-      w.setNetRefineries(true);
-      if (!w.outposts().empty()) {
+      TestWorld world(*vfs);
+      world.setNetRefineries(true);
+      if (!world.outposts().empty()) {
         std::vector<std::array<int, 4>> bx(8, {1, 0, 0, 0});
         bx[2] = {2, 40, 2, 5};
         std::vector<std::string> nm(8);
         nm[2] = "Bob";
-        w.applyOutpostInfo(0, 1, bx, nm);
-        const auto& p = w.outposts()[0].platforms;
+        world.applyOutpostInfo(0, 1, bx, nm);
+        const auto& p = world.outposts()[0].platforms;
         const bool info = p.size() >= 3 && p[2].box == 2 && p[2].boxDamage == 40 && p[2].ownerName == "Bob" &&
-                          w.outposts()[0].home == 1 && w.outpostOwner(0) == 0;
-        const bool dmg = !w.applyOutpostDamage(0, 2, 90, false) && w.outposts()[0].platforms[2].boxDamage == 90;
-        const bool gone = w.applyOutpostDamage(0, 2, 0, true) && w.outposts()[0].platforms[2].box == 0 &&
-                          w.outposts()[0].platforms[2].ownerName.empty();
-        w.applyOutpostBox(0, 2, 1, 12, 1, 3, "Ada");
-        const bool set = w.outposts()[0].platforms[2].box == 1 && w.outpostOwner(0) == 1 &&
-                         w.outposts()[0].platforms[2].ownerRank == 3;
-        w.outpostMission(0, 1, true);
-        w.outpostMission(0, 3, true);
-        const bool mis = w.outposts()[0].recapture == 1 && w.outposts()[0].conquest == 3;
-        w.outpostMission(0, 3, false);
-        w.outpostAlarm(0);
-        w.outpostPlayer(0, 2, 4, 9);
-        const bool rest = w.outposts()[0].conquest == 0 && w.outposts()[0].recapture == 1 &&
-                          w.outposts()[0].platforms[2].ownerCity == 4 && w.outposts()[0].platforms[2].ownerRank == 9;
-        w.outpostLaunch(0, 2, 1, true, false, {}, {});  // an echo without an own request: nothing
-        const bool noLaunch = !w.outpostLaunchPending() && w.takeOutpostNet().empty();
+                          world.outposts()[0].home == 1 && world.outpostOwner(0) == 0;
+        const bool dmg = !world.applyOutpostDamage(0, 2, 90, false) && world.outposts()[0].platforms[2].boxDamage == 90;
+        const bool gone = world.applyOutpostDamage(0, 2, 0, true) && world.outposts()[0].platforms[2].box == 0 &&
+                          world.outposts()[0].platforms[2].ownerName.empty();
+        world.applyOutpostBox(0, 2, 1, 12, 1, 3, "Ada");
+        const bool set = world.outposts()[0].platforms[2].box == 1 && world.outpostOwner(0) == 1 &&
+                         world.outposts()[0].platforms[2].ownerRank == 3;
+        world.outpostMission(0, 1, true);
+        world.outpostMission(0, 3, true);
+        const bool mis = world.outposts()[0].recapture == 1 && world.outposts()[0].conquest == 3;
+        world.outpostMission(0, 3, false);
+        world.outpostAlarm(0);
+        world.outpostPlayer(0, 2, 4, 9);
+        const bool rest = world.outposts()[0].conquest == 0 && world.outposts()[0].recapture == 1 &&
+                          world.outposts()[0].platforms[2].ownerCity == 4 &&
+                          world.outposts()[0].platforms[2].ownerRank == 9;
+        world.outpostLaunch(0, 2, 1, true, false, {}, {});  // an echo without an own request: nothing
+        const bool noLaunch = !world.outpostLaunchPending() && world.takeOutpostNet().empty();
         client = CK(info) && CK(dmg) && CK(gone) && CK(set) && CK(mis) && CK(rest) && CK(noLaunch);
       }
     }

@@ -346,7 +346,7 @@ void runRadioInstall() {
       const bool opened = pc.open(7, 0, false) && same(pc.takeOut(), {{7, 3, 0}}) && pc.waitCode() == 9;
       pc.tick(3500);
       const bool counting = pc.waitCode() == 6;
-      pc.receive(7, 2, 0, "", 4000, true, false, true, false);
+      pc.receive(7, 2, 0, "", 4000, {.dialogOpen = true, .atSea = true});
       const bool refused = pc.waitCode() == PrivateChat::kNoAnswer;
       pc.closeWait();
       pc.open(7, 5000, false);
@@ -356,11 +356,11 @@ void runRadioInstall() {
       pc.closeWait();
       const bool jammedNo = !pc.open(7, 16000, true) && pc.takeOut().empty();
       // invited in the radio screen: dialog, accept -> kind 0 room 0; the server's kind 0 with the room enters it
-      pc.receive(5, 3, 0, "Bob", 20000, true, false, true, false);
+      pc.receive(5, 3, 0, "Bob", 20000, {.dialogOpen = true, .atSea = true});
       const bool dialog = pc.inviteDialog() && pc.inviterName() == "Bob" && pc.inviteSeconds() == 9;
       pc.answer(true);
       const bool acc = same(pc.takeOut(), {{5, 0, 0}}) && q.privateChannel() == 0 && !pc.inviteDialog();
-      pc.receive(5, 0, 1001, "", 20500, true, false, true, false);
+      pc.receive(5, 0, 1001, "", 20500, {.dialogOpen = true, .atSea = true});
       const bool entered = q.privateChannel() == 1001 && q.currentChannel() == 1001 && q.slotChannel(4) == 1001 &&
                            q.channelName(1001) == tx(28) && q.beginNumber() == -1;
       pc.member(5, "Bob", true, 21000);
@@ -369,15 +369,15 @@ void runRadioInstall() {
       const bool joined = pm.size() == 1 && pm[0]->text == joinTxt && q.person(5) && q.person(5)->busy;
       const bool keep = q.addMessage(1001, Radio::Sender::Other, "Bob", "hi", 21500, 5) && q.messagesOf(1001).size() == 2;
       // a second invitation while in a room is refused (kind 2)
-      pc.receive(9, 3, 0, "Cy", 22000, true, false, true, false);
+      pc.receive(9, 3, 0, "Cy", 22000, {.dialogOpen = true, .atSea = true});
       const bool second = same(pc.takeOut(), {{9, 2, 0}}) && !pc.inviteDialog();
       // the party leaves: kind 5 -> leave too (kind 5 back), cockpit "Deine Party hat den / privaten Chat verlassen"
-      pc.receive(5, 5, 1001, "", 23000, false, false, true, false);
+      pc.receive(5, 5, 1001, "", 23000, {.atSea = true});
       const auto n5 = pc.takeNotice();
       const bool left = q.privateChannel() == 0 && same(pc.takeOut(), {{5, 5, 1001}}) && !q.person(5)->busy &&
                         q.messagesOf(1001).empty() && n5.ms == 3000 && n5.text == tx(23) + "\n" + tx(24);
       // cockpit invitation (no dialog): question 10 s, "Name / 25 / Ja / Nein"; expires; a blocked inviter is refused
-      pc.receive(6, 3, 1002, "Dee", 30000, false, false, true, false);
+      pc.receive(6, 3, 1002, "Dee", 30000, {.atSea = true});
       const auto nq = pc.takeNotice();
       const bool cockpit = pc.cockpitQuestion() && nq.question && nq.ms == 10000 &&
                            nq.text == "Dee\n" + tx(25) + "\n" + tx(30) + " / " + tx(31);
@@ -385,27 +385,27 @@ void runRadioInstall() {
       const bool expired = !pc.cockpitQuestion() && !pc.pending();
       q.findOrAddPerson(6);
       q.toggleBlocked(6);
-      pc.receive(6, 3, 0, "Dee", 42000, true, false, true, false);
+      pc.receive(6, 3, 0, "Dee", 42000, {.dialogOpen = true, .atSea = true});
       const bool blockedNo = same(pc.takeOut(), {{6, 2, 0}}) && !pc.inviteDialog();
       // joining a room (inviter already in 1003): accept sends kind 0 with 1003 and enters at once
-      pc.receive(8, 3, 1003, "Eve", 43000, true, false, true, false);
+      pc.receive(8, 3, 1003, "Eve", 43000, {.dialogOpen = true, .atSea = true});
       pc.answer(true);
       const bool join = same(pc.takeOut(), {{8, 0, 1003}}) && q.privateChannel() == 1003;
       pc.leave(1);
       const bool own = same(pc.takeOut(), {{1, 5, 1003}}) && q.privateChannel() == 0;
       // trade room of a docked pair - case 6 room 0 asks (kind 6 to the partner), the server's room goes into
       // memory 5; messages of a blocked sender count there; 0xB1 is not shown; device in -> kind 7, memory 5 = 0
-      pc.receive(6, 6, 0, "", 50000, false, false, true, false);
+      pc.receive(6, 6, 0, "", 50000, {.atSea = true});
       const bool tradeAsk = same(pc.takeOut(), {{6, 6, 0}}) && q.slotChannel(5) == 0;
-      pc.receive(6, 6, 1010, "", 50100, false, false, true, false);
+      pc.receive(6, 6, 1010, "", 50100, {.atSea = true});
       const bool tradeIn = q.tradeChannel() == 1010 && q.slotChannel(5) == 1010 && q.currentChannel() != 1010 &&
                            q.addMessage(1010, Radio::Sender::Other, "Dee", "Ware?", 50200, 6) && pc.takeOut().empty();
       pc.member(6, "Dee", true, 50300);
       const bool tradeNoJoin = q.messagesOf(1010).size() == 1;
       pc.leaveTrade(6);
       const bool tradeOut = same(pc.takeOut(), {{6, 7, 1010}}) && q.slotChannel(5) == 0 && q.messagesOf(1010).empty();
-      pc.receive(6, 6, 1011, "", 51000, false, false, true, false);
-      pc.receive(6, 7, 1011, "", 51100, false, false, true, false);
+      pc.receive(6, 6, 1011, "", 51000, {.atSea = true});
+      pc.receive(6, 7, 1011, "", 51100, {.atSea = true});
       const bool tradeClosed = q.tradeChannel() == 0 && pc.takeOut().empty() && !q.channel(1011);
       privChat = CK(tradeAsk) && CK(tradeIn) && CK(tradeNoJoin) && CK(tradeOut) && CK(tradeClosed) && CK(opened) && CK(counting) && CK(refused) && CK(timeout) && CK(jammedNo) && CK(dialog) && CK(acc) &&
                  CK(entered) && CK(joined) && CK(keep) && CK(second) && CK(left) && CK(cockpit) && CK(expired) &&
@@ -437,14 +437,14 @@ void runRadioInstall() {
       fe.radioPrivatePoll();
       const bool waiting = fe.debugSubKind() == FrontEnd::kSubPrivWait;
       pc.takeOut();
-      pc.receive(7, 0, 1001, "", 1000, true, false, true, false);
+      pc.receive(7, 0, 1001, "", 1000, {.dialogOpen = true, .atSea = true});
       fe.radioPrivatePoll();
       const bool inRoom = fe.debugSubKind() == 0 && fe.radioPage() == 30 && !fe.debugHidden(45) && fe.debugHidden(55);
       fe.pressButton(45);
       const auto o = pc.takeOut();
       const bool ended = o.size() == 1 && o[0].kind == 5 && o[0].room == 1001 && fr.privateChannel() == 0 &&
                          fe.debugHidden(45);
-      pc.receive(7, 3, 0, "Zed", 2000, true, false, true, false);
+      pc.receive(7, 3, 0, "Zed", 2000, {.dialogOpen = true, .atSea = true});
       fe.radioPrivatePoll();
       const bool asked = fe.debugSubKind() == FrontEnd::kSubPrivInvite;
       fe.key('y');
@@ -452,7 +452,7 @@ void runRadioInstall() {
       const bool yes = fe.debugSubKind() == 0 && o2.size() == 1 && o2[0].kind == 0 && o2[0].station == 7;
       // A237: CHAT_PRV after FUN_004e4c10 0xD / 0x11 - block of widgets 2..7 (165 wide up to the bottom of
       // OK 2) centred in widget 996 of CHAT_SUB (30,154,436,265), texts 4..7 centred by spaces, dark box + frame
-      pc.receive(7, 3, 0, "Zed", 3000, true, false, true, false);
+      pc.receive(7, 3, 0, "Zed", 3000, {.dialogOpen = true, .atSea = true});
       fe.radioPrivatePoll();
       int x4 = 0, y4 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0;
       const bool inv = fe.debugSubKind() == FrontEnd::kSubPrivInvite && fe.debugSubWidget(4, x4, y4) &&
@@ -480,7 +480,7 @@ void runRadioInstall() {
       // "party left" over the radio screen: FUN_004797e0 -> CHAT_EPC (FUN_004e41c0) instead of an OK box, block of 1..3
       // (150 wide) centred the same way, 10-s timer 0x4e4190 ends it; Return ends it as well
       fr.enterPrivate(1002);
-      pc.receive(7, 5, 1002, "", 4000, true, false, true, false);
+      pc.receive(7, 5, 1002, "", 4000, {.dialogOpen = true, .atSea = true});
       const bool noNotice = pc.takeNotice().text.empty() && pc.partyLeftDialog();
       fe.update(20000);
       int e1x = 0, e1y = 0, e2x = 0, e2y = 0;
@@ -493,7 +493,7 @@ void runRadioInstall() {
       fe.update(30000);
       const bool epcTimer = fe.debugSubKind() == 0;
       fr.enterPrivate(1003);
-      pc.receive(7, 5, 1003, "", 5000, true, false, true, false);
+      pc.receive(7, 5, 1003, "", 5000, {.dialogOpen = true, .atSea = true});
       fe.update(31000);
       const bool epcAgain = fe.debugSubKind() == FrontEnd::kSubPrivLeft;
       fe.key(13);  // Return
@@ -715,7 +715,11 @@ void runRadioInstall() {
       const bool cockpit = !fe.privateDialogOpen() && fe.radioAtSea() && !fe.radioAtOutpost();
       fe.enterCity(0);
       const bool cityCtx = fe.privateDialogOpen() && !fe.radioAtSea() && !fe.radioAtOutpost();
-      pc.receive(7, 3, 0, "Zed", 1000, fe.privateDialogOpen(), true, fe.radioAtSea(), fe.radioAtOutpost());
+      pc.receive(7, 3, 0, "Zed", 1000,
+                 {.dialogOpen = fe.privateDialogOpen(),
+                  .jammed = true,
+                  .atSea = fe.radioAtSea(),
+                  .atOutpost = fe.radioAtOutpost()});
       fe.radioPrivatePoll();
       const bool cityDialog = pc.takeOut().empty() && fe.debugSubKind() == FrontEnd::kSubPrivInvite;  // jammed, not at sea
       fe.key('n');
@@ -723,7 +727,8 @@ void runRadioInstall() {
       const bool declined = fe.debugSubKind() == 0 && no.empty() && !pc.pending();  // FUN_0041e910(0): nothing sent
       fe.enterOutpost(0, 0, 2);
       const bool outCtx = fe.radioAtOutpost();
-      pc.receive(7, 3, 0, "Zed", 3000, fe.privateDialogOpen(), false, fe.radioAtSea(), fe.radioAtOutpost());
+      pc.receive(7, 3, 0, "Zed", 3000,
+                 {.dialogOpen = fe.privateDialogOpen(), .atSea = fe.radioAtSea(), .atOutpost = fe.radioAtOutpost()});
       const auto o = pc.takeOut();
       const bool outRefused = o.size() == 1 && o[0].kind == 2 && o[0].station == 7 && !pc.pending();
       inv = CK(cockpit) && CK(cityCtx) && CK(cityDialog) && CK(declined) && CK(outCtx) && CK(outRefused);
@@ -823,11 +828,11 @@ void runRadioInstall() {
     // proxy farther than 100000 is dropped (FUN_0041c740); a new home moves only the city / news memories (FUN_0041f830)
     bool blink = false, far1 = false, home = false;
     {
-      World w(*vfs);
-      w.setHomeCity("Gabriel", 2);
+      TestWorld world(*vfs);
+      world.setHomeCity("Gabriel", 2);
       Ui hui(*vfs);
       if (const Font* f4 = hui.fontId(4)) {
-        (void)w.radioMut().beginInput(false);
+        (void)world.radioMut().beginInput(false);
         RadioCursor cur;
         auto green = [&](const Framebuffer& fb) {
           int n = 0;
@@ -835,22 +840,22 @@ void runRadioInstall() {
           return n;
         };
         Framebuffer a, b, c;
-        drawRadioDisplay(a, hui, *f4, w, 176, 326, 292, 140, cur);
-        drawRadioDisplay(b, hui, *f4, w, 176, 326, 292, 140, cur);
-        drawRadioDisplay(c, hui, *f4, w, 176, 326, 292, 140, cur);
-        blink = CK(w.radio().textInput()) && CK(green(b) - green(a) == f4->height - 1) && CK(green(c) == green(a));
+        drawRadioDisplay(a, hui, *f4, world, 176, 326, 292, 140, cur);
+        drawRadioDisplay(b, hui, *f4, world, 176, 326, 292, 140, cur);
+        drawRadioDisplay(c, hui, *f4, world, 176, 326, 292, 140, cur);
+        blink = CK(world.radio().textInput()) && CK(green(b) - green(a) == f4->height - 1) && CK(green(c) == green(a));
       }
-      w.radioMut().setSlot(1, 1);
-      const Vec3 me = w.subPos();
+      world.radioMut().setSlot(1, 1);
+      const Vec3 me = world.subPos();
       RemoteSubs::View vfar, vnear;
       vfar.station = 7;
       vfar.pos = {me.x + 150000.0f, me.y, me.z};
       vnear.station = 8;
       vnear.pos = {me.x + 60000.0f, me.y, me.z};
-      w.setRemoteSubs({vfar, vnear});
-      const bool dropped = !w.radioReceive(1, "Zed", "fern", 7);
-      const bool kept = w.radioReceive(1, "Ann", "nah", 8) && w.radioReceive(1, "Cid", "ohne", 9) &&
-                        w.radioReceive(20, "Zed", "anderer Kanal", 7);
+      world.setRemoteSubs({vfar, vnear});
+      const bool dropped = !world.radioReceive(1, "Zed", "fern", 7);
+      const bool kept = world.radioReceive(1, "Ann", "nah", 8) && world.radioReceive(1, "Cid", "ohne", 9) &&
+                        world.radioReceive(20, "Zed", "anderer Kanal", 7);
       far1 = CK(dropped) && CK(kept);
       Radio hr;
       hr.init(Radio::Mode::Full, 2, tx, cities);
@@ -861,13 +866,13 @@ void runRadioInstall() {
                          hr.ownCity() == 3 && hr.messagesOf(20).size() == 1;
       hr.changeHome(5);  // pirates: the city channel becomes 0x30F, news 0x3DD + 5
       const bool pirate = hr.slotChannel(1) == 0x30F && hr.slotChannel(3) == 0x3E2;
-      w.radioMut().addMessage(20, Radio::Sender::Other, "Zed", "bleibt", 0, 7);
-      const size_t before = w.radio().messagesOf(20).size();
-      w.setHomeCity("Janus", 3);
-      const bool worldMoved = w.radio().slotChannel(1) == 1 && w.radio().slotChannel(3) == 0x3E0 &&
-                              w.radio().messagesOf(20).size() == before && before > 0;
-      w.setHomeCity("", 0);  // expulsion: memories stay, only +0x3C1
-      const bool expel = w.radio().slotChannel(3) == 0x3E0 && w.radio().ownCity() == 0;
+      world.radioMut().addMessage(20, Radio::Sender::Other, "Zed", "bleibt", 0, 7);
+      const size_t before = world.radio().messagesOf(20).size();
+      world.setHomeCity("Janus", 3);
+      const bool worldMoved = world.radio().slotChannel(1) == 1 && world.radio().slotChannel(3) == 0x3E0 &&
+                              world.radio().messagesOf(20).size() == before && before > 0;
+      world.setHomeCity("", 0);  // expulsion: memories stay, only +0x3C1
+      const bool expel = world.radio().slotChannel(3) == 0x3E0 && world.radio().ownCity() == 0;
       home = CK(start) && CK(moved) && CK(pirate) && CK(worldMoved) && CK(expel);
     }
     // 8. A54: online the Agententreff of a city is the radio screen with CHAT_CIT / CHAT_PIR (FUN_004795e0,
@@ -875,8 +880,8 @@ void runRadioInstall() {
     // effect, the city variants of the dialogs, no key commands; 46 / Esc back to SEL_DEP; offline the AgentMeet
     bool cityRoom = false;
     {
-      World w(*vfs);
-      w.setHomeCity("Gabriel", 2);
+      TestWorld world(*vfs);
+      world.setHomeCity("Gabriel", 2);
       Radio fr;
       fr.init(Radio::Mode::Full, 2, tx, cities);
       fr.addMessage(20, Radio::Sender::Other, "Zed", "hallo", 0, 7);
@@ -930,19 +935,19 @@ void runRadioInstall() {
       FrontEnd fj(*vfs);
       fj.newPlayer();
       fj.installStartTanks();
-      w.setPlayer(&fj.player);
-      w.setShip(&fj.player.ship);
-      w.setCargo(&fj.player.cargo);
-      w.setPose(300.5f, 300.5f, 1500, 0, 0);
-      w.setNetChat(true);
-      w.toggleJammer();
-      w.radioMut().setSlot(w.radio().currentSlot(), 20);
-      const bool jamming = w.jammed();
-      w.radioSay("auf See");
-      const bool seaBlocked = w.takeRadioOut().empty();
-      w.setRadioInCity(true);
-      w.radioSay("in der Stadt");
-      const auto out = w.takeRadioOut();
+      world.setPlayer(&fj.player);
+      world.setShip(&fj.player.ship);
+      world.setCargo(&fj.player.cargo);
+      world.setPose(300.5f, 300.5f, 1500, 0, 0);
+      world.setNetChat(true);
+      world.toggleJammer();
+      world.radioMut().setSlot(world.radio().currentSlot(), 20);
+      const bool jamming = world.jammed();
+      world.radioSay("auf See");
+      const bool seaBlocked = world.takeRadioOut().empty();
+      world.setRadioInCity(true);
+      world.radioSay("in der Stadt");
+      const auto out = world.takeRadioOut();
       const bool citySent = out.size() == 1 && out[0].second == "in der Stadt";
       cityRoom = CK(opened) && CK(noJam) && CK(area) && CK(back) && CK(back46) && CK(pirate) && CK(offline) &&
                  CK(jamming) && CK(seaBlocked) && CK(citySent);
@@ -1005,7 +1010,8 @@ void runRadioInstall() {
       for (int y = 175; y < 440; ++y)
         if (fe.debugLineAt(32, 100, y) == 0) { fe.doubleClick(100, y); break; }
       const bool menuOpen = fe.debugSubKind() == FrontEnd::kSubRadioMenu;
-      pc.receive(9, 3, 0, "Ann", 1000, fe.privateDialogOpen(), false, fe.radioAtSea(), fe.radioAtOutpost());
+      pc.receive(9, 3, 0, "Ann", 1000,
+                 {.dialogOpen = fe.privateDialogOpen(), .atSea = fe.radioAtSea(), .atOutpost = fe.radioAtOutpost()});
       fe.radioPrivatePoll();
       const auto below = fe.debugSubsBelow();
       const bool stacked = fe.debugSubKind() == FrontEnd::kSubPrivInvite && below.size() == 1 &&
@@ -1018,7 +1024,8 @@ void runRadioInstall() {
       // without a sub dialog the radio screen is on top: the input field loses its focus before CHAT_PRV opens
       fe.pressButton(37);  // page 30 (the messages): input 50 focused
       const bool focused = fe.debugFocus() == 50;
-      pc.receive(9, 3, 0, "Ann", 5000, fe.privateDialogOpen(), false, fe.radioAtSea(), fe.radioAtOutpost());
+      pc.receive(9, 3, 0, "Ann", 5000,
+                 {.dialogOpen = fe.privateDialogOpen(), .atSea = fe.radioAtSea(), .atOutpost = fe.radioAtOutpost()});
       fe.radioPrivatePoll();
       const bool unfocus = fe.debugSubKind() == FrontEnd::kSubPrivInvite && fe.debugFocus() == -1;
       t255 = CK(lastRow) && CK(noRow) && CK(line) && CK(logSea) && CK(logReturn) && CK(logKey) && CK(logCity) &&
@@ -1051,7 +1058,8 @@ void runRadioInstall() {
       PrivateChat pc(fr, tx);
       fe.setPrivateChat(&fr, &pc);
       fe.showOkBox("Box");
-      pc.receive(9, 3, 0, "Ann", 1000, fe.privateDialogOpen(), false, fe.radioAtSea(), fe.radioAtOutpost());
+      pc.receive(9, 3, 0, "Ann", 1000,
+                 {.dialogOpen = fe.privateDialogOpen(), .atSea = fe.radioAtSea(), .atOutpost = fe.radioAtOutpost()});
       fe.radioPrivatePoll();
       const bool overOk = fe.debugSubKind() == FrontEnd::kSubPrivInvite && fe.debugSubOverOk() && !fe.okBox().empty();
       Framebuffer fb2;
@@ -1070,48 +1078,51 @@ void runRadioInstall() {
   }
   if (section({"combatMode"})) {
     // combat game: arena 1 from the server (+-1000 m around the world centre), border, no docking/capsule, revival
-    World w(*vfs);
+    TestWorld world(*vfs);
     FrontEnd fa(*vfs);
     fa.newPlayer();
-    w.setCargo(&fa.player.cargo);
-    w.setPlayer(&fa.player);
-    w.setShip(&fa.player.ship);
-    w.setPose(512.5f, 512.5f, 1500, 0, 0);
-    w.update(0.02f);
+    world.setCargo(&fa.player.cargo);
+    world.setPlayer(&fa.player);
+    world.setShip(&fa.player.ship);
+    world.setPose(512.5f, 512.5f, 1500, 0, 0);
+    world.update(0.02f);
     const int x0 = 0x200000 - 100000, z0 = 0x200000 - 100000, d = 200000;
-    const int toolsFull = w.debugSpawnKind(12, "Tool");
-    w.setCombatArena(x0, z0, d, d);
-    w.placeInArena();
-    const int toolsCombat = w.debugSpawnKind(12, "Tool");
+    const int toolsFull = world.debugSpawnKind(12, "Tool");
+    world.setCombatArena(x0, z0, d, d);
+    world.placeInArena();
+    const int toolsCombat = world.debugSpawnKind(12, "Tool");
     const bool objects = toolsFull == 0 && toolsCombat > 0;  // SARACC00.GLP: weapons/armour/artifacts on the ground
     // war table after Game_StartMode: free for all all at war; team combat (own team 3): peace with 1 and 2, war with
     // 4..6; teams 1 and 2 at war with 3 (pair i > j: 0 only if i == own - 1)
-    w.setCombatWars(1, 3);
-    const bool team = !w.atWar(3, 1) && !w.atWar(3, 2) && w.atWar(3, 4) && w.atWar(3, 6) && w.atWar(1, 2) &&
-                      !w.atWar(1, 3) && !w.atWar(0, 4);
+    world.setCombatWars(1, 3);
+    const bool team = !world.atWar(3, 1) && !world.atWar(3, 2) && world.atWar(3, 4) && world.atWar(3, 6) &&
+                      world.atWar(1, 2) && !world.atWar(1, 3) && !world.atWar(0, 4);
     // team combat cockpit: cabin\saraccg.cbn -> mode buttons SCORG1..5, Tab cycles 1 2 3 4 6 (FUN_005329a0),
     // mode 6 = scores (FUN_00442b00) with "Du" and the four teams, own team marked
     std::vector<uint16_t> tcButton;
-    if (const Image* b = w.debugModeButton(4)) tcButton = b->pixels16;
+    if (const Image* b = world.debugModeButton(4)) tcButton = b->pixels16;
     std::vector<int> tcModes;
-    w.setCockpitMode(1);
-    for (int i = 0; i < 5; ++i) { w.cycleCockpitMode(1); tcModes.push_back(w.cockpitMode()); }
-    w.cycleCockpitMode(-1);
-    const int tcBack = w.cockpitMode();  // 6 -> 4 (5 skipped backwards too)
-    w.setTeamScores({{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}, {10, 11, 12}}});
+    world.setCockpitMode(1);
+    for (int i = 0; i < 5; ++i) {
+      world.cycleCockpitMode(1);
+      tcModes.push_back(world.cockpitMode());
+    }
+    world.cycleCockpitMode(-1);
+    const int tcBack = world.cockpitMode();  // 6 -> 4 (5 skipped backwards too)
+    world.setTeamScores({{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}, {10, 11, 12}}});
     // FUN_004ab7e0: only the victim counts; foreign shooter of team 1: 0x10 -> own +0x3D0, own team
     // downed, team 1 kills; 0x0F -> own +0x3D0, both teams crashes; own crash 0x0E -> +0x3D4 and own team crashes
-    w.setOwnCounters(0, 0, 0);
-    w.noteKillNotice(0x10, true, true, false, 3);   // I shot somebody: nothing (kills come with the record)
-    w.noteKillNotice(0x10, true, false, true, 1);   // team 1 shot me
-    w.noteKillNotice(0x0F, true, false, true, 1);   // mutual with team 1
-    w.noteKillNotice(0x0E, false, false, true);     // I crashed
-    w.noteKillNotice(0x10, true, false, false, 1);  // others: nothing
-    const int ownT = w.homeSelId();
-    const auto rows = w.scoreRows();
+    world.setOwnCounters(0, 0, 0);
+    world.noteKillNotice(0x10, true, true, false, 3);  // I shot somebody: nothing (kills come with the record)
+    world.noteKillNotice(0x10, true, false, true, 1);  // team 1 shot me
+    world.noteKillNotice(0x0F, true, false, true, 1);  // mutual with team 1
+    world.noteKillNotice(0x0E, false, false, true);  // I crashed
+    world.noteKillNotice(0x10, true, false, false, 1);  // others: nothing
+    const int ownT = world.homeSelId();
+    const auto rows = world.scoreRows();
     auto tv = [&](int t, int k) {  // expected team value from the base {1..12}
       int v = (t - 1) * 3 + k + 1;
-      if (w.teamCombat()) {
+      if (world.teamCombat()) {
         if (t == 1 && k == 0) ++v;          // 0x10: shooter's team kills
         if (t == 1 && k == 2) ++v;          // 0x0F: shooter's team crashes
         if (t == ownT && k == 1) ++v;       // 0x10: own team downed
@@ -1122,67 +1133,73 @@ void runRadioInstall() {
     bool teamsOk = rows.size() == 5;
     for (int t = 1; teamsOk && t <= 4; ++t)
       teamsOk = rows[size_t(t)].kills == tv(t, 0) && rows[size_t(t)].downed == tv(t, 1) && rows[size_t(t)].crashes == tv(t, 2);
-    const bool scores = CK(rows.size() == 5) && CK(rows[0].name == w.text(29)) && CK(rows[0].own) &&
-                        CK(rows[0].kills == 0) && CK(rows[0].downed == 2) && CK(rows[0].crashes == 1) &&
-                        CK(teamsOk) && CK(w.teamCombat()) && CK(rows[3].own == (w.homeSelId() == 3)) && CK(!rows[1].own);
+    const bool scores = CK(rows.size() == 5) && CK(rows[0].name == world.text(29)) && CK(rows[0].own) &&
+                        CK(rows[0].kills == 0) && CK(rows[0].downed == 2) && CK(rows[0].crashes == 1) && CK(teamsOk) &&
+                        CK(world.teamCombat()) && CK(rows[3].own == (world.homeSelId() == 3)) && CK(!rows[1].own);
     const bool tcCockpit = tcModes == std::vector<int>{2, 3, 4, 6, 1} && tcBack == 6 && scores;
     // radio in team combat (team = home city of the world): memory 2 = 0x3E1 + team, Enter only in mode 3,
     // offline the own message goes into the log as "Du"
     const int rTeam = 3;  // setCombatWars(1, 3) above
-    w.setView(World::View::Cockpit);
-    w.setCockpitMode(1);
-    const bool noEnter = !w.radioEnter();
-    w.setCockpitMode(3);
-    const bool radioSlot = rTeam < 1 || w.radio().currentChannel() == 0x3E1 + rTeam;
-    const bool entered = rTeam < 1 || w.radioEnter();
-    w.radioText("Hallo");
-    w.radioKey(0x0D);
-    const auto said = w.radio().messagesOf(w.radio().currentChannel());
-    const bool noMain = !w.radioMainChannel();  // R FUN_0045fd70: not in a combat game
+    world.setView(World::View::Cockpit);
+    world.setCockpitMode(1);
+    const bool noEnter = !world.radioEnter();
+    world.setCockpitMode(3);
+    const bool radioSlot = rTeam < 1 || world.radio().currentChannel() == 0x3E1 + rTeam;
+    const bool entered = rTeam < 1 || world.radioEnter();
+    world.radioText("Hallo");
+    world.radioKey(0x0D);
+    const auto said = world.radio().messagesOf(world.radio().currentChannel());
+    const bool noMain = !world.radioMainChannel();  // R FUN_0045fd70: not in a combat game
     const bool radioWorld = CK(noEnter) && CK(radioSlot) && CK(entered) && CK(noMain) &&
                             CK(rTeam < 1 || (said.size() == 1 && said[0]->text == "Hallo" &&
-                                            said[0]->kind == Radio::Sender::Own && !w.radioTyping()));
-    w.setCombatWars(2, 3);
+                                             said[0]->kind == Radio::Sender::Own && !world.radioTyping()));
+    world.setCombatWars(2, 3);
     std::vector<uint16_t> ffaButton;
-    if (const Image* b = w.debugModeButton(4)) ffaButton = b->pixels16;
+    if (const Image* b = world.debugModeButton(4)) ffaButton = b->pixels16;
     std::vector<int> ffaModes;
-    w.setCockpitMode(1);
-    for (int i = 0; i < 4; ++i) { w.cycleCockpitMode(1); ffaModes.push_back(w.cockpitMode()); }
+    world.setCockpitMode(1);
+    for (int i = 0; i < 4; ++i) {
+      world.cycleCockpitMode(1);
+      ffaModes.push_back(world.cockpitMode());
+    }
     const bool ffaCockpit = ffaModes == std::vector<int>{2, 3, 4, 1} && !tcButton.empty() && !ffaButton.empty() &&
                             tcButton != ffaButton;  // SCORG5 vs BUTTG5
-    const bool ffa = w.atWar(3, 1) && w.atWar(3, 3) && w.atWar(1, 2) && w.cityNewsFor(1).lines.size() == 6 &&
-                     w.cityNewsFor(1).lines[0].rfind("Berge Signalfeuer von ", 0) == 0;  // beacon prize
+    const bool ffa = world.atWar(3, 1) && world.atWar(3, 3) && world.atWar(1, 2) &&
+                     world.cityNewsFor(1).lines.size() == 6 &&
+                     world.cityNewsFor(1).lines[0].rfind("Berge Signalfeuer von ", 0) == 0;  // beacon prize
     const bool wars = team && ffa;
     auto inside = [&](const Vec3& p) { return p.x >= x0 && p.x <= x0 + d && p.z >= z0 && p.z <= z0 + d; };
     bool placed = true;
     for (int i = 0; i < 5; ++i) {
-      w.placeInArena();
-      placed = placed && inside(w.subPos()) && w.subPos().y > w.groundHeight(w.subPos().x, w.subPos().z);
+      world.placeInArena();
+      placed =
+          placed && inside(world.subPos()) && world.subPos().y > world.groundHeight(world.subPos().x, world.subPos().z);
     }
-    const bool locked = w.combat() && !w.canDock() && !w.releaseCapsule() && w.teleportPadEntered() < 0;
-    w.popMessage();
-    w.setPose(600.5f, 512.5f, 1500, 0, 0);  // outside the arena
-    w.update(0.02f);
-    const Vec3 b = w.subPos();
-    const std::string borderMsg = w.popMessage();
-    const int borderMs = w.messageMs();
+    const bool locked = world.combat() && !world.canDock() && !world.releaseCapsule() && world.teleportPadEntered() < 0;
+    world.popMessage();
+    world.setPose(600.5f, 512.5f, 1500, 0, 0);  // outside the arena
+    world.update(0.02f);
+    const Vec3 b = world.subPos();
+    const std::string borderMsg = world.popMessage();
+    const int borderMs = world.messageMs();
     // two lines 211 / 321 for 2000 ms, set again on every tick at the border (FUN_0043a880 extends)
-    w.setPose(600.5f, 512.5f, 1500, 0, 0);
-    w.update(0.02f);
-    const std::string borderAgain = w.popMessage();
+    world.setPose(600.5f, 512.5f, 1500, 0, 0);
+    world.update(0.02f);
+    const std::string borderAgain = world.popMessage();
     // A226: counters of the record at the login (World::setOwnCounters, FUN_004a2380) in the score rows
-    w.setOwnCounters(3, 2, 1);
-    const auto rowsRec = w.scoreRows();
+    world.setOwnCounters(3, 2, 1);
+    const auto rowsRec = world.scoreRows();
     const bool recCounters = rowsRec[0].kills == 3 && rowsRec[0].downed == 2 && rowsRec[0].crashes == 1;
     const bool border = CK((std::fabs(b.x - float(x0 + d)) < 1.0f || std::fabs(b.x - float(x0)) < 1.0f) && inside(b)) &&
-                        CK(borderMsg == w.text(211) + "\n" + w.text(321)) && CK(borderMs == 2000) &&
+                        CK(borderMsg == world.text(211) + "\n" + world.text(321)) && CK(borderMs == 2000) &&
                         CK(borderAgain == borderMsg) && CK(recCounters);
-    for (int i = 0; i < 200 && !w.destroyed(); ++i) w.applyRemoteHit(9, "Gegner", 10, 1 + i % 6, 255);
-    const bool killed = w.destroyed();
+    for (int i = 0; i < 200 && !world.destroyed(); ++i)
+      world.applyRemoteHit(9, "Gegner", DamageKind::Collision, 1 + i % 6, 255);
+    const bool killed = world.destroyed();
     float tRevive = -1;
     for (int i = 0; i < 20 * 50 && tRevive < 0; ++i) {
-      w.update(0.02f);
-      if (!w.destroyed() && !w.inCapsule()) tRevive = float(i + 1) * 0.02f;
+      world.update(0.02f);
+      if (!world.destroyed() && !world.inCapsule()) tRevive = float(i + 1) * 0.02f;
     }
     // Player_Revive FUN_00532b90 -> Cargo_StartEquipment FUN_004169f0(1): two main tanks each, light launcher bay 0
     auto tankKind = [&](int sl) { const ShipSystems::Tank* t = fa.player.ship.tank(sl); return t ? t->kind : -1; };
@@ -1192,7 +1209,7 @@ void runRadioInstall() {
     const bool equipped = tankKind(0x10) == 0 && tankKind(0x11) == 0 && tankKind(0x12) == 1 && tankKind(0x13) == 1 && lt &&
                           !fa.player.cargo.empty() && fa.player.cargo[0] == lt->id;
     const bool revived = killed && tRevive >= World::kReviveSeconds - 1.0f && tRevive <= World::kReviveSeconds + 1.0f &&
-                         inside(w.subPos()) && w.lifePercent() == 100 && equipped;
+                         inside(world.subPos()) && world.lifePercent() == 100 && equipped;
     combatModeOk = CK(placed) && CK(locked) && CK(border) && CK(revived) && CK(objects) && CK(wars) && CK(tcCockpit) &&
                    CK(ffaCockpit) && radioWorld;
     std::printf("combatMode: tools %d -> %d, border x %.0f, revived after %.2f s %s\n", toolsFull, toolsCombat, b.x,

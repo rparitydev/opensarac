@@ -27,7 +27,9 @@ class ScoreTable {
   bool loaded() const { return ranks_.size() == size_t(kRanks); }
   // the original server: the highest rank whose points are <= score, else 0
   int rankOf(uint32_t score) const;
-  const ScoreRank& rank(int r) const { return ranks_[size_t(r < 0 ? 0 : r >= kRanks ? kRanks - 1 : r)]; }
+  const ScoreRank& rank(int rankIndex) const {
+    return ranks_[size_t(rankIndex < 0 ? 0 : rankIndex >= kRanks ? kRanks - 1 : rankIndex)];
+  }
   // further lines (Level1..5, Maat, BeaconPrize, Transport, RemoteStructure, MissionMaterial): key -> values
   const std::vector<int>* row(const std::string& key) const;
   // the original server: points of event 0..0x1E with index (rank of the other / level - 1 /

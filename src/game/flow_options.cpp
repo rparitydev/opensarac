@@ -712,7 +712,7 @@ int calibText(int kind, int step, int line) {
 }
 }  // namespace
 
-void FrontEnd::calibKey(int k) {
+void FrontEnd::calibKey(int sdlKeycode) {
   if (calib_.kind == 0) return;
   joy::Calib& c = joyCalib;
   auto finish = [&](bool ok, int errText) {  // ECX 100 / 0x65: check, then FUN_00427660 or the box + FUN_00427570
@@ -727,15 +727,16 @@ void FrontEnd::calibKey(int k) {
     showQuestion(catalog_.text(errText), [](bool) {}, st);
   };
   if (calib_.kind == 1) {  // FUN_0040d210..: a character event (FUN_0045afc0, types 2/3) -> ECX 100: ends, no save
-    if (joy::calibAbortKey(k)) calib_ = CalibState{};  // A182: characters, F1..F12, navigation keys (not modifiers)
+    // A182: characters, F1..F12, navigation keys (not modifiers)
+    if (joy::calibAbortKey(sdlKeycode)) calib_ = CalibState{};
     return;
   }
-  if (k == kKeyEscape) {  // FUN_0048f560 == 0x1B -> ECX 100: the check with the current values
+  if (sdlKeycode == kKeyEscape) {  // FUN_0048f560 == 0x1B -> ECX 100: the check with the current values
     if (calib_.kind == 2) finish(c.rMin < c.rC && c.rC < c.rMax, 605);
     else finish(c.zMin < c.zMax, 606);
     return;
   }
-  if (k != kKeyReturn || !joyRaw.ok) return;  // 0x0D with a successful poll (FUN_0048d7c0)
+  if (sdlKeycode != kKeyReturn || !joyRaw.ok) return;  // 0x0D with a successful poll (FUN_0048d7c0)
   if (calib_.kind == 2) {
     if (calib_.step == 0) c.rMin = joyRaw.r;        // FUN_0040d6a0: a310
     else if (calib_.step == 1) c.rMax = joyRaw.r;   // FUN_0040d710: a324

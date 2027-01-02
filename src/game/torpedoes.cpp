@@ -3,13 +3,14 @@
 
 #include <cmath>
 
+#include "game/tick.h"
 #include "game/weapon_rules.h"
 
 namespace sarac {
 
 bool torpedoHold(Torpedo& t, const PoliceBoat* boat, const Vec3& front) {
   if (!torpedoGuided(t) || t.ageMs >= weapon_rules::kHoldMs) return false;
-  t.ageMs += 20;
+  t.ageMs += kTickMs;
   if (t.towerGuided) {  // the platform stands still: the start point stays
   } else if (boat) {
     t.pos = boat->pos + boat->dir * 500.0f;
@@ -22,7 +23,7 @@ bool torpedoHold(Torpedo& t, const PoliceBoat* boat, const Vec3& front) {
 }
 
 bool torpedoBubbleDue(Torpedo& t) {
-  if ((t.bubbleMs += 20) <= 99) return false;
+  if ((t.bubbleMs += kTickMs) <= 99) return false;
   t.bubbleMs = 0;
   return true;
 }

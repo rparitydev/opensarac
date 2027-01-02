@@ -1,0 +1,35 @@
+# Static checks of OpenSARAC (curated: no checks that only flag the fixed-point arithmetic taken from the original).
+# Run on the files you change: python3 -I tools/tidy_report.py --changed origin/main (needs a build directory with
+# compile_commands.json); tools/tidy_report.py without --changed counts the readability measures over all files.
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-integer-division,
+  -bugprone-branch-clone,
+  -bugprone-signed-bitwise,
+  performance-*,
+  -performance-enum-size,
+  clang-analyzer-*,
+  -clang-analyzer-optin.*,
+  misc-redundant-expression,
+  misc-unused-using-decls,
+  readability-identifier-length,
+  readability-inconsistent-declaration-parameter-name,
+  readability-function-size,
+  readability-function-cognitive-complexity
+CheckOptions:
+  # names: single letters only for loop counters and coordinates (CONTRIBUTING.md, "Style"); the pairs and groups
+  # that are obvious in context (w/h, colour channels, comparing lambdas) are left out by tools/tidy_report.py
+  readability-identifier-length.MinimumVariableNameLength: 2
+  readability-identifier-length.MinimumParameterNameLength: 2
+  readability-identifier-length.MinimumLoopCounterNameLength: 1
+  readability-identifier-length.MinimumExceptionNameLength: 2
+  readability-identifier-length.IgnoredVariableNames: '^[xyz]$'
+  readability-identifier-length.IgnoredParameterNames: '^[xyz]$'
+  readability-function-size.LineThreshold: 150
+  readability-function-size.StatementThreshold: 1000000  # only the length in lines counts
+  readability-function-cognitive-complexity.Threshold: 60
+  readability-function-cognitive-complexity.DescribeBasicIncrements: false

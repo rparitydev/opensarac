@@ -6,11 +6,6 @@
 namespace sarac::chase {
 
 namespace {
-void norm3(int v[3]) {  // FUN_00553290(10)
-  const int l = fx::length3(v[0], v[1], v[2]);
-  if (l != 0)
-    for (int k = 0; k < 3; ++k) v[k] = fx::shiftDiv(v[k], 10, l);
-}
 bool eq3(const int a[3], const int b[3]) { return a[0] == b[0] && a[1] == b[1] && a[2] == b[2]; }
 // the animal's rows (FUN_00402b60): forward = dir, side = (dir.z, 0, -dir.x) normalised, up = forward x side
 void rows(const int adir[3], double side[3], double up[3], double fwd[3]) {
@@ -36,7 +31,7 @@ void step(Animal& an, const int T[3], const Ground& ground) {
   int iv[3] = {T[0] - an.pos[0], T[1] - an.pos[1], T[2] - an.pos[2]};
   if (iv[0] || iv[1] || iv[2]) {
     double tv[3] = {double(T[0]) - f[0], double(T[1]) - f[1], double(T[2]) - f[2]};
-    norm3(iv);
+    fx::norm1024(iv);
     if (!eq3(an.dir, iv)) {
       const double l = std::sqrt(tv[0] * tv[0] + tv[1] * tv[1] + tv[2] * tv[2]) * 0.0009765625;
       for (double& v : tv) v /= l;

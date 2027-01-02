@@ -69,9 +69,9 @@ class OnlineSession {
                                                      const std::string& ownProgram = OPENSARAC_VERSION);
 
   // the radio screen's link (Strg+R at sea, online also the agents' room of a city)
-  void fillRadioLink(FrontEnd::RadioLink& l);
+  void fillRadioLink(FrontEnd::RadioLink& link);
   // FrontEnd::cityRadio: online the radio screen with CHAT_CIT / CHAT_PIR, offline (false) the AgentMeet
-  bool cityRadio(FrontEnd::RadioLink& l);
+  bool cityRadio(FrontEnd::RadioLink& link);
 
   // The dock of the city screen was clicked (FrontEnd::leaveCityRequested; the front end is at sea already). Online
   // (full game) the client first asks the server once for the SARACs at the city's gates (0x3D) and waits for the
@@ -107,12 +107,46 @@ class OnlineSession {
   std::pair<int, std::string> netCamName{-1, {}};  // camera name sent as refinery name (0x7C), until 0xA3
 
   // game types of the server (sgames): 1 team combat, 2 free for all, 10 full game
-  static uint8_t netGameCode(GameMode m) {
-    return m == GameMode::TeamCombat ? 1 : m == GameMode::FreeForAll ? 2 : m == GameMode::Demo ? 0 : 10;
+  static uint8_t netGameCode(GameMode mode) {
+    return mode == GameMode::TeamCombat ? 1 : mode == GameMode::FreeForAll ? 2 : mode == GameMode::Demo ? 0 : 10;
   }
 
  private:
   int64_t nowMs() const;
+  // the parts of frame(), in its order
+  void takeEnteredPassword();
+  void followConnectionState();
+  void enterServerGame();
+  void askCityPrices(int64_t now, bool atSea);
+  void handleInbox(int64_t now, bool atSea);
+  bool handleAccountMessage(net::MsgType type, const std::vector<uint8_t>& msg);
+  bool handleRefineryMessage(net::MsgType type, const std::vector<uint8_t>& msg);
+  bool handleSeaObjectMessage(net::MsgType type, const std::vector<uint8_t>& msg, int64_t now);
+  bool handleCombatMessage(net::MsgType type, const std::vector<uint8_t>& msg, bool atSea);
+  void handleChatMessage(net::MsgType type, const std::vector<uint8_t>& msg);
+  void enterCombatArena();
+  void sendCombatReports(uint16_t me);
+  void sendMineReports();
+  void sendDockAndTowReports();
+  void sendPickupAndTransportReports();
+  void syncRadioChannels();
+  void syncTrade();
+  void syncPrivateChat();
+  void syncRadioPersons();
+  void sendCityReports();
+  void sendRefineryReports();
+  void sendAnimalReports(int64_t now, uint16_t me);
+  void sendEffectReports(uint16_t me);
+  void sendPoliceReports(int64_t now, uint16_t me);
+  void sendOutpostReports();
+  void sendPurchaseReports();
+  void sendRefineryOwnerReports();
+  void sendScoreAndSalaryReports();
+  void syncOnlineFlags();
+  void sendCargoReport(int64_t now);
+  void leaveSea();
+  RemoteReport reportOwnState(int64_t now);
+  void updateRemotes(int64_t now, const RemoteReport& own);
   int cityRequests_ = 0, lostCount_ = 0;
 
   FrontEnd& front_;

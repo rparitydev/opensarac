@@ -1,6 +1,8 @@
 #include "game/police.h"
 
 #include "core/fixmath.h"
+#include "core/math_constants.h"
+#include "game/tick.h"
 
 #include <algorithm>
 #include <array>
@@ -23,7 +25,6 @@ constexpr float kKeepAway = 2000;          // DAT_005b75b4
 constexpr double kShotPause = 4000, kAimMs = 2000;   // DAT_005b7548 / DAT_005b754c
 constexpr float kShotRange = 30000;
 constexpr int kMaxDamage = 1000;           // DAT_005b7598
-constexpr float kPi = 3.14159265f;
 
 float len2(float x, float z) { return std::sqrt(x * x + z * z); }
 }  // namespace
@@ -38,24 +39,9 @@ constexpr int kTopAbove = 20000, kClimbSpeed = 1500;   // DAT_005b75a8 / DAT_005
 constexpr int kFlightSpeed = 1500;                     // DAT_005b75b0
 constexpr int kObjGap = 2000;                          // DAT_005b7550
 int mul4(int a, int b) { return int(int32_t(uint64_t(int64_t(a) * b) >> 4)); }  // FUN_00575f34(4)
-int div1024(int v) { return (v + ((v >> 31) & 0x3FF)) >> 10; }                    // signed >> 10 towards zero
-void norm2(int& x, int& z) {  // FUN_005536d0(10)
-  const int l = fx::length2(x, z);
-  if (l != 0) { x = fx::shiftDiv(x, 10, l); z = fx::shiftDiv(z, 10, l); }
-}
-void norm3(int v[3]) {  // FUN_00553290(10)
-  const int l = fx::length3(v[0], v[1], v[2]);
-  if (l != 0) for (int k = 0; k < 3; ++k) v[k] = fx::shiftDiv(v[k], 10, l);
-}
-void cross(const int a[3], const int b[3], int out[3]) {  // FUN_00553370: n(a x b), 1024
-  int c[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - b[0] * a[1]};
-  const int l = fx::length3(c[0], c[1], c[2]);
-  if (l == 0) { out[0] = 0x400; out[1] = 0; out[2] = 0; return; }
-  for (int k = 0; k < 3; ++k) out[k] = fx::shiftDiv(c[k], 10, l);
-}
 // FUN_0046d910: time of a turn a -> b (x, z, 1024) at 50 / 1024 turns per second
 int turnTime(const int a[2], const int b[2]) {
-  return fx::acos1024(div1024(a[0] * b[0] + a[1] * b[1])) * 1000 / kRate;
+  return fx::acos1024(fx::div1024(a[0] * b[0] + a[1] * b[1])) * 1000 / kRate;
 }
 // FUN_0046d9f0 (ECX = elapsed ms, EDX = 50): a turned by elapsed * 50 / 1000 towards b; the perpendicular is
 // (-a.z, a.x) when a.z * b.x - a.x * b.z < 0, else (a.z, -a.x) (so a 180-degree turn always goes that way)
@@ -68,7 +54,7 @@ void rotate(int elapsed, const int a[2], const int b[2], int out[2]) {
   const int sn = fx::sin1024(ang), cs = fx::cos1024(ang);
   out[0] = a[0] * cs + px * sn;
   out[1] = a[1] * cs + pz * sn;
-  norm2(out[0], out[1]);
+  fx::norm1024(out[0], out[1]);
 }
 int iround(float v) { return int(std::lround(v)); }
 }  // namespace
@@ -169,7 +155,7 @@ void Police::build(const std::array<std::array<int, 4>, 4>& rects, const std::ar
       b.minus[0] = -b.plus[0]; b.minus[1] = -b.plus[1];
       for (int k = 0; k < 3; ++k) b.home[k] = home[size_t(c)][size_t(k)];
       b.outDir[0] = b.x0 - b.home[0]; b.outDir[1] = 0; b.outDir[2] = b.z0 - b.home[2];
-      norm3(b.outDir);
+      fx::norm1024(b.outDir);
       // city objects inside the sector box shrink it (2000 cm gap + half the box diagonal)
       for (const PoliceObstacle& o : objects[size_t(c)]) {
         int u, v;
@@ -196,7 +182,7 @@ void Police::build(const std::array<std::array<int, 4>, 4>& rects, const std::ar
       // FUN_0046e1e0(0, 0, 0): start of the line, facing +u, at game start
       b.stateStartMs = 0; b.s0 = 0; b.atEnd = true; b.flag = 1; b.cur[0] = b.plus[0]; b.cur[1] = b.plus[1];
       const int f[3] = {b.plus[0], 0, b.plus[1]};
-      cross(b.up, f, b.side);
+      fx::cross1024(b.up, f, b.side);
       patrolTick(b, 0);
       boats_.push_back(b);
     }
@@ -230,8 +216,8 @@ void Police::finishTick(PoliceBoat& b, int p[3], int d[3]) {
   p[1] += lift(b, p, d);
   b.pos = {float(p[0]), float(p[1]), float(p[2])};
   b.up[0] = 0; b.up[1] = 0x400; b.up[2] = 0;
-  cross(b.up, d, b.side);
-  cross(d, b.side, b.up);
+  fx::cross1024(b.up, d, b.side);
+  fx::cross1024(d, b.side, b.up);
   const float l = std::sqrt(float(d[0]) * d[0] + float(d[1]) * d[1] + float(d[2]) * d[2]);
   if (l > 0) b.dir = {d[0] / l, d[1] / l, d[2] / l};
 }
@@ -304,7 +290,7 @@ void patrolFrom(PoliceBoat& b, int s, int flag, const int fin[2], double t) {
     b.s0 = flag == 1 ? 0 : b.lenI;
     b.atEnd = true;
     int d[3] = {fin[0], 0, fin[1]};
-    norm3(d);
+    fx::norm1024(d);
     b.cur[0] = d[0]; b.cur[1] = d[2];
     return;
   }
@@ -339,7 +325,7 @@ void Police::startReturn(PoliceBoat& b, double nowMs) {  // FUN_004701a0
   q.d0[0] = iround(b.dir.x * 1024); q.d0[1] = iround(b.dir.y * 1024); q.d0[2] = iround(b.dir.z * 1024);
   q.s = b.clampS(q.p0[0], q.p0[2]);
   int h0[2] = {q.d0[0], q.d0[2]};
-  norm2(h0[0], h0[1]);
+  fx::norm1024(h0[0], h0[1]);
   b.toWorldI(q.s - b.lenI / 2, b.off, q.t[0], q.t[2]);
   q.t[1] = groundI(q.t[0], q.t[2]) + int(kHover);
   const int dx = q.t[0] - q.p0[0], dz = q.t[2] - q.p0[2];
@@ -348,7 +334,7 @@ void Police::startReturn(PoliceBoat& b, double nowMs) {  // FUN_004701a0
     q.h[0] = q.d0[0]; q.h[1] = q.d0[2];
   } else {
     q.h[0] = dx; q.h[1] = dz;
-    norm2(q.h[0], q.h[1]);
+    fx::norm1024(q.h[0], q.h[1]);
     q.turn = turnTime(h0, q.h);
   }
   q.pitch0 = fx::asin1024(q.d0[1]);                                 // +0x238
@@ -371,7 +357,7 @@ void Police::returnTick(PoliceBoat& b, double nowMs) {  // FUN_0046e740 case 3
       int hh[2] = {q.h[0], q.h[1]};
       if (t < q.turn) {
         int a[2] = {q.d0[0], q.d0[2]};
-        norm2(a[0], a[1]);
+        fx::norm1024(a[0], a[1]);
         rotate(t, a, q.h, hh);
       }
       if (t < q.pitchT) {  // pitch back to level at 50 / 1024 turns per second
@@ -382,7 +368,7 @@ void Police::returnTick(PoliceBoat& b, double nowMs) {  // FUN_0046e740 case 3
       } else {
         d[0] = hh[0]; d[1] = 0; d[2] = hh[1];
       }
-      norm3(d);
+      fx::norm1024(d);
       for (int k = 0; k < 3; ++k) p[k] = q.p0[k];
     } else {
       const int t2 = t - q.ph1;
@@ -411,14 +397,14 @@ void Police::startNew(PoliceBoat& b, double nowMs) {  // FUN_004705a0
   b.stateStartMs = nowMs;
   b.aiming = false;
   q.outT = kOut * 1000 / kOutSpeed;                                 // +0x280
-  for (int k = 0; k < 3; ++k) q.top[k] = b.home[k] + div1024(b.outDir[k] * kOutSpeed * q.outT) / 1000;
+  for (int k = 0; k < 3; ++k) q.top[k] = b.home[k] + fx::div1024(b.outDir[k] * kOutSpeed * q.outT) / 1000;
   q.top[1] = groundI(b.home[0], b.home[2]) + kTopAbove;             // +0x2C8
   q.climbT = (q.top[1] - b.home[1]) * 1000 / kClimbSpeed;           // +0x284
   q.s = b.clampS(q.top[0], q.top[2]);                               // +0x2A0
   b.toWorldI(q.s - b.lenI / 2, b.off, q.t[0], q.t[2]);              // +0x288
   q.t[1] = groundI(q.t[0], q.t[2]) + int(kHover);
   int h[3] = {q.t[0] - q.top[0], 0, q.t[2] - q.top[2]};
-  norm3(h);
+  fx::norm1024(h);
   q.h[0] = h[0]; q.h[1] = h[2];                                     // +0x294
   const int od[2] = {b.outDir[0], b.outDir[2]};
   q.turn = turnTime(od, q.h);                                       // +0x2A4
@@ -438,7 +424,7 @@ void Police::newTick(PoliceBoat& b, double nowMs) {  // FUN_0046e740 case 4
   if (t < kWait) {
     for (int k = 0; k < 3; ++k) p[k] = b.home[k];
   } else if (t < e1) {  // 2000 cm out at 500 cm/s
-    for (int k = 0; k < 3; ++k) p[k] = b.home[k] + div1024(b.outDir[k] * kOutSpeed * (t - kWait)) / 1000;
+    for (int k = 0; k < 3; ++k) p[k] = b.home[k] + fx::div1024(b.outDir[k] * kOutSpeed * (t - kWait)) / 1000;
   } else if (t < e2) {  // climb to ground + 20000 at 1500 cm/s
     p[0] = q.top[0]; p[2] = q.top[2];
     p[1] = int(uint32_t(uint64_t(uint32_t(t - e1)) * kClimbSpeed) / 1000u) + b.home[1];
@@ -598,7 +584,7 @@ bool Police::shotDue(PoliceBoat& b, const Vec3& player, double nowMs, bool torpe
     const float dist = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
     if (dist < kShotRange && dist > 1) {
       const float c = (d.x * b.dir.x + d.y * b.dir.y + d.z * b.dir.z) / dist;
-      cone = c >= std::cos(86.0f / 1024.0f * 2 * kPi);
+      cone = c >= std::cos(86.0f / 1024.0f * 2 * kPiF);
     }
   }
   const bool ready = cone && nowMs - b.lastShotMs >= kShotPause && !torpedoInFlight;
@@ -628,7 +614,7 @@ void Police::attackTick(PoliceBoat& b, const PoliceInput& in) {
   if (hd >= 1) {  // heading towards the target by at most DAT_005b7568 * 0.02
     const float tx = d.x / hd, tz = d.z / hd;
     angle = std::acos(std::clamp(hx * tx + hz * tz, -1.0f, 1.0f));
-    const float maxA = kTurnRate * 0.02f;
+    const float maxA = kTurnRate * kTickSeconds;
     if (angle <= maxA) { hx = tx; hz = tz; }
     else {
       const float s = (hx * tz - hz * tx) >= 0 ? 1.0f : -1.0f;  // turn side
@@ -641,15 +627,15 @@ void Police::attackTick(PoliceBoat& b, const PoliceInput& in) {
   float want = std::atan2(d.y, std::max(1.0f, hd));
   if (std::abs(want) > kPitchMax) want = want > 0 ? kPitchMax : -kPitchMax;
   if (angle > kSlowAngle) want = 0;
-  const float step = kPitchRate * 0.02f;
+  const float step = kPitchRate * kTickSeconds;
   b.pitch = b.pitch < want ? std::min(want, b.pitch + step) : std::max(want, b.pitch - step);
   b.dir = {hx * std::cos(b.pitch), std::sin(b.pitch), hz * std::cos(b.pitch)};
   if (dist >= kKeepAway) {
     if (b.inMoveZone(in.player)) {
-      const float v = (angle > kSlowAngle ? kChaseSlow : kChaseFast) * 0.02f;
+      const float v = (angle > kSlowAngle ? kChaseSlow : kChaseFast) * kTickSeconds;
       b.pos = b.pos + b.dir * v;
     }
-    const float dy = kClimb * 0.02f;  // height towards the target's (+0xDC)
+    const float dy = kClimb * kTickSeconds;  // height towards the target's (+0xDC)
     if (b.pos.y >= in.player.y) b.pos.y = std::max(in.player.y, b.pos.y - dy);
     else b.pos.y = std::min(in.player.y, b.pos.y + dy);
   }
@@ -659,12 +645,12 @@ void Police::attackTick(PoliceBoat& b, const PoliceInput& in) {
   const int l = lift(b, p, fw);
   if (l != 0) b.pos.y += float(l);
   b.up[0] = 0; b.up[1] = 0x400; b.up[2] = 0;
-  cross(b.up, fw, b.side);
-  cross(fw, b.side, b.up);
+  fx::cross1024(b.up, fw, b.side);
+  fx::cross1024(fw, b.side, b.up);
 }
 
-bool Police::damage(PoliceBoat& b, int amount, int type, double nowMs, Vec3* wreck) {
-  if (type == 0xE || type == 0xF) return false;
+bool Police::damage(PoliceBoat& b, int amount, DamageKind kind, double nowMs, Vec3* wreck) {
+  if (isNetDamage(kind)) return false;
   b.damage += amount;
   if (b.damage <= kMaxDamage) return false;
   if (wreck) *wreck = b.pos;  // FUN_00470e30: wreck object (vtable 0x5928f4) with the boat model

@@ -37,7 +37,7 @@ Rect uiRect(const Rect& scene);              // the 4:3 part of a scene rectangl
 void downscale(const uint16_t* scene, int W, int H, uint16_t* fb);
 void downscale(const uint8_t* scene, int W, int H, uint8_t* fb);  // the same for an id buffer (A319: city regions)
 // the 640x480 picture as ARGB8888: pixels unlike the base opaque, the others clear
-void overlay(const uint16_t* fb, const uint16_t* base, uint32_t* argb);
+void overlay(const uint16_t* fb, const uint16_t* base, uint32_t* argbPixels);
 // the whole screen in one W x H picture (screenshots): the scene, the changed pixels of the picture on top
 std::vector<uint16_t> compose(const uint16_t* scene, int W, int H, const uint16_t* fb, const uint16_t* base);
 // a point of rect (window pixels) in 640x480; false outside

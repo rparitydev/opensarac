@@ -26,45 +26,7 @@ using namespace flow_detail;
 void FrontEnd::onButton(int id) {
   switch (state_) {
     case State::RadioScreen:  // FUN_004e8ad0
-      if (id == 46) { radioLeave(); break; }  // 0x1D 0x2E: DAT_0062009c = 0x2E, back to the sea / departments
-      if (id == 61 && !view_->disabled.count(61)) { radioSearchStart(); break; }  // 0x1D 0x3D
-      if (id == 60 && !radioLink_.combat) {  // EDIT 60 gets the focus (in combat +0x16C = 0: no input)
-        if (radioMemEdit_ >= 0) radioMemCommit(true);
-        view_->focusInput = 60;
-        break;
-      }
-      if (id == 50 && !view_->disabled.count(50)) { view_->focusInput = 50; break; }
-      if (id == 45 && !view_->hidden.count(45) && radioLink_.priv) {  // 0x1D 0x2D: FUN_0041eab0
-        radioLink_.priv->leave(radioLink_.ownStation);
-        radioPrivSeen_ = 0;
-        radioRefresh();
-        break;
-      }
-      if (id == 43) {  // 0x1D 0x2B (asm 0x4ea6f3): KEYDIAL, FUN_0041e700, FUN_004e60d0, FUN_004e8980
-        radioSaveLog();
-        // A54: FUN_004e60d0 opens CHAT_LOS.DLG at sea / CHAT_LOC.DLG with DAT_005dbd44 (the city's room),
-        // "Chat-Nachrichten wurden gespeichert", handler FUN_004e6030
-        openSub(radioLink_.inCity ? "DLG\\CHAT\\CHAT_LOC.DLG" : "DLG\\CHAT\\CHAT_LOS.DLG", kSubLogDone);
-        radioRefresh();
-        break;
-      }
-      if (id == 44 && !view_->hidden.count(44) && radioLink_.radio) {  // 0x1D 0x2C: +0xC = 1, 44 off, grey 54 on
-        radioLink_.radio->book();
-        radioRefresh();
-        break;
-      }
-      if (id >= 12 && id <= 14 && !view_->disabled.count(id)) {  // EDIT fields of the memory numbers
-        if (radioMemEdit_ >= 0 && radioMemEdit_ != id) radioMemCommit(true);
-        radioMemEdit_ = id;
-        radioMemText_ = view_->textOverride[id];
-        view_->focusInput = id;
-        break;
-      }
-      if (id >= 37 && id <= 39 && !view_->disabled.count(id)) { radioPageSet(30 + id - 37); break; }  // 0x1A 0x25..0x27
-      if (id >= 81 && id <= 84 && radioLink_.radio && id - 81 != radioLink_.radio->currentSlot()) {  // 0x1A 0x51..0x54
-        radioLink_.radio->setCurrent(id - 81);
-        radioRefresh();
-      }
+      radioButton(id);
       break;
     case State::Scores:  // FUN_004c9d50 event 0x1D: the "Exit" list button closes -> FUN_00479f90 -> CODENAME
       if (id == 2) enter(State::CodeName);
@@ -134,259 +96,17 @@ void FrontEnd::onButton(int id) {
       if (id == 12 || id == 13) enterSelDep();
       break;
     case State::City:  // region ids -> departments (React0.cpp FUN_004c8a30)
-      // event 0x1A (asm 0x4c963f..0x4c9684): an id of the region list DAT_005c9b24 is ignored when banned
-      // (DAT_00642f20 == 3) and > 10, then whenever the price table is not valid (*DAT_00642824 == 0: online until
-      // the server's 0x1F after City_DepartmentHandler 0xD cleared it) - leaving included (A245)
-      if (cityRegionListed(id) && !economy().valid) break;
-      // guard only: the capsule always ends in the home city (FUN_00534950), where enterCity opens the shipyard that
-      // cannot be left without a purchase (FUN_0047a400, DAT_005c9b6c = 2; FUN_004ca3f0 event 0x14 -> 0, A105)
-      if (id >= 1 && id <= 10 && player.capsule) {
-        departmentDlg_ = kShipyardDialog;
-        enter(State::Department);
-      } else if (id >= 1 && id <= 10) {
-        if (cityLocked_) { leaveCityRequested = true; save(); enterSea(); }  // no checks when banned
-        else tryLeaveCity();
-      } else if (cityLocked_ && id > 10 && id != 80) {  // FUN_004c8a30 0x1A: departments closed
-      } else if (id >= 11 && id <= 20) { departmentDlg_ = shopDialog(); enter(State::Department); }    // Warenlager
-      else if (id >= 21 && id <= 30) {  // Agententreff: FUN_004795e0 (+0x3CC != 0) -> Chat_Handler FUN_004e8ad0
-        RadioLink l;
-        if (cityRadio && cityRadio(l) && l.radio) {  // online (A54): the radio screen of the city
-          l.inCity = true;
-          openRadioScreen(l);
-        } else {  // offline: the AgentMeet (A54)
-          departmentDlg_ = kAgentsDialog;
-          enter(State::Department);
-        }
-      }
-      else if (id >= 31 && id <= 40) { departmentDlg_ = repairDialog(); enter(State::Department); }  // Trockendock
-      else if (id >= 41 && id <= 50 && shipyardHere()) { departmentDlg_ = kShipyardDialog; enter(State::Department); }  // Werft
-      else if (id == 80) {  // "Verlasse Spiel": FUN_004c8a30 event 0x1D -> text 85 "Bist Du sicher?" (Ja 30 / Nein 31)
-        quitAsked_ = true;
-        showQuestion(catalog_.text(85), [this](bool yes) {
-          if (yes) { enter(State::MainMenu); return; }       // event 0x2E: DAT_006200b0 == 1 -> dialog ends, state 80
-          leaveAsked_[0] = leaveAsked_[1] = leaveAsked_[2] = 0;  // FUN_004c87c0(EDX = 1): answer 2 resets the checks
-        }, QuestionStyle{22, 100, 100});
-      }
+      cityButton(id);
       break;
     case State::Options:
-      if (optionsPage_ == 0) {  // FUN_004d0b10 -> FUN_0047a010
-        if (id == 1 || id == 2 || id == 3) { optionsPage_ = id; enter(State::Options); }
-        else if (id == 50) {
-          if (optionsAtSea_) { optionsAtSea_ = false; enter(State::World); }  // FUN_0047a010 case 0x32, mode 0x1002
-          else enter(State::MainMenu);
-        }
-      } else if (optionsPage_ == 1 && (id == 21 || id == 31 || id == 41)) {  // 0x1D: 0x15 / 0x1F / 0x29 Kalibrieren
-        calibStart(id == 21 ? 1 : id == 31 ? 2 : 3);
-      } else if (optionsPage_ == 1 && (id == 60 || id == 61)) {
-        // 0x3C Ok: FUN_00427660 (periph.cfh) + FUN_004274b0 (sarac.cfh); 0x3D Abbrechen: FUN_00427570 +
-        // FUN_00427390(1) (both read again); then the dialog end 0x15 clears what the device cannot serve
-        if (id == 60) { saveJoyCalib(); saveOptions(); }
-        else { loadJoyCalib(); joyOpts = joyBackup_; reloadSchemeName(); }
-        applyJoyCaps();
-        optionsPage_ = 0;
-        enter(State::Options);
-      } else if (optionsPage_ == 1 && id == 1) {  // "Setup" -> FUN_0047a200 -> SetupKeyboard (KEY_SET.DLG)
-        optionsPage_ = 4;
-        enter(State::Options);
-      } else if (optionsPage_ == 4) {
-        if (!keyCap_.active) keySetButton(id);
-      } else if (id == 81 || id == 60) {  // Ok
-        if (optionsPage_ == 2 || optionsPage_ == 3) saveOptions();
-        if (optionsPage_ == 3 && onScreenSaved) onScreenSaved(graphics.screen);  // A316
-        optionsPage_ = 0;
-        enter(State::Options);
-      } else if (id == 82 || id == 61) {  // Abbrechen
-        if (optionsPage_ == 2) { audio = audioBackup_; applyAudio(); }
-        if (optionsPage_ == 3) graphics = graphicsBackup_;
-        optionsPage_ = 0;
-        enter(State::Options);
-      }
+      optionsButton(id);
       break;
     case State::Navigation:
-      if (nav.dormant) {
-        if (id == 6) { dormantConfirmed = true; enter(State::World); }  // "Ok"
-        else if (id == 11) enter(State::World);                         // "Abbrechen"
-        else if (id == 2 || id == 4) {                                  // Autopilot / Kameras
-          NavInfo n = nav;
-          n.dormant = false;
-          n.camera = id == 4;
-          openNavigation(n);
-        }
-        break;
-      }
-      if (id == 5) {  // "Ruhemodus" (AUTOPILO / PHOTO): GO_DORM.DLG
-        NavInfo n = nav;
-        n.dormant = true;
-        n.camera = n.teleport = false;
-        openNavigation(n);
-        break;
-      }
-      if (nav.camera) {
-        if (id == 7 && selectedCamera >= 0) {  // "Betrachte": view from the camera
-          cameraViewRequested = selectedCamera;
-          enter(State::World);
-        } else if (id == 9 && selectedCamera >= 0) {  // "Lösche"
-          cameraDeleteRequested = selectedCamera;
-          selectedCamera = -1;
-        } else if (id == 32) {
-          view_->focusInput = 32;
-        } else if (id == 2) {  // "Autopilot": switch to the map screen
-          NavInfo n = nav;
-          n.camera = false;
-          openNavigation(n);
-        } else if (id == 11) {
-          enter(State::World);
-        }
-        break;
-      }
-      if (id == 4) {  // AUTOPILO "Kameras" -> camera screen (mode 0x82)
-        NavInfo n = nav;
-        n.camera = true;
-        n.newCamera = false;
-        openNavigation(n);
-        break;
-      }
-      if (nav.teleport && id == 6) {  // FUN_004db770 case 0x1D button 6 (asm 0x4dc1..0x4dc5)
-        if (!nav.navSet) break;          // DAT_006432a0
-        for (char c : navHeightText_)    // FUN_0057afb8: a non-digit (spaces allowed) -> OK box 613
-          if (c != ' ' && !(c >= '0' && c <= '9')) { showOkBox(catalog_.text(613)); return; }
-        const int h = std::atoi(navHeightText_.c_str());  // FUN_0057925b (atol)
-        navHeightValue_ = h;
-        if (h < 4) { openNavMsg(0x17, "4"); break; }  // "... kann nicht niedriger sein als 4"
-        const float g = nav.ground ? nav.ground(nav.navX, nav.navZ) : nav.playerY;
-        const int maxH = int(((nav.sea - g) + 0x733c) / 100);
-        if (maxH < h) { openNavMsg(0x1d, std::to_string(maxH)); break; }  // "... nicht größer sein als <max>"
-        const float d = nav.sea + float(300 - h) * 100.0f - g;  // water depth 5000..390000 (DAT_005c718c)
-        if (d > 390000.0f || d < 5000.0f) { openNavMsg(0x29, ""); break; }  // question: dangerous depth
-        const int cost = teleportLine(h).cost;  // DAT_006431d8 from FUN_004d9390
-        if (!player.debug && player.credits < cost) { openNavMsg(0x2f, ""); break; }  // "Du hast nicht genügend Credits"
-        if (online) {  // priced by the server (A258)
-          PurchaseOut o;
-          o.kind = 5;
-          o.level = h;
-          o.x = int(nav.navX);
-          o.z = int(nav.navZ);
-          o.items = inv::itemsOf(player);
-          o.ship = inv::shipOf(player);
-          o.credits = player.credits;
-          o.shipClass = player.shipClass;
-          purchaseOut.push_back(std::move(o));
-        }
-        if (!player.debug) player.credits -= cost;  // FUN_004db770: not with +0x530
-        if (cost > 0) addMoneyRecord("", catalog_.text(214), 0, 1, 0, cost);  // 0x4dc493: DAT_006432c4 (bss) = ""
-        nav.height = h;
-        teleportConfirmed = true;
-        enter(State::World);
-        break;
-      }
-      if (id == 6) {  // "Ok": checks, FUN_004c5830 (autopilot on)
-        autopilotOk();
-      } else if (id == 11) {
-        enter(State::World);
-      } else if (id == 8) {  // "Kameraliste An/Aus" (event 0x1C): no photos -> message 0x14, else the list view
-        if (nav.cameras.empty()) openNavMsg(0x14, "");
-        else setNavListView(true);
-      } else if (id == 7 && navListView_ && selectedCamera >= 0) {  // "Betrachte" (FUN_00568620 -> FUN_004b3bd0)
-        cameraViewRequested = selectedCamera;
-        enter(State::World);
-      } else if (id == 26) {
-        view_->focusInput = 26;
-      }
+      navigationButton(id);
       break;
-    case State::Refinery: {
-      using S = RefineryScreens::Screen;
-      if (id == 207 && refRemote_) {  // FUN_004777b0 (DAT_0062009c 1): DAT_005dbd40 &= ~0x20000002, back to the sea
-        leaveOwnerHub();
-      } else if (refRemote_ && refScreen_ == S::Hub && (id == 216 || id == 217)) {  // event 0x1C: cursor -/+ 1
-        switchRemoteRefinery(refRemoteSel_ + (id == 216 ? -1 : 1));
-      } else if (id == 207) {  // DLG\MANPL\EXIT: back to the sea (undock)
-        leaveOwnerHub();
-      } else if (refinery.own && refScreen_ == S::Hub && id == 665) {  // DAT_005d5890: sale to the home city
-        if (refinery.sellable && homeCity >= 1 && homeCity <= 4) {
-          char buf[160];  // "%s\n" 574 + 575 with the home city name (+0x120)
-          std::snprintf(buf, sizeof buf, catalog_.text(575).c_str(), cityNameBySel(homeCity).c_str());
-          showOkCancel(catalog_.text(574) + "\n" + buf, [this](bool yes) {
-            if (!yes || !refinery.sellable) return;
-            if (online) {  // FUN_00517ce0 -> 0x80 FUN_004ad4e0: the server decides (0x4E), then refinerySold
-              refineryActions.push_back({refinery.index, 0, 0});
-              refSalePending_ = refinery.index;
-              refSalePrice_ = refinery.cityPrice;
-              leaveRefineryRequested = !refRemote_;
-              enter(State::World);
-              return;
-            }
-            sellRefinery(refinery.index, refinery.cityPrice);
-            refinery.own = false;
-            refinery.sellable = false;
-            save();
-            leaveRefineryRequested = !refRemote_;  // not own any more: the owner screen closes (event 0x15, +0x54 != 1)
-            enter(State::World);
-          });
-        }
-      } else if (refinery.own && refScreen_ == S::Hub && id >= 170 && id <= 188) {
-        // FUN_004faa50: 179+i -1 (not below -100), 185+i -10, 170+i +1 (not above 999), 175+i +10; FUN_00501120
-        const int k = id >= 185 ? id - 185 : id >= 179 ? id - 179 : id >= 175 ? id - 175 : id - 170;
-        const int step = id >= 185 ? -10 : id >= 179 ? -1 : id >= 175 ? 10 : 1;
-        if (k < 4) {
-          if (step == -1) { if (priceRegs_[k] > -100) --priceRegs_[k]; }
-          else priceRegs_[k] = std::clamp(priceRegs_[k] + step, -100, 999);
-          if (online)  // FUN_004acf00 (0x5D) from the hub
-            regulatorsOut.push_back({refinery.index, {priceRegs_[0], priceRegs_[1], priceRegs_[2], priceRegs_[3]}});
-          fillRefineryHub();
-        }
-      } else if (refinery.own && refScreen_ == S::Messages && (id == 704 || id == 778)) {  // EDIT 0x2C0 / 0x30A
-        view_->focusInput = id;
-        fillMailbox();
-      } else if (refinery.own && refScreen_ == S::Messages && id == 779) {  // 0x30B "Benachrichtige SysOp"
-        // FUN_005038f0 0x1D: marked lines (+0x150) -> FUN_00519650 + FUN_00519760 (0x97 with the subject of 0x30A,
-        // 0x96 the lines), OK box 550; none marked -> 551
-        if (mailMarked_.empty() || !online) {
-          showOkBox(catalog_.text(551));
-        } else {
-          MailboxReport rep{refinery.index, mailSubject_, {}};
-          for (size_t l : mailMarked_)
-            if (l < mailbox_.size()) rep.times.push_back(mailbox_[l].time);
-          mailboxReports.push_back(rep);
-          mailSubject_.clear();
-          mailMarked_.clear();
-          showOkBox(catalog_.text(550));
-        }
-        fillMailbox();
-      } else if (refinery.own && refScreen_ == S::Factory && online && id >= 681 && id <= 686 &&
-                 !view_->hidden.count(id)) {  // FUN_004f6c90: price edits 681..686 (+0x128 + 4i)
-        view_->focusInput = id;
-        refUi_.priceEdit = id;
-        refUi_.priceText.clear();
-        refUi_.redraw(*view_);
-      } else if (refinery.own && refScreen_ == S::Hub && id == 492 && !refAccWaitMs_) {  // EDIT 0x1EC
-        view_->focusInput = 492;
-        refAccText_.clear();
-        fillRefineryHub();
-      } else if (refinery.own && refScreen_ == S::Hub && id >= 189 && id <= 193) {
-        repairUnit(id - 188);
-      } else if (refinery.own && refScreen_ == S::Hub && id >= 194 && id <= 197) {
-        repairTower(id - 194);
-      } else if (refinery.own && refScreen_ == S::Hub && id >= 198 && id <= 201) {
-        const std::string msg = callTransport(id - 197);
-        view_->textOverride[490] = std::to_string(player.credits);
-        if (!msg.empty()) {  // FUN_00552c10 refused: the original returns without a dialog
-          view_->textOverride[775] = msg;  // status line under the hub ("Raffinerie arbeitet")
-          view_->textOverride[776] = "";
-        }
-      } else if (refinery.own && (id == 208 || id == 210 || id == 211 || id == 212 || id == 214 || id == 215)) {
-        // FUN_004faa50 & co.: DAT_0062009c 7 hub, 4 messages, 3 raw goods, 6 storage (only with produced
-        // pieces, else text 339 "Fabrik ist leer"), 5 factory, 8 map
-        const S next = id == 208 ? S::Hub : id == 210 ? S::Messages : id == 211 ? S::Raw
-                     : id == 212 ? S::Storage : id == 214 ? S::Factory : S::Map;
-        if (next == S::Storage && player.refinery(refinery.index).eco.produced.empty()) {
-          refUi_.message = catalog_.text(339);
-          view_->textOverride[304] = refUi_.message;
-        } else {
-          openRefineryScreen(next);
-        }
-      }
+    case State::Refinery:
+      refineryButton(id);
       break;
-    }
     case State::Department: {
       // Exit buttons are not yet identified per dialog; any text button labelled like an exit returns.
       for (const Widget& w : view_->dlg.widgets)
@@ -403,6 +123,326 @@ void FrontEnd::onButton(int id) {
       break;
     }
     default: break;
+  }
+}
+
+// a button of the radio screen (FUN_004e8ad0)
+void FrontEnd::radioButton(int id) {
+  if (id == 46) { radioLeave(); return; }  // 0x1D 0x2E: DAT_0062009c = 0x2E, back to the sea / departments
+  if (id == 61 && !view_->disabled.count(61)) { radioSearchStart(); return; }  // 0x1D 0x3D
+  if (id == 60 && !radioLink_.combat) {  // EDIT 60 gets the focus (in combat +0x16C = 0: no input)
+    if (radioMemEdit_ >= 0) radioMemCommit(true);
+    view_->focusInput = 60;
+    return;
+  }
+  if (id == 50 && !view_->disabled.count(50)) { view_->focusInput = 50; return; }
+  if (id == 45 && !view_->hidden.count(45) && radioLink_.priv) {  // 0x1D 0x2D: FUN_0041eab0
+    radioLink_.priv->leave(radioLink_.ownStation);
+    radioPrivSeen_ = 0;
+    radioRefresh();
+    return;
+  }
+  if (id == 43) {  // 0x1D 0x2B (asm 0x4ea6f3): KEYDIAL, FUN_0041e700, FUN_004e60d0, FUN_004e8980
+    radioSaveLog();
+    // A54: FUN_004e60d0 opens CHAT_LOS.DLG at sea / CHAT_LOC.DLG with DAT_005dbd44 (the city's room),
+    // "Chat-Nachrichten wurden gespeichert", handler FUN_004e6030
+    openSub(radioLink_.inCity ? "DLG\\CHAT\\CHAT_LOC.DLG" : "DLG\\CHAT\\CHAT_LOS.DLG", kSubLogDone);
+    radioRefresh();
+    return;
+  }
+  if (id == 44 && !view_->hidden.count(44) && radioLink_.radio) {  // 0x1D 0x2C: +0xC = 1, 44 off, grey 54 on
+    radioLink_.radio->book();
+    radioRefresh();
+    return;
+  }
+  if (id >= 12 && id <= 14 && !view_->disabled.count(id)) {  // EDIT fields of the memory numbers
+    if (radioMemEdit_ >= 0 && radioMemEdit_ != id) radioMemCommit(true);
+    radioMemEdit_ = id;
+    radioMemText_ = view_->textOverride[id];
+    view_->focusInput = id;
+    return;
+  }
+  if (id >= 37 && id <= 39 && !view_->disabled.count(id)) { radioPageSet(30 + id - 37); return; }  // 0x1A 0x25..0x27
+  if (id >= 81 && id <= 84 && radioLink_.radio && id - 81 != radioLink_.radio->currentSlot()) {  // 0x1A 0x51..0x54
+    radioLink_.radio->setCurrent(id - 81);
+    radioRefresh();
+  }
+}
+
+// a region of the city screen: the departments (region ids -> departments (React0.cpp FUN_004c8a30))
+void FrontEnd::cityButton(int id) {
+  // event 0x1A (asm 0x4c963f..0x4c9684): an id of the region list DAT_005c9b24 is ignored when banned
+  // (DAT_00642f20 == 3) and > 10, then whenever the price table is not valid (*DAT_00642824 == 0: online until
+  // the server's 0x1F after City_DepartmentHandler 0xD cleared it) - leaving included (A245)
+  if (cityRegionListed(id) && !economy().valid) return;
+  // guard only: the capsule always ends in the home city (FUN_00534950), where enterCity opens the shipyard that
+  // cannot be left without a purchase (FUN_0047a400, DAT_005c9b6c = 2; FUN_004ca3f0 event 0x14 -> 0, A105)
+  if (id >= 1 && id <= 10 && player.capsule) {
+    departmentDlg_ = kShipyardDialog;
+    enter(State::Department);
+  } else if (id >= 1 && id <= 10) {
+    if (cityLocked_) { leaveCityRequested = true; save(); enterSea(); }  // no checks when banned
+    else tryLeaveCity();
+  } else if (cityLocked_ && id > 10 && id != 80) {  // FUN_004c8a30 0x1A: departments closed
+  } else if (id >= 11 && id <= 20) { departmentDlg_ = shopDialog(); enter(State::Department); }    // Warenlager
+  else if (id >= 21 && id <= 30) {  // Agententreff: FUN_004795e0 (+0x3CC != 0) -> Chat_Handler FUN_004e8ad0
+    RadioLink link;
+    if (cityRadio && cityRadio(link) && link.radio) {  // online (A54): the radio screen of the city
+      link.inCity = true;
+      openRadioScreen(link);
+    } else {  // offline: the AgentMeet (A54)
+      departmentDlg_ = kAgentsDialog;
+      enter(State::Department);
+    }
+  }
+  else if (id >= 31 && id <= 40) { departmentDlg_ = repairDialog(); enter(State::Department); }  // Trockendock
+  else if (id >= 41 && id <= 50 && shipyardHere()) { departmentDlg_ = kShipyardDialog; enter(State::Department); }  // Werft
+  else if (id == 80) {  // "Verlasse Spiel": FUN_004c8a30 event 0x1D -> text 85 "Bist Du sicher?" (Ja 30 / Nein 31)
+    quitAsked_ = true;
+    showQuestion(catalog_.text(85), [this](bool yes) {
+      if (yes) { enter(State::MainMenu); return; }       // event 0x2E: DAT_006200b0 == 1 -> dialog ends, state 80
+      leaveAsked_[0] = leaveAsked_[1] = leaveAsked_[2] = 0;  // FUN_004c87c0(EDX = 1): answer 2 resets the checks
+    }, QuestionStyle{22, 100, 100});
+  }
+}
+
+// a button of the options pages
+void FrontEnd::optionsButton(int id) {
+  if (optionsPage_ == 0) {  // FUN_004d0b10 -> FUN_0047a010
+    if (id == 1 || id == 2 || id == 3) { optionsPage_ = id; enter(State::Options); }
+    else if (id == 50) {
+      if (optionsAtSea_) { optionsAtSea_ = false; enter(State::World); }  // FUN_0047a010 case 0x32, mode 0x1002
+      else enter(State::MainMenu);
+    }
+  } else if (optionsPage_ == 1 && (id == 21 || id == 31 || id == 41)) {  // 0x1D: 0x15 / 0x1F / 0x29 Kalibrieren
+    calibStart(id == 21 ? 1 : id == 31 ? 2 : 3);
+  } else if (optionsPage_ == 1 && (id == 60 || id == 61)) {
+    // 0x3C Ok: FUN_00427660 (periph.cfh) + FUN_004274b0 (sarac.cfh); 0x3D Abbrechen: FUN_00427570 +
+    // FUN_00427390(1) (both read again); then the dialog end 0x15 clears what the device cannot serve
+    if (id == 60) { saveJoyCalib(); saveOptions(); }
+    else { loadJoyCalib(); joyOpts = joyBackup_; reloadSchemeName(); }
+    applyJoyCaps();
+    optionsPage_ = 0;
+    enter(State::Options);
+  } else if (optionsPage_ == 1 && id == 1) {  // "Setup" -> FUN_0047a200 -> SetupKeyboard (KEY_SET.DLG)
+    optionsPage_ = 4;
+    enter(State::Options);
+  } else if (optionsPage_ == 4) {
+    if (!keyCap_.active) keySetButton(id);
+  } else if (id == 81 || id == 60) {  // Ok
+    if (optionsPage_ == 2 || optionsPage_ == 3) saveOptions();
+    if (optionsPage_ == 3 && onScreenSaved) onScreenSaved(graphics.screen);  // A316
+    optionsPage_ = 0;
+    enter(State::Options);
+  } else if (id == 82 || id == 61) {  // Abbrechen
+    if (optionsPage_ == 2) { audio = audioBackup_; applyAudio(); }
+    if (optionsPage_ == 3) graphics = graphicsBackup_;
+    optionsPage_ = 0;
+    enter(State::Options);
+  }
+}
+
+// a button of the navigation screens
+void FrontEnd::navigationButton(int id) {
+  if (nav.dormant) {
+    if (id == 6) { dormantConfirmed = true; enter(State::World); }  // "Ok"
+    else if (id == 11) enter(State::World);                         // "Abbrechen"
+    else if (id == 2 || id == 4) {                                  // Autopilot / Kameras
+      NavInfo navInfo = nav;
+      navInfo.dormant = false;
+      navInfo.camera = id == 4;
+      openNavigation(navInfo);
+    }
+    return;
+  }
+  if (id == 5) {  // "Ruhemodus" (AUTOPILO / PHOTO): GO_DORM.DLG
+    NavInfo navInfo = nav;
+    navInfo.dormant = true;
+    navInfo.camera = navInfo.teleport = false;
+    openNavigation(navInfo);
+    return;
+  }
+  if (nav.camera) {
+    if (id == 7 && selectedCamera >= 0) {  // "Betrachte": view from the camera
+      cameraViewRequested = selectedCamera;
+      enter(State::World);
+    } else if (id == 9 && selectedCamera >= 0) {  // "Lösche"
+      cameraDeleteRequested = selectedCamera;
+      selectedCamera = -1;
+    } else if (id == 32) {
+      view_->focusInput = 32;
+    } else if (id == 2) {  // "Autopilot": switch to the map screen
+      NavInfo navInfo = nav;
+      navInfo.camera = false;
+      openNavigation(navInfo);
+    } else if (id == 11) {
+      enter(State::World);
+    }
+    return;
+  }
+  if (id == 4) {  // AUTOPILO "Kameras" -> camera screen (mode 0x82)
+    NavInfo navInfo = nav;
+    navInfo.camera = true;
+    navInfo.newCamera = false;
+    openNavigation(navInfo);
+    return;
+  }
+  if (nav.teleport && id == 6) {  // FUN_004db770 case 0x1D button 6 (asm 0x4dc1..0x4dc5)
+    if (!nav.navSet) return;          // DAT_006432a0
+    for (char ch : navHeightText_)  // FUN_0057afb8: a non-digit (spaces allowed) -> OK box 613
+      if (ch != ' ' && !(ch >= '0' && ch <= '9')) {
+        showOkBox(catalog_.text(613));
+        return;
+      }
+    const int height = std::atoi(navHeightText_.c_str());  // FUN_0057925b (atol)
+    navHeightValue_ = height;
+    if (height < 4) {  // "... kann nicht niedriger sein als 4"
+      openNavMsg(0x17, "4");
+      return;
+    }
+    const float groundY = nav.ground ? nav.ground(nav.navX, nav.navZ) : nav.playerY;
+    const int maxH = int(((nav.sea - groundY) + 0x733c) / 100);
+    if (maxH < height) {  // "... nicht größer sein als <max>"
+      openNavMsg(0x1d, std::to_string(maxH));
+      return;
+    }
+    // water depth 5000..390000 (DAT_005c718c)
+    const float depthCm = nav.sea + float(300 - height) * 100.0f - groundY;
+    if (depthCm > 390000.0f || depthCm < 5000.0f) {  // question: dangerous depth
+      openNavMsg(0x29, "");
+      return;
+    }
+    const int cost = teleportLine(height).cost;  // DAT_006431d8 from FUN_004d9390
+    if (!player.debug && player.credits < cost) { openNavMsg(0x2f, ""); return; }  // "Du hast nicht genügend Credits"
+    if (online) {  // priced by the server (A258)
+      PurchaseOut purchase;
+      purchase.kind = 5;
+      purchase.level = height;
+      purchase.x = int(nav.navX);
+      purchase.z = int(nav.navZ);
+      purchase.items = inv::itemsOf(player);
+      purchase.ship = inv::shipOf(player);
+      purchase.credits = player.credits;
+      purchase.shipClass = player.shipClass;
+      purchaseOut.push_back(std::move(purchase));
+    }
+    if (!player.debug) player.credits -= cost;  // FUN_004db770: not with +0x530
+    if (cost > 0) addMoneyRecord("", catalog_.text(214), 0, 1, 0, cost);  // 0x4dc493: DAT_006432c4 (bss) = ""
+    nav.height = height;
+    teleportConfirmed = true;
+    enter(State::World);
+    return;
+  }
+  if (id == 6) {  // "Ok": checks, FUN_004c5830 (autopilot on)
+    autopilotOk();
+  } else if (id == 11) {
+    enter(State::World);
+  } else if (id == 8) {  // "Kameraliste An/Aus" (event 0x1C): no photos -> message 0x14, else the list view
+    if (nav.cameras.empty()) openNavMsg(0x14, "");
+    else setNavListView(true);
+  } else if (id == 7 && navListView_ && selectedCamera >= 0) {  // "Betrachte" (FUN_00568620 -> FUN_004b3bd0)
+    cameraViewRequested = selectedCamera;
+    enter(State::World);
+  } else if (id == 26) {
+    view_->focusInput = 26;
+  }
+}
+
+// a button of the refinery screens
+void FrontEnd::refineryButton(int id) {
+  using S = RefineryScreens::Screen;
+  if (id == 207 && refRemote_) {  // FUN_004777b0 (DAT_0062009c 1): DAT_005dbd40 &= ~0x20000002, back to the sea
+    leaveOwnerHub();
+  } else if (refRemote_ && refScreen_ == S::Hub && (id == 216 || id == 217)) {  // event 0x1C: cursor -/+ 1
+    switchRemoteRefinery(refRemoteSel_ + (id == 216 ? -1 : 1));
+  } else if (id == 207) {  // DLG\MANPL\EXIT: back to the sea (undock)
+    leaveOwnerHub();
+  } else if (refinery.own && refScreen_ == S::Hub && id == 665) {  // DAT_005d5890: sale to the home city
+    if (refinery.sellable && homeCity >= 1 && homeCity <= 4) {
+      char buf[160];  // "%s\n" 574 + 575 with the home city name (+0x120)
+      std::snprintf(buf, sizeof buf, catalog_.text(575).c_str(), cityNameBySel(homeCity).c_str());
+      showOkCancel(catalog_.text(574) + "\n" + buf, [this](bool yes) {
+        if (!yes || !refinery.sellable) return;
+        if (online) {  // FUN_00517ce0 -> 0x80 FUN_004ad4e0: the server decides (0x4E), then refinerySold
+          refineryActions.push_back({refinery.index, 0, 0});
+          refSalePending_ = refinery.index;
+          refSalePrice_ = refinery.cityPrice;
+          leaveRefineryRequested = !refRemote_;
+          enter(State::World);
+          return;
+        }
+        sellRefinery(refinery.index, refinery.cityPrice);
+        refinery.own = false;
+        refinery.sellable = false;
+        save();
+        leaveRefineryRequested = !refRemote_;  // not own any more: the owner screen closes (event 0x15, +0x54 != 1)
+        enter(State::World);
+      });
+    }
+  } else if (refinery.own && refScreen_ == S::Hub && id >= 170 && id <= 188) {
+    // FUN_004faa50: 179+i -1 (not below -100), 185+i -10, 170+i +1 (not above 999), 175+i +10; FUN_00501120
+    const int row = id >= 185 ? id - 185 : id >= 179 ? id - 179 : id >= 175 ? id - 175 : id - 170;
+    const int step = id >= 185 ? -10 : id >= 179 ? -1 : id >= 175 ? 10 : 1;
+    if (row < 4) {
+      if (step == -1) {
+        if (priceRegs_[row] > -100) --priceRegs_[row];
+      } else {
+        priceRegs_[row] = std::clamp(priceRegs_[row] + step, -100, 999);
+      }
+      if (online)  // FUN_004acf00 (0x5D) from the hub
+        regulatorsOut.push_back({refinery.index, {priceRegs_[0], priceRegs_[1], priceRegs_[2], priceRegs_[3]}});
+      fillRefineryHub();
+    }
+  } else if (refinery.own && refScreen_ == S::Messages && (id == 704 || id == 778)) {  // EDIT 0x2C0 / 0x30A
+    view_->focusInput = id;
+    fillMailbox();
+  } else if (refinery.own && refScreen_ == S::Messages && id == 779) {  // 0x30B "Benachrichtige SysOp"
+    // FUN_005038f0 0x1D: marked lines (+0x150) -> FUN_00519650 + FUN_00519760 (0x97 with the subject of 0x30A,
+    // 0x96 the lines), OK box 550; none marked -> 551
+    if (mailMarked_.empty() || !online) {
+      showOkBox(catalog_.text(551));
+    } else {
+      MailboxReport rep{refinery.index, mailSubject_, {}};
+      for (size_t line : mailMarked_)
+        if (line < mailbox_.size()) rep.times.push_back(mailbox_[line].time);
+      mailboxReports.push_back(rep);
+      mailSubject_.clear();
+      mailMarked_.clear();
+      showOkBox(catalog_.text(550));
+    }
+    fillMailbox();
+  } else if (refinery.own && refScreen_ == S::Factory && online && id >= 681 && id <= 686 &&
+             !view_->hidden.count(id)) {  // FUN_004f6c90: price edits 681..686 (+0x128 + 4i)
+    view_->focusInput = id;
+    refUi_.priceEdit = id;
+    refUi_.priceText.clear();
+    refUi_.redraw(*view_);
+  } else if (refinery.own && refScreen_ == S::Hub && id == 492 && !refAccWaitMs_) {  // EDIT 0x1EC
+    view_->focusInput = 492;
+    refAccText_.clear();
+    fillRefineryHub();
+  } else if (refinery.own && refScreen_ == S::Hub && id >= 189 && id <= 193) {
+    repairUnit(id - 188);
+  } else if (refinery.own && refScreen_ == S::Hub && id >= 194 && id <= 197) {
+    repairTower(id - 194);
+  } else if (refinery.own && refScreen_ == S::Hub && id >= 198 && id <= 201) {
+    const std::string msg = callTransport(id - 197);
+    view_->textOverride[490] = std::to_string(player.credits);
+    if (!msg.empty()) {  // FUN_00552c10 refused: the original returns without a dialog
+      view_->textOverride[775] = msg;  // status line under the hub ("Raffinerie arbeitet")
+      view_->textOverride[776] = "";
+    }
+  } else if (refinery.own && (id == 208 || id == 210 || id == 211 || id == 212 || id == 214 || id == 215)) {
+    // FUN_004faa50 & co.: DAT_0062009c 7 hub, 4 messages, 3 raw goods, 6 storage (only with produced
+    // pieces, else text 339 "Fabrik ist leer"), 5 factory, 8 map
+    const S next = id == 208 ? S::Hub : id == 210 ? S::Messages : id == 211 ? S::Raw
+                 : id == 212 ? S::Storage : id == 214 ? S::Factory : S::Map;
+    if (next == S::Storage && player.refinery(refinery.index).eco.produced.empty()) {
+      refUi_.message = catalog_.text(339);
+      view_->textOverride[304] = refUi_.message;
+    } else {
+      openRefineryScreen(next);
+    }
   }
 }
 
@@ -854,17 +894,20 @@ void FrontEnd::release(int x, int y) {
   pollMessages();
 }
 
-void FrontEnd::key(int k) {
+void FrontEnd::key(int sdlKeycode) {
   subRestore();  // the top dialog may have ended (the one beneath is the top again)
-  if (calib_.kind != 0) { calibKey(k); return; }  // the calibration screen has the frame handler (DAT_0063514c)
-  if (sp_.active || (state_ == State::CodeName && k == kKeyF2 && !sub_)) {  // A309
-    serverKey(k);
+  // the calibration screen has the frame handler (DAT_0063514c)
+  if (calib_.kind != 0) { calibKey(sdlKeycode); return; }
+  if (sp_.active || (state_ == State::CodeName && sdlKeycode == kKeyF2 && !sub_)) {  // A309
+    serverKey(sdlKeycode);
     return;
   }
   if (sub_) {  // FUN_00434760: Esc ends the sub dialog; NEW_KEY: Return with a name -> result 1 (FUN_00462d60)
-    if (sub_->kind == kSubHelp && k == kKeyReturn) { closeSub(0); return; }  // FUN_004cc140 event 0x16, key 0xD
+    // FUN_004cc140 event 0x16, key 0xD
+    if (sub_->kind == kSubHelp && sdlKeycode == kKeyReturn) { closeSub(0); return; }
     if (sub_->kind == kSubPrivInvite) {  // FUN_004e4c10 0x16: Y / y / 0x84 / 0xA4 / Return -> 2, N / n.. -> 3; Esc 3
-      const bool yes = k == kKeyReturn || k == 'y', no = k == kKeyEscape || k == 'n';
+      const bool yes = sdlKeycode == kKeyReturn || sdlKeycode == 'y';
+      const bool no = sdlKeycode == kKeyEscape || sdlKeycode == 'n';
       if (yes || no) {
         endSub();
         if (radioLink_.priv) radioLink_.priv->answer(yes);
@@ -872,73 +915,74 @@ void FrontEnd::key(int k) {
       return;
     }
     if (sub_->kind == kSubPrivLeft) {  // FUN_004e41c0 0x16: Return ends it; Esc ends any dialog (FUN_00434760)
-      if (k == kKeyReturn || k == kKeyEscape) endSub();
+      if (sdlKeycode == kKeyReturn || sdlKeycode == kKeyEscape) endSub();
       return;
     }
     if (sub_->kind == kSubPrivWait) {  // OK (shown with a result) by Return / Esc
-      if ((k == kKeyReturn || k == kKeyEscape) && !sub_->view.hidden.count(3)) {
+      if ((sdlKeycode == kKeyReturn || sdlKeycode == kKeyEscape) && !sub_->view.hidden.count(3)) {
         endSub();
         if (radioLink_.priv) radioLink_.priv->closeWait();
       }
       return;
     }
     if (sub_->kind == kSubReport) {  // Esc: 0x14 -> DAT_0062009c = 3; EDIT 53 takes Backspace
-      if (k == kKeyEscape) endSub();
-      else if (k == kKeyBackspace && !sub_->input.empty()) {
+      if (sdlKeycode == kKeyEscape) endSub();
+      else if (sdlKeycode == kKeyBackspace && !sub_->input.empty()) {
         sub_->input.pop_back();
         sub_->view.textOverride[53] = sub_->input;
       }
       return;
     }
     if (sub_->kind == kSubReportDone) {
-      if (k == kKeyReturn || k == kKeyEscape) endSub();
+      if (sdlKeycode == kKeyReturn || sdlKeycode == kKeyEscape) endSub();
       return;
     }
     if (sub_->kind == kSubLogDone) {  // FUN_004e6030 0x16 (jump table 0x4e60a8): Return (0xD) ends it, any other key
       // KEYDIAL and the end (0x4e6057); Esc ends any dialog (FUN_00434760)
-      if (k != kKeyReturn && k != kKeyEscape && mixer_) mixer_->play(Sfx::KeyDial, 0.5f);
+      if (sdlKeycode != kKeyReturn && sdlKeycode != kKeyEscape && mixer_) mixer_->play(Sfx::KeyDial, 0.5f);
       endSub();
       return;
     }
     if (sub_->kind == kSubRadioMenu) {  // FUN_004e3c80: 0x16 Return -> row +0x88 - 1; Esc (0x15) -> -1
       const auto hl = sub_->view.lineHighlight.find(1);
       // asm 0x4e3f82: Return takes the marked row (+0x88 - 1) without the grey test; FUN_004e8580 ignores grey rows
-      if (k == kKeyReturn && hl != sub_->view.lineHighlight.end()) closeSub(hl->second);
-      else if (k == kKeyEscape) closeSub(-1);
+      if (sdlKeycode == kKeyReturn && hl != sub_->view.lineHighlight.end()) closeSub(hl->second);
+      else if (sdlKeycode == kKeyEscape) closeSub(-1);
       return;
     }
-    if (k == kKeyEscape) {
+    if (sdlKeycode == kKeyEscape) {
       if (sub_->kind == 1) sub_->input.clear();
       closeSub(0);
     } else if (sub_->kind == 1) {
-      if (k == kKeyBackspace && !sub_->input.empty()) sub_->input.pop_back();
-      if (k == kKeyReturn && !sub_->input.empty()) { closeSub(1); return; }
+      if (sdlKeycode == kKeyBackspace && !sub_->input.empty()) sub_->input.pop_back();
+      if (sdlKeycode == kKeyReturn && !sub_->input.empty()) { closeSub(1); return; }
       sub_->view.textOverride[1] = sub_->input;
     }
     return;
   }
   if (keyCap_.active) return;  // the platform hands keys to captureKey / captureKeyUp
   if (navMsg_) {  // FUN_00434760: Esc -> handler returns 1 -> the dialog ends without a button id
-    if (k == kKeyEscape) closeNavMsg(0);
+    if (sdlKeycode == kKeyEscape) closeNavMsg(0);
     return;
   }
   if (questionOpen()) {
-    if (k == kKeyReturn || k == kKeyEscape) answerQuestion(k == kKeyReturn);
+    if (sdlKeycode == kKeyReturn || sdlKeycode == kKeyEscape) answerQuestion(sdlKeycode == kKeyReturn);
     return;
   }
   if (!okBox_.empty()) {
-    if (k == kKeyReturn || k == kKeyEscape) okBox_.clear();
+    if (sdlKeycode == kKeyReturn || sdlKeycode == kKeyEscape) okBox_.clear();
     return;
   }
   if (licence_) {  // FUN_00434760: Esc ends the sub dialog
-    if (k == kKeyEscape) licenceClick(998);
+    if (sdlKeycode == kKeyEscape) licenceClick(998);
     return;
   }
   if (state_ == State::Intro) { enter(State::CodeName); return; }
   if (pw_.active) {  // A303
-    if (k == kKeyEscape) enter(State::CodeName);
-    else if (k == kKeyReturn) passwordEntered();
-    else if (k == kKeyF3 && !pw_.newAccount && !pw_.change && !pwText_.empty()) {  // A310: the old one is typed
+    if (sdlKeycode == kKeyEscape) enter(State::CodeName);
+    else if (sdlKeycode == kKeyReturn) passwordEntered();
+    else if (sdlKeycode == kKeyF3 && !pw_.newAccount && !pw_.change && !pwText_.empty()) {
+      // A310: the old one is typed
       pwOld_ = std::move(pwText_);
       pwText_.clear();
       pw_.change = true;
@@ -946,42 +990,43 @@ void FrontEnd::key(int k) {
       pw_.chars = 0;
       pw_.note.clear();
     }
-    else if (k == kKeyBackspace && !pwText_.empty()) {
+    else if (sdlKeycode == kKeyBackspace && !pwText_.empty()) {
       while (pwText_.size() > 1 && (static_cast<unsigned char>(pwText_.back()) & 0xC0) == 0x80) pwText_.pop_back();
       pwText_.pop_back();
       --pw_.chars;
     }
     return;
   }
-  if (state_ == State::NetEnter && netFailed_ && k == kKeyReturn) { enter(State::CodeName); return; }
-  if (state_ == State::NetLost && k == kKeyReturn) { enter(State::CodeName); return; }  // FUN_004c5bd0 0x16 / 0xD
-  if (state_ == State::Scores && k == kKeyReturn) { enter(State::CodeName); return; }  // FUN_004c9d50 0x16 / 0xD
+  if (state_ == State::NetEnter && netFailed_ && sdlKeycode == kKeyReturn) { enter(State::CodeName); return; }
+  // Return on the lost-connection screen (FUN_004c5bd0 0x16 / 0xD) and on the scores (FUN_004c9d50 0x16 / 0xD)
+  if (state_ == State::NetLost && sdlKeycode == kKeyReturn) { enter(State::CodeName); return; }
+  if (state_ == State::Scores && sdlKeycode == kKeyReturn) { enter(State::CodeName); return; }
   if (state_ == State::RadioScreen) {
     if (radioMemEdit_ >= 0) {  // memory number field
-      if (k == kKeyEscape) radioMemCommit(true);
-      else if (k == kKeyReturn) radioMemCommit(false);
-      else if (k == kKeyBackspace && !radioMemText_.empty()) {
+      if (sdlKeycode == kKeyEscape) radioMemCommit(true);
+      else if (sdlKeycode == kKeyReturn) radioMemCommit(false);
+      else if (sdlKeycode == kKeyBackspace && !radioMemText_.empty()) {
         radioMemText_.pop_back();
         view_->textOverride[radioMemEdit_] = radioMemText_;
       }
       return;
     }
-    if (k == kKeyEscape) { radioLeave(); return; }
+    if (sdlKeycode == kKeyEscape) { radioLeave(); return; }
     if (view_ && view_->focusInput == 60) {  // EDIT 60: Return (0x25 on 0x3C) searches, other keys edit
-      if (k == kKeyReturn) {
+      if (sdlKeycode == kKeyReturn) {
         if (!radioSearch_.empty()) radioSearchStart();
-      } else if (k == kKeyBackspace && !radioSearch_.empty()) {
+      } else if (sdlKeycode == kKeyBackspace && !radioSearch_.empty()) {
         radioSearch_.pop_back();
         radioSearchEdited();
       }
       return;
     }
-    if (k == kKeyBackspace && !radioInput_.empty()) {
+    if (sdlKeycode == kKeyBackspace && !radioInput_.empty()) {
       radioInput_.pop_back();
       if (view_) view_->textOverride[50] = radioInput_;
       return;
     }
-    if (k == kKeyReturn) {  // field 50 event 0x25: Chat_AddMessage (rules in World::radioSay)
+    if (sdlKeycode == kKeyReturn) {  // field 50 event 0x25: Chat_AddMessage (rules in World::radioSay)
       if (view_ && view_->focusInput != 50) return;
       if (radioLink_.say) radioLink_.say(radioInput_);
       radioInput_.clear();
@@ -991,9 +1036,9 @@ void FrontEnd::key(int k) {
     }
     return;
   }
-  if ((state_ == State::Options || state_ == State::CodeName) && comboKey(k)) return;  // open combo list (FUN_00567850 0x16)
-  if (state_ == State::Options && optionsPage_ == 4 && view_ && keySetKey(k)) return;  // LIST_BOX 1
-  if (k == kKeyEscape) {
+  if ((state_ == State::Options || state_ == State::CodeName) && comboKey(sdlKeycode)) return;  // open combo list (FUN_00567850 0x16)
+  if (state_ == State::Options && optionsPage_ == 4 && view_ && keySetKey(sdlKeycode)) return;  // LIST_BOX 1
+  if (sdlKeycode == kKeyEscape) {
     if (state_ == State::Department) { leaveDepartment(); return; }
     // owner hub event 0x14 (Esc): an empty account asks 552-554 like Exit (A178); with money it falls through
     if (ownerHubOpen() && player.refinery(refinery.index).account == 0) { leaveOwnerHub(); return; }
@@ -1007,9 +1052,9 @@ void FrontEnd::key(int k) {
   }
   if (state_ == State::Department && tradeScreen_ && view_ && view_->focusInput >= 0 && tradeLink_.trade) {
     std::string& t = view_->focusInput == 354 ? tradeAmount_ : tradeSay_;
-    if (k == kKeyBackspace && !t.empty()) t.pop_back();
-    if (k == kKeyEscape) { t.clear(); view_->focusInput = -1; }
-    if (k == kKeyReturn) {  // event 0x25 with 0xD: the amount (text 592 / 235) or the chat line
+    if (sdlKeycode == kKeyBackspace && !t.empty()) t.pop_back();
+    if (sdlKeycode == kKeyEscape) { t.clear(); view_->focusInput = -1; }
+    if (sdlKeycode == kKeyReturn) {  // event 0x25 with 0xD: the amount (text 592 / 235) or the chat line
       if (view_->focusInput == 354) {
         bool digits = !t.empty();
         for (char c : t) digits = digits && std::isdigit(static_cast<unsigned char>(c));
@@ -1026,23 +1071,23 @@ void FrontEnd::key(int k) {
   }
   if (state_ == State::Department && moneyPage() && view_ && view_->focusInput >= 0) {
     std::string& t = view_->focusInput == 404 ? moneyName_ : moneyAmount_;
-    if (k == kKeyBackspace && !t.empty()) t.pop_back();
-    if (k == kKeyReturn) view_->focusInput = -1;
+    if (sdlKeycode == kKeyBackspace && !t.empty()) t.pop_back();
+    if (sdlKeycode == kKeyReturn) view_->focusInput = -1;
     view_->textOverride[view_->focusInput >= 0 ? view_->focusInput : 404] = moneyName_;
     view_->textOverride[354] = moneyAmount_;
     return;
   }
   if (state_ == State::Navigation && nav.camera && view_ && view_->focusInput >= 0) {
-    if (k == kKeyBackspace && !cameraAddName.empty()) cameraAddName.pop_back();
-    if (k == kKeyReturn && !cameraAddName.empty()) cameraAddRequested = true;  // FUN_004d60b0 case 0x25
+    if (sdlKeycode == kKeyBackspace && !cameraAddName.empty()) cameraAddName.pop_back();
+    if (sdlKeycode == kKeyReturn && !cameraAddName.empty()) cameraAddRequested = true;  // FUN_004d60b0 case 0x25
     view_->textOverride[32] = cameraAddName;
     return;
   }
   if (state_ == State::Refinery && view_ && (view_->focusInput == 704 || view_->focusInput == 778)) {
     std::string& t = view_->focusInput == 704 ? mailText_ : mailSubject_;
-    if (k == kKeyBackspace && !t.empty()) t.pop_back();
-    if (k == kKeyEscape) view_->focusInput = -1;
-    if (k == kKeyReturn) {
+    if (sdlKeycode == kKeyBackspace && !t.empty()) t.pop_back();
+    if (sdlKeycode == kKeyEscape) view_->focusInput = -1;
+    if (sdlKeycode == kKeyReturn) {
       // FUN_005038f0 event 0x25 on 0x2C0: own refinery, online, not gagged (FUN_004c4b80, else 626 / 627) -> 0x61
       if (view_->focusInput == 704 && !t.empty() && online && refinery.own) {
         mailboxPosts.push_back({refinery.index, t});
@@ -1054,23 +1099,23 @@ void FrontEnd::key(int k) {
     return;
   }
   if (state_ == State::Refinery && view_ && view_->focusInput >= 681 && view_->focusInput <= 686) {  // price edits
-    if (k == kKeyBackspace && !refUi_.priceText.empty()) refUi_.priceText.pop_back();
-    if (k == kKeyEscape) {  // the old price back
+    if (sdlKeycode == kKeyBackspace && !refUi_.priceText.empty()) refUi_.priceText.pop_back();
+    if (sdlKeycode == kKeyEscape) {  // the old price back
       refUi_.priceText.clear();
       refUi_.priceEdit = -1;
       view_->focusInput = -1;
     }
-    if (k == kKeyReturn) commitUpgradePrice();
+    if (sdlKeycode == kKeyReturn) commitUpgradePrice();
     refUi_.redraw(*view_);
     return;
   }
   if (state_ == State::Refinery && view_ && view_->focusInput == 492) {  // FUN_004faa50 event 0x25 on 0x1EC
-    if (k == kKeyBackspace && !refAccText_.empty()) refAccText_.pop_back();
-    if (k == kKeyEscape) {  // 0x1B: the old text back
+    if (sdlKeycode == kKeyBackspace && !refAccText_.empty()) refAccText_.pop_back();
+    if (sdlKeycode == kKeyEscape) {  // 0x1B: the old text back
       refAccText_.clear();
       view_->focusInput = -1;
     }
-    if (k == kKeyReturn) {
+    if (sdlKeycode == kKeyReturn) {
       view_->focusInput = -1;
       commitRefineryAccount();
     }
@@ -1078,17 +1123,17 @@ void FrontEnd::key(int k) {
     return;
   }
   if (state_ == State::Navigation && view_ && view_->focusInput >= 0) {
-    if (k == kKeyBackspace && !navHeightText_.empty()) navHeightText_.pop_back();
-    if (k == kKeyReturn || k == kKeyEscape) {  // FUN_005613b0 13/27 end editing -> 0x19 -> 0x25
+    if (sdlKeycode == kKeyBackspace && !navHeightText_.empty()) navHeightText_.pop_back();
+    if (sdlKeycode == kKeyReturn || sdlKeycode == kKeyEscape) {  // FUN_005613b0 13/27 end editing -> 0x19 -> 0x25
       view_->focusInput = -1;
-      commitNavHeight(k);
+      commitNavHeight(sdlKeycode);
     }
     view_->textOverride[26] = navHeightText_;
     return;
   }
   if (view_ && view_->focusInput >= 0) {
-    if (k == kKeyBackspace && !playerName.empty()) playerName.pop_back();
-    if (k == kKeyReturn) onButton(3);
+    if (sdlKeycode == kKeyBackspace && !playerName.empty()) playerName.pop_back();
+    if (sdlKeycode == kKeyReturn) onButton(3);
     view_->textOverride[view_->focusInput] = playerName;
   }
 }

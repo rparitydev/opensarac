@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "game/tick.h"
 #include "net/message.h"
 #include "opensarac_version.h"
 #include "core/edition.h"
@@ -31,7 +32,6 @@
 #include "game/cheats.h"
 #include "game/socrates.h"
 #include "game/ui.h"
-#include "game/weapon_rules.h"
 #include "game/world.h"
 #include "net/address.h"
 #include "net/client.h"
@@ -234,86 +234,7 @@ void App::prepareBackdrop(uint64_t ms) {
 }
 
 void App::drawWorld() {
-  if (!world) {
-    world = std::make_unique<World>(*vfs);
-    if (shotNoCull) world->debugSetBackfaceCulling(false);
-    world->setSonarTextRenderer(sonarTextRenderer);
-    world->setCargo(&front.player.cargo);
-    world->setPlayer(&front.player);
-    if (front.mode == GameMode::Demo) front.player.debug = true;  // FUN_00474b00: DAT_0063971c == 4 -> +0x530 = 1
-    world->setPlayerName(front.playerName);
-    world->setShip(&front.player.ship);
-    world->setRadioCityNames({front.cityNameBySel(1), front.cityNameBySel(2), front.cityNameBySel(3),
-                              front.cityNameBySel(4), front.cityNameBySel(5)});  // city +0x120 (radio channel names)
-    // chatchn.dat (FUN_0041c100): **assumption** A232 next to the agents directory, not in the game folder
-    if (!front.saveDir.empty() && shotPath.empty()) {
-      world->radioMut().setStore(front.saveDir.parent_path() / "chatchn.dat");
-      world->radioMut().setPersonStore(front.saveDir.parent_path() / "chatmpl.dat");  // FUN_0041bf70 (A232)
-    }
-    world->setHomeCity(front.cityNameBySel(front.homeCity), front.homeCity);  // +0x3C1 (names from the city files)
-    if (shotPath.empty()) world->setMixer(currentMixer);
-    if (havePose) world->setPose(pose[0], pose[1], pose[2], pose[3], pose[4]);
-    if (shotView == "external") world->setView(World::View::External);
-    else if (shotView == "forward") world->setView(World::View::Forward);
-    else if (shotView == "seraphim") world->setView(World::View::Seraphim);
-    else if (shotView == "port") world->setView(World::View::Port);
-    else if (shotView == "aft") world->setView(World::View::Aft);
-    else if (shotView == "starboard") world->setView(World::View::Starboard);
-    else if (shotView == "up") world->setView(World::View::Up);
-    else if (shotView == "down") world->setView(World::View::Down);
-    if (shotBeam) world->toggleBeam();
-    for (int k = 0; k < shotSonarView; ++k) world->cycleSonarView();
-    if (shotSchool) std::printf("school: %d members\n", world->debugFaceSchool());
-    if (shotBoxes) {
-      front.player.debug = true;
-      world->debugToggleBoxes();
-    }
-    // runs the world for the given time in whole 20 ms ticks (counted in integers: the same number on every machine)
-    const auto simulateMs = [&](long long durationMs) {
-      constexpr int kTickMs = weapon_rules::kTickMs;
-      for (long long elapsedMs = 0; elapsedMs < durationMs; elapsedMs += kTickMs) world->update(kTickMs / 1000.0f);
-    };
-    const auto secondsToMs = [](float seconds) { return std::llround(double(seconds) * 1000.0); };
-    if (shotDockDevice) {
-      simulateMs(2100);  // switching on needs 2000 ms (FUN_004bef40)
-      world->toggleDockingDevice();
-      simulateMs(3200);
-    }
-    if (shotCapsule >= 0) {
-      world->releaseCapsule();
-      simulateMs(secondsToMs(shotCapsule));
-    }
-    if (shotDebris >= 0) {  // headless: police boat debris 40 m ahead, n ms later
-      world->debugDebris("object\\maat\\police\\maat.ob", 4000);
-      simulateMs(std::llround(shotDebris));
-    }
-    if (shotOrbit >= 0) {  // headless: hold orbit key n (0..5 = keys 1..6) for 1 s (F4 camera)
-      world->setOrbitKey(shotOrbit, true);
-      simulateMs(1000);
-      world->setOrbitKey(shotOrbit, false);
-    }
-    if (!shotEffect.empty()) {
-      const size_t comma = shotEffect.find(',');
-      const float ms = comma == std::string::npos ? 0 : float(std::atof(shotEffect.c_str() + comma + 1));
-      const Vec3 p = world->subPos() + Vec3{std::sin(world->subYaw()) * 1500.0f, 0, std::cos(world->subYaw()) * 1500.0f};
-      world->spawnEffect(shotEffect.substr(0, comma), p);
-      simulateMs(std::llround(ms));
-    }
-    if (shotMode > 0) world->setCockpitMode(shotMode);
-    if (shotFire >= 0) {
-      world->update(0.05f);
-      world->fireKey();
-      simulateMs(secondsToMs(shotFire));
-    }
-    if (simSeconds > 0) {  // headless test drive: full throttle for simSeconds
-      world->subAction(SubAction::ThrottleUp, true);
-      const long long frames = std::llround(double(simSeconds) * 30.0);  // 30 frames per second
-      for (long long frame = 0; frame < frames; ++frame) world->update(1.0f / 30);
-      world->subAction(SubAction::ThrottleUp, false);
-    }
-    else if (front.homeCity >= 1 && !havePose) world->placeAtCity(front.homeCity == 1 ? 3 : front.homeCity == 2 ? 0
-                                                     : front.homeCity == 3 ? 1 : 2);
-  }
+  if (!world) createWorld();
   if (!shotGfx.empty()) {
     int g = 1, o = 1, v = 1, z = 5;
     std::sscanf(shotGfx.c_str(), "%d,%d,%d,%d", &g, &o, &v, &z);
@@ -336,47 +257,8 @@ void App::drawWorld() {
   }
   // FUN_005327d0 -> FUN_0043f510 every frame, in every view (also F11 and the remote camera)
   const bool origHud = world->ok();
-  if (origHud) {  // CABIN\ONSCREEN.GX$ (FUN_0043eb90 / FUN_0043f510), docs/gameplay/16_cockpit_hud_sonar.md
-    static std::vector<HudElement> hud = loadOnScreen(*vfs);
-    const std::time_t now = std::time(nullptr);
-    const std::tm* lt = std::localtime(&now);
-    world->fillOnScreen(hud, lt ? lt->tm_hour : 0, lt ? lt->tm_min : 0, lt ? lt->tm_sec : 0);
-    const bool blinkPhase = SDL_GetTicks() % 1000 < 500;  // FUN_0043be60: second colour for 500 ms each second
-    if (const Font* hf = hudUi.font(9)) {               // font 2 = FONTS\FNT_XX09.FNP (RESOURCE.RS$)
-      // FUN_0043f4d0: laid out in the 3D window; window y > 40 -> font 3 (FNT_XX08.FNP)
-      int vx, vy, vw, vh;
-      World::viewRect(world->graphics().screenSize, vx, vy, vw, vh);
-      const Font* f3 = hudUi.fontId(3);
-      const Font& use = vy > 40 && f3 ? *f3 : *hf;
-      for (const HudElement& e : layoutOnScreen(hud, use, *hf, vx, vy, vw, vh))
-        if (e.visible) drawHudElement(fb, hudUi, use, e, blinkPhase);
-    }
-  }
-  if (statsLine)  // FUN_00530810 after the HUD (FUN_005327d0): font 1, white, at (0, 1) of the screen buffer
-    if (const Font* sf = hudUi.fontId(1)) {
-      uint32_t sum = 0;
-      for (uint32_t t : frameTimes) sum += t;
-      sum = std::max<uint32_t>(1, sum);
-      char line[160];
-      if (simStart) simMs = int(SDL_GetTicks() - simStart);  // DAT_00643d18 = now - frame start (A173)
-      if (world->view() == World::View::Cockpit) {  // cockpit shown (DAT_00602dc8): only the rate, "%3i"
-        std::snprintf(line, sizeof line, "%3i", int(160000 / sum));
-      } else {
-        static const std::string fmt = [&] {  // "%3i %2id %2io %4ih %4id  (%5i, %5i)  v=%2i%s %s:%d%% %d"
-          std::string r;
-          char c;
-          for (uint32_t va = 0x5dbd9c; r.size() < 80 && vfs->readExe(va, &c, 1) && c; ++va) r += c;
-          return r;
-        }();
-        const Vec3 p = world->subPos();
-        // +0x218 / 100 height above ground, +0x214 / 100 depth (metres, DAT_0060f2dd = 0), x / z / 100, +0x154 * 36 /
-        // 1000 km/h, texts 50 / 51, 100 - hull damage (FUN_004bfa90), DAT_00643c80 (never set: 0)
-        std::snprintf(line, sizeof line, fmt.c_str(), int(160000 / sum), simMs, drawMs, world->heightAboveGround() / 100,
-                      world->depth() / 100, int(p.x) / 100, int(p.z) / 100, world->sub().speedInt() * 36 / 1000,
-                      front.catalog().text(50).c_str(), front.catalog().text(51).c_str(), world->lifePercent(), 0);
-      }
-      hudUi.drawText(fb, *sf, 0, 1, line, 0xFFFF);
-    }
+  if (origHud) drawOnScreenHud();
+  drawStatsLine();
   if (const Font* f = hudUi.font(13)) {
     const int hy = world->view() == World::View::Cockpit ? 22 : 6;
     if (!origHud) hudUi.drawText(fb, *f, 8, hy, world->error(), 0x07FF);  // the world did not load
@@ -540,6 +422,136 @@ void App::drawWorld() {
       }
     hudUi.drawText(fb, *f, 8, 462, ownTexts.get(world->view() == World::View::Seraphim ? "help.seraphim" : "help.drive"), 0x07FF);  // own key line (A301)
   }
+}
+
+// the world at the first sea frame, set up from the front end and the headless options
+void App::createWorld() {
+  world = std::make_unique<World>(*vfs);
+  if (shotNoCull) world->debugSetBackfaceCulling(false);
+  world->setSonarTextRenderer(sonarTextRenderer);
+  world->setCargo(&front.player.cargo);
+  world->setPlayer(&front.player);
+  if (front.mode == GameMode::Demo) front.player.debug = true;  // FUN_00474b00: DAT_0063971c == 4 -> +0x530 = 1
+  world->setPlayerName(front.playerName);
+  world->setShip(&front.player.ship);
+  world->setRadioCityNames({front.cityNameBySel(1), front.cityNameBySel(2), front.cityNameBySel(3),
+                            front.cityNameBySel(4), front.cityNameBySel(5)});  // city +0x120 (radio channel names)
+  // chatchn.dat (FUN_0041c100): **assumption** A232 next to the agents directory, not in the game folder
+  if (!front.saveDir.empty() && shotPath.empty()) {
+    world->radioMut().setStore(front.saveDir.parent_path() / "chatchn.dat");
+    world->radioMut().setPersonStore(front.saveDir.parent_path() / "chatmpl.dat");  // FUN_0041bf70 (A232)
+  }
+  world->setHomeCity(front.cityNameBySel(front.homeCity), front.homeCity);  // +0x3C1 (names from the city files)
+  if (shotPath.empty()) world->setMixer(currentMixer);
+  if (havePose) world->setPose(pose[0], pose[1], pose[2], pose[3], pose[4]);
+  if (shotView == "external") world->setView(World::View::External);
+  else if (shotView == "forward") world->setView(World::View::Forward);
+  else if (shotView == "seraphim") world->setView(World::View::Seraphim);
+  else if (shotView == "port") world->setView(World::View::Port);
+  else if (shotView == "aft") world->setView(World::View::Aft);
+  else if (shotView == "starboard") world->setView(World::View::Starboard);
+  else if (shotView == "up") world->setView(World::View::Up);
+  else if (shotView == "down") world->setView(World::View::Down);
+  if (shotBeam) world->toggleBeam();
+  for (int k = 0; k < shotSonarView; ++k) world->cycleSonarView();
+  if (shotSchool) std::printf("school: %d members\n", world->debugFaceSchool());
+  if (shotBoxes) {
+    front.player.debug = true;
+    world->debugToggleBoxes();
+  }
+  // runs the world for the given time in whole 20 ms ticks (counted in integers: the same number on every machine)
+  const auto simulateMs = [&](long long durationMs) {
+    for (long long elapsedMs = 0; elapsedMs < durationMs; elapsedMs += kTickMs) world->update(kTickMs / 1000.0f);
+  };
+  const auto secondsToMs = [](float seconds) { return std::llround(double(seconds) * 1000.0); };
+  if (shotDockDevice) {
+    simulateMs(2100);  // switching on needs 2000 ms (FUN_004bef40)
+    world->toggleDockingDevice();
+    simulateMs(3200);
+  }
+  if (shotCapsule >= 0) {
+    world->releaseCapsule();
+    simulateMs(secondsToMs(shotCapsule));
+  }
+  if (shotDebris >= 0) {  // headless: police boat debris 40 m ahead, n ms later
+    world->debugDebris("object\\maat\\police\\maat.ob", 4000);
+    simulateMs(std::llround(shotDebris));
+  }
+  if (shotOrbit >= 0) {  // headless: hold orbit key n (0..5 = keys 1..6) for 1 s (F4 camera)
+    world->setOrbitKey(shotOrbit, true);
+    simulateMs(1000);
+    world->setOrbitKey(shotOrbit, false);
+  }
+  if (!shotEffect.empty()) {
+    const size_t comma = shotEffect.find(',');
+    const float ms = comma == std::string::npos ? 0 : float(std::atof(shotEffect.c_str() + comma + 1));
+    const Vec3 effectPos =
+        world->subPos() + Vec3{std::sin(world->subYaw()) * 1500.0f, 0, std::cos(world->subYaw()) * 1500.0f};
+    world->spawnEffect(shotEffect.substr(0, comma), effectPos);
+    simulateMs(std::llround(ms));
+  }
+  if (shotMode > 0) world->setCockpitMode(shotMode);
+  if (shotFire >= 0) {
+    world->update(0.05f);
+    world->fireKey();
+    simulateMs(secondsToMs(shotFire));
+  }
+  if (simSeconds > 0) {  // headless test drive: full throttle for simSeconds
+    world->subAction(SubAction::ThrottleUp, true);
+    const long long frames = std::llround(double(simSeconds) * 30.0);  // 30 frames per second
+    for (long long frame = 0; frame < frames; ++frame) world->update(1.0f / 30);
+    world->subAction(SubAction::ThrottleUp, false);
+  }
+  else if (front.homeCity >= 1 && !havePose) world->placeAtCity(front.homeCity == 1 ? 3 : front.homeCity == 2 ? 0
+                                                   : front.homeCity == 3 ? 1 : 2);
+}
+
+// the original on-screen display CABIN\ONSCREEN.GX$ (FUN_0043eb90 / FUN_0043f510), docs/gameplay/16_cockpit_hud_sonar.md
+void App::drawOnScreenHud() {
+  static std::vector<HudElement> hud = loadOnScreen(*vfs);
+  const std::time_t now = std::time(nullptr);
+  const std::tm* lt = std::localtime(&now);
+  world->fillOnScreen(hud, lt ? lt->tm_hour : 0, lt ? lt->tm_min : 0, lt ? lt->tm_sec : 0);
+  const bool blinkPhase = SDL_GetTicks() % 1000 < 500;  // FUN_0043be60: second colour for 500 ms each second
+  if (const Font* hf = hudUi.font(9)) {               // font 2 = FONTS\FNT_XX09.FNP (RESOURCE.RS$)
+    // FUN_0043f4d0: laid out in the 3D window; window y > 40 -> font 3 (FNT_XX08.FNP)
+    int vx, vy, vw, vh;
+    World::viewRect(world->graphics().screenSize, vx, vy, vw, vh);
+    const Font* f3 = hudUi.fontId(3);
+    const Font& use = vy > 40 && f3 ? *f3 : *hf;
+    for (const HudElement& element : layoutOnScreen(hud, use, *hf, vx, vy, vw, vh))
+      if (element.visible) drawHudElement(fb, hudUi, use, element, blinkPhase);
+  }
+}
+
+// the statistics line (FUN_00530810) after the HUD (FUN_005327d0): font 1, white, at (0, 1) of the screen buffer
+void App::drawStatsLine() {
+  if (statsLine)  // FUN_00530810 after the HUD (FUN_005327d0): font 1, white, at (0, 1) of the screen buffer
+    if (const Font* sf = hudUi.fontId(1)) {
+      uint32_t sum = 0;
+      for (uint32_t frameMs : frameTimes) sum += frameMs;
+      sum = std::max<uint32_t>(1, sum);
+      char line[160];
+      if (simStart) simMs = int(SDL_GetTicks() - simStart);  // DAT_00643d18 = now - frame start (A173)
+      if (world->view() == World::View::Cockpit) {  // cockpit shown (DAT_00602dc8): only the rate, "%3i"
+        std::snprintf(line, sizeof line, "%3i", int(160000 / sum));
+      } else {
+        static const std::string fmt = [&] {  // "%3i %2id %2io %4ih %4id  (%5i, %5i)  v=%2i%s %s:%d%% %d"
+          std::string text;
+          char ch;
+          for (uint32_t va = 0x5dbd9c; text.size() < 80 && vfs->readExe(va, &ch, 1) && ch; ++va) text += ch;
+          return text;
+        }();
+        const Vec3 pos = world->subPos();
+        // +0x218 / 100 height above ground, +0x214 / 100 depth (metres, DAT_0060f2dd = 0), x / z / 100, +0x154 * 36 /
+        // 1000 km/h, texts 50 / 51, 100 - hull damage (FUN_004bfa90), DAT_00643c80 (never set: 0)
+        std::snprintf(line, sizeof line, fmt.c_str(), int(160000 / sum), simMs, drawMs,
+                      world->heightAboveGround() / 100, world->depth() / 100, int(pos.x) / 100, int(pos.z) / 100,
+                      world->sub().speedInt() * 36 / 1000, front.catalog().text(50).c_str(),
+                      front.catalog().text(51).c_str(), world->lifePercent(), 0);
+      }
+      hudUi.drawText(fb, *sf, 0, 1, line, 0xFFFF);
+    }
 }
 
 // A303 (own): password prompt or the reason of a refused login on NET_ENT.DLG

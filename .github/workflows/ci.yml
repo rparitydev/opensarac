@@ -146,7 +146,7 @@ jobs:
             libsqlite3-dev libssl-dev libprotobuf-dev protobuf-compiler \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
             libwayland-dev wayland-protocols libegl-dev libgl-dev libgles-dev libdrm-dev libgbm-dev \
-            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+            libasound2-dev libpulse-dev libdbus-1-dev libudev-dev clang-tidy clang-format
       - uses: actions/cache@v4
         with:
           path: build-asan/_deps/*-src
@@ -159,6 +159,18 @@ jobs:
           CXX: clang++
       - run: cmake --build build-asan --parallel
       - run: ctest --test-dir build-asan -L nodata --output-on-failure
+      # format and clang-tidy on the changed lines only (.clang-format, .clang-tidy, CONTRIBUTING.md "Style"); for now
+      # the findings are warnings (annotations) and do not fail the run
+      - name: Style of the changed lines (warnings)
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TOKEN: ${{ github.token }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraheader="AUTHORIZATION: basic $auth" fetch -q --depth=1 --no-tags origin "$BASE"
+          python3 -I tools/tidy_report.py --changed "$BASE" --build build-asan
 
   public-check:
     name: No original files

@@ -36,9 +36,9 @@ using namespace world_detail;
 // vtable +0x1C of the faceted objects = FUN_004b0fd0: the point into object coordinates (rows +0x98 / +0x8C / +0x80,
 // >> 10) and the model box FUN_004b1550 (+0x14..+0x24 min / max), then the box list +0xD0 (tag 0x88, A195). The building stands with its lowest point on the ground at its origin (type 4 vtable +0x28 FUN_004b04e0) -
 // the original levels no terrain, so a ground point on a slope may lie below the box as there.
-bool World::insideInstance(int idx, const Vec3& p) const {
-  if (idx < 0 || idx >= int(instances_.size()) || !instances_[size_t(idx)].model) return false;
-  const Instance& in = instances_[size_t(idx)];
+bool World::insideInstance(int instance, const Vec3& p) const {
+  if (instance < 0 || instance >= int(instances_.size()) || !instances_[size_t(instance)].model) return false;
+  const Instance& in = instances_[size_t(instance)];
   const ObModel& b = in.model->ob;
   const Vec3 l = in.toLocal(Vec3{p.x - in.pos.x, p.y - in.pos.y, p.z - in.pos.z});
   return l.x >= b.minX && l.x <= b.maxX && l.y >= b.minY && l.y <= b.maxY && l.z >= b.minZ && l.z <= b.maxZ &&
@@ -47,15 +47,15 @@ bool World::insideInstance(int idx, const Vec3& p) const {
 
 // FUN_00512d40: a segment against an object - FUN_004b1240: the segment clipped against the model box (FUN_004b15a0),
 // then against a box of the list +0xD0 when the model has one
-bool World::segmentHitsInstance(int idx, const Vec3& a, const Vec3& b) const {
-  if (idx < 0 || idx >= int(instances_.size()) || !instances_[size_t(idx)].model) return false;
-  const ObModel& m = instances_[size_t(idx)].model->ob;
+bool World::segmentHitsInstance(int instance, const Vec3& a, const Vec3& b) const {
+  if (instance < 0 || instance >= int(instances_.size()) || !instances_[size_t(instance)].model) return false;
+  const ObModel& m = instances_[size_t(instance)].model->ob;
   const float lo[3] = {float(m.minX), float(m.minY), float(m.minZ)}, hi[3] = {float(m.maxX), float(m.maxY), float(m.maxZ)};
-  if (!segmentHitsBox(idx, a, b, lo, hi)) return false;
+  if (!segmentHitsBox(instance, a, b, lo, hi)) return false;
   if (m.boxes.empty()) return true;
   for (const ObBox& x : m.boxes) {  // FUN_004b1240: then a box of the list +0xD0 (tag 0x88, A195)
     const float blo[3] = {float(x.minX), float(x.minY), float(x.minZ)}, bhi[3] = {float(x.maxX), float(x.maxY), float(x.maxZ)};
-    if (segmentHitsBox(idx, a, b, blo, bhi)) return true;
+    if (segmentHitsBox(instance, a, b, blo, bhi)) return true;
   }
   return false;
 }
@@ -64,15 +64,15 @@ bool World::segmentHitsInstance(int idx, const Vec3& a, const Vec3& b) const {
 // (FUN_004b1240), then the column under the building (FUN_005128f0, ECX = the main object): x / z -517..517 in object
 // coordinates, y from the lowest terrain height (vtable +0x6C) of the points (+-517, 0, +-517) - object y up to +0xC4
 // (lowest model y); FUN_004b15a0 clips the segment against it
-bool World::segmentHitsBuilding(int idx, const Vec3& a, const Vec3& b) const {
-  if (segmentHitsInstance(idx, a, b)) return true;
-  if (idx < 0 || idx >= int(instances_.size()) || !instances_[size_t(idx)].model) return false;
-  const Instance& in = instances_[size_t(idx)];
+bool World::segmentHitsBuilding(int instance, const Vec3& a, const Vec3& b) const {
+  if (segmentHitsInstance(instance, a, b)) return true;
+  if (instance < 0 || instance >= int(instances_.size()) || !instances_[size_t(instance)].model) return false;
+  const Instance& in = instances_[size_t(instance)];
   float g = 1e30f;
   for (const float x : {-517.0f, 517.0f})
     for (const float z : {-517.0f, 517.0f}) g = std::min(g, groundHeight(x, z));  // absolute points (asm 0x5128f0)
   const float lo[3] = {-517.0f, g - in.pos.y, -517.0f}, hi[3] = {517.0f, float(in.model->ob.minY), 517.0f};
-  return segmentHitsBox(idx, a, b, lo, hi);
+  return segmentHitsBox(instance, a, b, lo, hi);
 }
 
 // The terrain walk FUN_00544ca0 -> FUN_00544f80 (A140): its first pass (DAT_0064ea8c = 0) prepares the objects of the
@@ -266,8 +266,8 @@ void World::refineryPillars(std::vector<RefineryPillars>& out) const {
   }
 }
 
-bool World::segmentHitsBox(int idx, const Vec3& a, const Vec3& b, const float lo[3], const float hi[3]) const {
-  const Instance& in = instances_[size_t(idx)];
+bool World::segmentHitsBox(int instance, const Vec3& a, const Vec3& b, const float lo[3], const float hi[3]) const {
+  const Instance& in = instances_[size_t(instance)];
   auto local = [&](const Vec3& p) { return in.toLocal(Vec3{p.x - in.pos.x, p.y - in.pos.y, p.z - in.pos.z}); };
   const Vec3 la = local(a), lb = local(b);
   const float p0[3] = {la.x, la.y, la.z}, d[3] = {lb.x - la.x, lb.y - la.y, lb.z - la.z};
@@ -418,7 +418,7 @@ void World::animalCollision() {
   }
   // A283: online the server referees the collision and deals the damage (a hit from station 0, type 0xC);
   // the end goes to it marked as the collision
-  if (!netRefineries_) damageShip(ty.damagePts, face, 0xC);
+  if (!netRefineries_) damageShip(ty.damagePts, face, DamageKind::Animal);
   animalEndCollision_ = true;
   endAttack(an, uint32_t(clockMs_));  // vtable +0x4C(now, 1) = FUN_00404810
   animalEndCollision_ = false;

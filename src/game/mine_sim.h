@@ -7,6 +7,7 @@
 
 #include "game/sub.h"
 #include "game/blast_rules.h"
+#include "game/tick.h"
 #include "render/raster.h"
 
 namespace sarac {
@@ -29,7 +30,10 @@ struct MineSim {
 // lying mines and armed depth charges react to ships (FUN_005494d0 / FUN_00522a90)
 inline bool mineArmed(const MineSim& m) { return m.fixed || (m.kind == 2 && m.timer <= 0); }
 // damage type (EDX): lying mine 4, moving ones their object number +0x214 (combat 127, floating 0x84, depth charge 0x80)
-inline int mineDamageType(const MineSim& m) { return m.fixed ? 4 : m.kind == 0 ? 127 : m.kind == 1 ? 0x84 : 0x80; }
+inline DamageKind mineDamageType(const MineSim& m) {
+  if (m.fixed) return DamageKind::LyingMine;
+  return m.kind == 0 ? DamageKind::CombatMine : m.kind == 1 ? DamageKind::FloatingMine : DamageKind::DepthCharge;
+}
 // the reach before the box test (the ship's vtable +0x84 = 2000): a lying mine |d| <= ship radius +0x18 + 2000
 // (FUN_005494d0), an armed depth charge |d| < its own radius +0x18 + 2000 (FUN_00522a90)
 inline int lyingMineReach(int shipRadius) { return shipRadius + 2000; }
@@ -65,11 +69,11 @@ inline int mineShipGap(const int box[6], const Vec3& pos, float yaw, float pitch
 // moved (settled).
 template <class Ground> bool mineMoveTick(MineSim& m, Ground ground) {
   if (m.fixed) return false;
-  m.timer -= 20;
+  m.timer -= kTickMs;
   if (m.manual && m.kind != 2) m.timer = 10000;  // FUN_005223e0: manual detonation keeps the timer at 10000
   if (!m.settled) {
     if (m.hspeed > 0) m.hspeed = std::max(0, m.hspeed - 10);
-    m.pos = m.pos + m.dir * float(m.hspeed * 20 / 1000);  // FUN_004b07d0
+    m.pos = m.pos + m.dir * float(perTick(m.hspeed));  // FUN_004b07d0
     const float g = ground(m.pos.x, m.pos.z);
     if (m.kind == 1) {  // FUN_005226e0: floats to ~10 m above the ground
       const int h = int(m.pos.y - g);
@@ -79,7 +83,7 @@ template <class Ground> bool mineMoveTick(MineSim& m, Ground ground) {
     } else if (m.vspeed > -500) {
       m.vspeed -= 5;  // sinks (FUN_005223e0)
     }
-    m.pos.y += float(m.vspeed * 20 / 1000);
+    m.pos.y += float(perTick(m.vspeed));
     if (m.pos.y <= g) {  // on the ground (+0x23C = 1)
       m.pos.y = g + 1;
       m.settled = true;

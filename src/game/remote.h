@@ -11,6 +11,7 @@
 #include <optional>
 #include <vector>
 
+#include "game/weapon_type.h"
 #include "render/raster.h"
 
 namespace sarac {
@@ -19,9 +20,8 @@ namespace sarac {
 // entries (Weapon_NetStepInfo FUN_00521820 -> Net_StatusAddWeapon FUN_004ab140); the receivers keep copies that only
 // show the weapon (Net_PlayerObjectUpdate caller FUN_004a28a0 -> FUN_00534fa0). docs/protocol.md
 struct WeaponStep {
-  // vtable +0x60 type number: 1 torpedo, 2 heavy torpedo, 3 harpoon, 0x13 second torpedo kind, 0x0E net package,
-  // 0x0F net (FUN_00533be0 / FUN_00534fa0)
-  uint8_t type = 0;
+  // the type number of the weapon object (vtable +0x60, FUN_00533be0 / FUN_00534fa0)
+  WeaponType type = WeaponType::None;
   uint8_t id = 0;   // +0x146: running number 1..63 of the owner (FUN_004a21d0)
   Vec3 pos, dir;    // cm, unit direction (+0x80)
   int speed = 0, maxSpeed = 0;  // cm/s (+0x154 / +0x158)
@@ -33,7 +33,8 @@ constexpr size_t kMaxWeaponSteps = 12;  // "Too many weapons in stepInfo packet"
 // the copies explode there
 struct WeaponGone {
   uint16_t station = 0;
-  uint8_t type = 0, id = 0;
+  WeaponType type = WeaponType::None;
+  uint8_t id = 0;
   Vec3 pos;
 };
 

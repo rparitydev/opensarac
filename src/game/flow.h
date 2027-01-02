@@ -705,8 +705,20 @@ class FrontEnd {
  private:
   Player beforePlayer_;  // the player before a dock / shipyard click (online purchases)
   void enter(State s);
+  // the larger screens of enter()
+  void openRadioDialog();
+  void openDepartmentDialog();
+  void openRefineryDialog();
+  void openNavigationDialog();
+  void openOptionsDialog();
   bool openDialog(const char* name);
   void onButton(int id);
+  // the larger screens of onButton()
+  void radioButton(int id);
+  void cityButton(int id);
+  void optionsButton(int id);
+  void navigationButton(int id);
+  void refineryButton(int id);
   void showPage(int firstId, int count);
 
   const Vfs& vfs_;

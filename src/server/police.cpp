@@ -13,72 +13,72 @@
 namespace sarac::server {
 
 bool PoliceRules::load(const std::string& dir, std::string* err) {
-  const std::filesystem::path p = std::filesystem::path(dir) / "police.cfg";
-  std::ifstream in(p);
+  const std::filesystem::path path = std::filesystem::path(dir) / "police.cfg";
+  std::ifstream in(path);
   if (!in) {
-    if (err) *err = "police rules missing: " + p.string();
+    if (err) *err = "police rules missing: " + path.string();
     return false;
   }
-  PoliceRules r;
+  PoliceRules rules;
   std::string line;
   while (std::getline(in, line)) {
-    if (const size_t c = line.find(';'); c != std::string::npos) line.resize(c);
+    if (const size_t comment = line.find(';'); comment != std::string::npos) line.resize(comment);
     std::istringstream ss(line);
     std::string key;
-    int v = 0;
-    if (!(ss >> key >> v)) continue;
-    if (key == "MaxMaatDamage") r.maxDamage = v;
-    else if (key == "MaxHitDamage") r.maxHitDamage = v;
-    else if (key == "MaxMineDamage") r.maxMineDamage = v;
-    else if (key == "ImmuneMs") r.immuneMs = v;
-    else if (key == "HitAfterShotSeconds") r.hitAfterShotSeconds = v;
-    else if (key == "HitsPerShot") r.hitsPerShot = v;
-    else if (key == "Reach") r.reach = v;
-    else if (key == "BlastSeconds") r.blastSeconds = v;
-    else if (key == "BlastReach") r.blastReach = v;
+    int value = 0;
+    if (!(ss >> key >> value)) continue;
+    if (key == "MaxMaatDamage") rules.maxDamage = value;
+    else if (key == "MaxHitDamage") rules.maxHitDamage = value;
+    else if (key == "MaxMineDamage") rules.maxMineDamage = value;
+    else if (key == "ImmuneMs") rules.immuneMs = value;
+    else if (key == "HitAfterShotSeconds") rules.hitAfterShotSeconds = value;
+    else if (key == "HitsPerShot") rules.hitsPerShot = value;
+    else if (key == "Reach") rules.reach = value;
+    else if (key == "BlastSeconds") rules.blastSeconds = value;
+    else if (key == "BlastReach") rules.blastReach = value;
   }
-  if (r.maxDamage <= 0 || r.maxHitDamage <= 0 || r.maxHitDamage > 255 || r.maxMineDamage <= 0 ||
-      r.maxMineDamage > 255 || r.immuneMs < 0 || r.hitAfterShotSeconds <= 0 || r.hitsPerShot <= 0 || r.reach <= 0 ||
-      r.blastSeconds <= 0 || r.blastReach <= 0) {
-    if (err) *err = "police rules incomplete: " + p.string();
+  if (rules.maxDamage <= 0 || rules.maxHitDamage <= 0 || rules.maxHitDamage > 255 || rules.maxMineDamage <= 0 ||
+      rules.maxMineDamage > 255 || rules.immuneMs < 0 || rules.hitAfterShotSeconds <= 0 || rules.hitsPerShot <= 0 ||
+      rules.reach <= 0 || rules.blastSeconds <= 0 || rules.blastReach <= 0) {
+    if (err) *err = "police rules incomplete: " + path.string();
     return false;
   }
-  *this = r;
+  *this = rules;
   return true;
 }
 
 bool PoliceBoard::addDamage(int city, int boat, int damage, int maxDamage, int immuneMs, int64_t nowMs) {
-  PoliceRecord& b = at(city, boat);
-  if (b.state == 4 && nowMs - b.destroyedMs < immuneMs) return false;
+  PoliceRecord& record = at(city, boat);
+  if (record.state == 4 && nowMs - record.destroyedMs < immuneMs) return false;
   ++changes_;
-  b.damage += damage;
-  if (b.damage < maxDamage) return false;
-  b.damage = 0;
-  b.state = 4;
-  b.time = nowMs;
-  b.destroyedMs = nowMs;
-  b.target = 0;
-  b.mines.clear();
+  record.damage += damage;
+  if (record.damage < maxDamage) return false;
+  record.damage = 0;
+  record.state = 4;
+  record.time = nowMs;
+  record.destroyedMs = nowMs;
+  record.target = 0;
+  record.mines.clear();
   return true;
 }
 
 int PoliceBoard::freeTarget(uint16_t station, int64_t nowMs) {
-  int n = 0;
+  int count = 0;
   for (auto& city : boats_)
-    for (PoliceRecord& b : city)
-      if (station && b.target == station) {
-        b.target = 0;
-        b.state = 3;
-        b.time = nowMs;
-        ++n;
+    for (PoliceRecord& boat : city)
+      if (station && boat.target == station) {
+        boat.target = 0;
+        boat.state = 3;
+        boat.time = nowMs;
+        ++count;
       }
-  if (n) ++changes_;
-  return n;
+  if (count) ++changes_;
+  return count;
 }
 
-bool loadPolice(db::Connection& c, PoliceBoard& board) {
+bool loadPolice(db::Connection& conn, PoliceBoard& board) {
   bool any = false;
-  auto st = c.prepare("SELECT City, Boat, Damage FROM PoliceBoats");
+  auto st = conn.prepare("SELECT City, Boat, Damage FROM PoliceBoats");
   while (st->step()) {
     const int city = static_cast<int>(st->integer(0)), boat = static_cast<int>(st->integer(1));
     if (city < 1 || city > 4 || boat < 0 || boat > 7) continue;
@@ -88,10 +88,10 @@ bool loadPolice(db::Connection& c, PoliceBoard& board) {
   return any;
 }
 
-void savePolice(db::Connection& c, const PoliceBoard& board) {
-  db::Transaction t(c);
-  c.exec("DELETE FROM PoliceBoats");
-  auto ins = c.prepare("INSERT INTO PoliceBoats (City, Boat, Damage) VALUES (?, ?, ?)");
+void savePolice(db::Connection& conn, const PoliceBoard& board) {
+  db::Transaction transaction(conn);
+  conn.exec("DELETE FROM PoliceBoats");
+  auto ins = conn.prepare("INSERT INTO PoliceBoats (City, Boat, Damage) VALUES (?, ?, ?)");
   for (int city = 1; city <= 4; ++city)
     for (int boat = 0; boat < 8; ++boat) {
       ins->bind(1, int64_t{city});
@@ -100,25 +100,25 @@ void savePolice(db::Connection& c, const PoliceBoard& board) {
       ins->step();
       ins->reset();
     }
-  t.commit();
+  transaction.commit();
 }
 
 bool escortBound(const int32_t from[3], int64_t dtMs, int32_t to[3], const EscortTolerance& tol) {
   const double dt = double(std::max<int64_t>(dtMs, 0)) / 1000.0;
-  const double h = double(kPoliceChaseFast) * dt * (100 + tol.percent) / 100.0 + tol.slackCm;
-  const double v = double(kPoliceClimb) * dt * (100 + tol.percent) / 100.0 + tol.slackCm + tol.liftCm;
+  const double maxHorizontalCm = double(kPoliceChaseFast) * dt * (100 + tol.percent) / 100.0 + tol.slackCm;
+  const double maxVerticalCm = double(kPoliceClimb) * dt * (100 + tol.percent) / 100.0 + tol.slackCm + tol.liftCm;
   const double dx = double(wrapDelta(from[0], to[0])), dz = double(wrapDelta(from[2], to[2]));
   const double dy = double(to[1]) - from[1];
   const double hd = std::sqrt(dx * dx + dz * dz);
   bool fixed = false;
-  if (hd > h) {
-    const double f = h / hd;
-    to[0] = net::wrapWorld(float(from[0] + dx * f));
-    to[2] = net::wrapWorld(float(from[2] + dz * f));
+  if (hd > maxHorizontalCm) {
+    const double scale = maxHorizontalCm / hd;
+    to[0] = net::wrapWorld(float(from[0] + dx * scale));
+    to[2] = net::wrapWorld(float(from[2] + dz * scale));
     fixed = true;
   }
-  if (std::abs(dy) > v) {
-    to[1] = int32_t(from[1] + (dy > 0 ? v : -v));
+  if (std::abs(dy) > maxVerticalCm) {
+    to[1] = int32_t(from[1] + (dy > 0 ? maxVerticalCm : -maxVerticalCm));
     fixed = true;
   }
   return fixed;

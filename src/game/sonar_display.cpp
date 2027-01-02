@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include "core/math_constants.h"
 
 namespace sarac {
 
@@ -56,7 +57,7 @@ void SonarDisplay::draw(uint16_t* fb, double clockMs, const std::function<void()
       // FUN_0047b1f0(-k, k) = rand() % (2k + 1) - k with MSVC rand (global state seeded from the system timer
       // FUN_0047b230 and reseeded elsewhere - not reproducible in the original either; own state here)
       const int a = int((uint32_t(clockMs) * 3u + uint32_t(32 * y)) & 0x3ffu);
-      const int sn = int(std::lround(1024.0 * std::sin(double(a) * 2.0 * 3.14159265358979323846 / 1024.0)));
+      const int sn = int(std::lround(1024.0 * std::sin(double(a) * 2.0 * kPi / 1024.0)));
       rng = rng * 0x343fdu + 0x269ec3u;
       const int rnd = int((rng >> 16) & 0x7fffu);
       off = sn * noise / 4096 + rnd % (2 * k + 1) - k;

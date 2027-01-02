@@ -18,7 +18,7 @@ namespace sarac::net {
 
 class Seal {
  public:
-  explicit Seal(const auth::SessionKeys& k) : k_(k) {}
+  explicit Seal(const auth::SessionKeys& keys) : k_(keys) {}
   std::vector<uint8_t> wrap(const void* data, size_t size);
   // the inner message; nullopt: no sealed frame, wrong tag, a sequence already taken or older than the window
   std::optional<std::vector<uint8_t>> unwrap(const std::vector<uint8_t>& frame);
@@ -37,22 +37,22 @@ class SealedTransport final : public Transport {
   uint16_t listenPort() const override { return t_.listenPort(); }
   ConnId connect(const std::string& address, std::string* err = nullptr) override { return t_.connect(address, err); }
   using Transport::send;
-  bool send(ConnId c, const void* data, size_t size, Delivery d) override;
-  void close(ConnId c, const std::string& reason = {}) override {
-    seals_.erase(c);
-    t_.close(c, reason);
+  bool send(ConnId conn, const void* data, size_t size, Delivery delivery) override;
+  void close(ConnId conn, const std::string& reason = {}) override {
+    seals_.erase(conn);
+    t_.close(conn, reason);
   }
   void poll(std::vector<Event>& out) override { t_.poll(out); }
-  ConnStats stats(ConnId c) const override { return t_.stats(c); }
+  ConnStats stats(ConnId conn) const override { return t_.stats(conn); }
 
   // from now on c sends sealed and takes only sealed messages, and plain ones of the types in raw (the client: a Reject
   // of a server that refuses the login before it could seal; a new challenge after an unknown device key)
-  void seal(ConnId c, const auth::SessionKeys& k, std::vector<MsgType> raw = {});
-  void unseal(ConnId c) { seals_.erase(c); }
-  bool sealed(ConnId c) const { return seals_.count(c) != 0; }
+  void seal(ConnId conn, const auth::SessionKeys& keys, std::vector<MsgType> raw = {});
+  void unseal(ConnId conn) { seals_.erase(conn); }
+  bool sealed(ConnId conn) const { return seals_.count(conn) != 0; }
   // A received message as it is handled: false = drop it (counted). Unsealed connections take plain messages only;
   // a disconnect forgets the keys.
-  bool open(Event& e);
+  bool open(Event& event);
   int refused() const { return refused_; }
 
  private:

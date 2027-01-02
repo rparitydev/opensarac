@@ -1,4 +1,5 @@
 // World (game/world.h), the net, mines and animals.
+#include "game/tick.h"
 #include "game/world.h"
 #include "game/world_internal.h"
 #include "game/blast_rules.h"
@@ -50,11 +51,17 @@ void World::updateNet() {
   if (!net_) return;
   Net& n = *net_;
   // Projectile_Dtor FUN_00523190: the package (0x0E) and the net (0x0F) end with 0x0F as well
-  const auto gone = [&](uint8_t type) { if (n.netId) weaponsGone_.push_back({0, type, n.netId, n.pos}); };
-  if (destroyed()) { gone(n.phase < 0 ? 0x0E : 0x0F); net_.reset(); return; }  // Player+0x190
+  const auto gone = [&](WeaponType type) {
+    if (n.netId) weaponsGone_.push_back({0, type, n.netId, n.pos});
+  };
+  if (destroyed()) {  // Player+0x190
+    gone(n.phase < 0 ? WeaponType::NetPackage : WeaponType::Net);
+    net_.reset();
+    return;
+  }
   if (n.phase == -1) {  // FUN_00523630: +40 per tick up to 2000, attached to the sub
     if (n.dist >= n.range) {  // -> net object (FUN_00523b00): max speed 1000, speed 0
-      gone(0x0E);
+      gone(WeaponType::NetPackage);
       n.phase = 0;
       n.t = 0;
       n.speed = 0;
@@ -65,7 +72,7 @@ void World::updateNet() {
         for (int k = 0; k < 8; ++k) netMoves_->set(netModel_->ob, k + 1, -kNetFold[k], 0, 0, uint32_t(clockMs_));
     } else {
       if (n.speed < n.maxSpeed) n.speed += 40;
-      n.dist += n.speed * 20 / 1000;
+      n.dist += perTick(n.speed);
     }
   } else if (n.phase == 0) {  // unfold after 500 ms
     if (n.t == 500) {  // FUN_00523c00 state 0: unfold, ring k in kNetOpen[k] ms
@@ -73,24 +80,27 @@ void World::updateNet() {
       n.t = 0;
       if (netMoves_)
         for (int k = 0; k < 8; ++k) netMoves_->set(netModel_->ob, k + 1, 0, 0, kNetOpen[k], uint32_t(clockMs_));
-    }
-    else n.t += 20;
+    } else n.t += kTickMs;
   } else if (n.phase == 1) {  // open for 4 s
-    n.t += 20;
+    n.t += kTickMs;
     if (n.t > 4000) n.phase = 2;
   } else if (n.phase == 2) {  // reel in
     if (n.speed < n.maxSpeed) n.speed += 40;
-    n.dist -= n.speed * 20 / 1000;
+    n.dist -= perTick(n.speed);
     if (n.dist < 301) { n.dist = 300; n.t = 0; n.phase = 3; }
   } else if (n.phase == 3) {  // fold up (parts 8..1 every 500 ms)
-    if (n.t == 3500) { gone(0x0F); net_.reset(); return; }
+    if (n.t == 3500) {
+      gone(WeaponType::Net);
+      net_.reset();
+      return;
+    }
     // state 3: ring 8 at once, then every 500 ms the next one inwards; rings 2 and 1 together at 3000
     if (netMoves_ && n.t % 500 == 0 && n.t <= 3000) {
       const int k = 7 - n.t / 500;  // 0 -> ring 8 (index 7) .. 3000 -> ring 2 (index 1)
       netMoves_->set(netModel_->ob, k + 1, -kNetFold[k], 0, kNetOpen[k], uint32_t(clockMs_));
       if (k == 1) netMoves_->set(netModel_->ob, 1, -kNetFold[0], 0, kNetOpen[0], uint32_t(clockMs_));
     }
-    n.t += 20;
+    n.t += kTickMs;
   }
   n.pos = frontPoint() + n.dir * float(n.dist);
   if (n.phase < 0) {
@@ -128,27 +138,6 @@ int World::netRadius(int phase, int t) {
   return D / 4 - (t - 3000) * D / 4 / 500;
 }
 
-int World::debugNetCopyRadius(uint16_t station) const {
-  Vec3 p, d;
-  int r = 0;
-  return station != 0 && netFrame(station, p, d, r) ? r : -1;
-}
-
-bool World::debugTowFollow(Vec3& pos, float& yaw, float& pitch, float& roll, int a[3], const Vec3& tpos, float tyaw,
-                           float tpitch, float troll, int ms, int steps) {
-  TowFollow f = towFollowOfRows(pos, yaw, pitch, roll);
-  bool hooked = false;
-  for (int i = 0; i < steps; ++i) hooked = towFollowStep(f, tpos, tyaw, tpitch, troll, ms) || hooked;
-  pos = f.pos;
-  yaw = f.yaw;
-  pitch = f.pitch;
-  roll = f.roll;
-  a[0] = f.a1;
-  a[1] = f.a2;
-  a[2] = f.a3;
-  return hooked;
-}
-
 bool World::netFrame(uint16_t station, Vec3& pos, Vec3& dir, int& radius) const {
   if (station == 0) {
     if (!net_ || net_->phase < 0) return false;
@@ -158,7 +147,7 @@ bool World::netFrame(uint16_t station, Vec3& pos, Vec3& dir, int& radius) const 
     return true;
   }
   for (const WeaponCopy& c : weaponCopies_.list)  // the station's net (0x0F, proxy class 0x4E2B)
-    if (c.station == station && c.type == 0x0F) {
+    if (c.station == station && c.type == WeaponType::Net) {
       pos = c.pos;
       dir = c.dir;
       radius = netRadius(c.netPhase, c.netT);  // FUN_0052ad30 of the copy (its own phase, FUN_0052a550)
@@ -237,7 +226,8 @@ void World::netSchools() {
       ns.local = membersInNet(ap.index, 0);  // FUN_00405360 -> FUN_004056a0: polar in the net plane
       netted_.push_back(ns);
       an.state = 7;
-      if (netRefineries_) animalNet_.push_back({9, ap.index, 0, 0, ap.pos, {}, {}, false});  // 0x2C FUN_004ac890
+      if (netRefineries_)  // 0x2C FUN_004ac890
+        animalNet_.push_back({AnimalNetKind::Net, ap.index, 0, 0, ap.pos, {}, {}, false});
       if (player_ && !netRefineries_) awardPoints(player_->points, prizes_, kPtFishInNet, an.count);
     }
     return;
@@ -253,7 +243,7 @@ void World::netSchools() {
     if (netRefineries_) {  // 0x13 FUN_004ac1d0 with the place (no carcass: the members were in the net)
       Vec3 p;
       animalPos(it->animal, p);
-      animalNet_.push_back({5, it->animal, 0, 0, p, {0, 0, 1}, {0, 1, 0}, true});
+      animalNet_.push_back({AnimalNetKind::Killed, it->animal, 0, 0, p, {0, 0, 1}, {0, 1, 0}, true});
     }
     if (!destroyed() && !inCapsule() && player_)
       if (const CatalogItem* item = catalog_.find(ty.trupIndex)) {
@@ -277,10 +267,10 @@ void World::explodeMine(size_t i) {
   // FUN_00533420 / FUN_00542d20: object radii +0x88 (SARAC 4000) full, +0x8C (8000) a third
   // damage type (EDX): lying mine FUN_005494d0 4; moving ones FUN_00533420 with their object number +0x214 (combat
   // mine 127 FUN_005223e0, floating mine 0x84 FUN_005226e0, depth charge 0x80 FUN_00522a90)
-  const int type = mineDamageType(m);
+  const DamageKind kind = mineDamageType(m);
   const Vec3 d = sub_.pos - m.pos;
   const int dmg = mineBlast(m.damage, std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z));
-  if (dmg > 0 && ship_ && !destroyed()) damageShip(dmg, 0, type);
+  if (dmg > 0 && ship_ && !destroyed()) damageShip(dmg, 0, kind);
   // transport ships: radii FUN_00552f40 = 4000 / FUN_00552f50 = 8000 (third); moving mines FUN_00533420: all callers pass
   // param_4 = 1, so the phase filter vtable +0x74 (FUN_005528c0: not phases 0..3) is skipped; lying mines
   // FUN_005494d0 apply it
@@ -368,35 +358,35 @@ bool World::animalPos(int i, Vec3& p) const {
 
 namespace {
 using AI3 = std::array<int, 3>;
-int div1024a(int v) { return (v + ((v >> 31) & 0x3FF)) >> 10; }
-void norm3a(int v[3]) {  // FUN_00553290(10)
-  const int l = fx::length3(v[0], v[1], v[2]);
-  if (l != 0) for (int k = 0; k < 3; ++k) v[k] = fx::shiftDiv(v[k], 10, l);
-}
-bool crossA(const int a[3], const int b[3], int out[3]) {  // FUN_00553370: n(a x b) (false = zero, out (1024, 0, 0))
-  const int c[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - b[0] * a[1]};
-  const int l = fx::length3(c[0], c[1], c[2]);
-  if (l == 0) { out[0] = 0x400; out[1] = 0; out[2] = 0; return false; }
-  for (int k = 0; k < 3; ++k) out[k] = fx::shiftDiv(c[k], 10, l);
-  return true;
-}
 bool eq3(const int a[3], const int b[3]) { return a[0] == b[0] && a[1] == b[1] && a[2] == b[2]; }
-// FUN_00403420 (ECX animal; target T, time t, start t0, start direction S): turn +0x32 from S towards T with 100 / 1024
-// turns per second; acos1024 of the clamped (T . S) >> 10 = whole angle; perpendicular p2 = n(n(S x T) x S) ((dir.z,
-// 0, -dir.x) when +0x32 == -T); dir = sin(a) p2 + cos(a) S, FUN_00553290(10)
-void turnTowards(int dir[3], const int T[3], uint32_t t, uint32_t t0, const int S[3]) {
-  if (eq3(dir, T)) return;
-  int c = div1024a(T[0] * S[0] + T[1] * S[1] + T[2] * S[2]);
-  if (std::abs(c) > 0x400) c = c >= 0 ? 0x400 : -0x400;
-  const uint32_t a = (t * 100u - t0 * 100u) / 1000u;
-  if (uint32_t(fx::acos1024(c)) <= a) { dir[0] = T[0]; dir[1] = T[1]; dir[2] = T[2]; return; }
-  int nT[3] = {-T[0], -T[1], -T[2]}, p1[3] = {0, 0, 0}, p2[3];
-  if (eq3(dir, nT)) { p1[0] = dir[2]; p1[1] = 0; p1[2] = -dir[0]; }
-  else crossA(S, T, p1);
-  if ((p1[0] == 0 && p1[1] == 0 && p1[2] == 0) || !crossA(p1, S, p2)) { dir[0] = T[0]; dir[1] = T[1]; dir[2] = T[2]; return; }
-  const int ai = int(a & 0x3FF), sn = fx::sin1024(ai), cs = fx::cos1024(ai);
-  for (int k = 0; k < 3; ++k) dir[k] = sn * p2[k] + cs * S[k];
-  norm3a(dir);
+// Turn `dir` (+0x32) from `start` towards `target` at 100 / 1024 turns per second since `startMs`: the whole angle is
+// acos1024 of the clamped (target . start) >> 10; perpendicular = n(n(start x target) x start) (axis (dir.z, 0, -dir.x)
+// when dir == -target); dir = sin(turn) perpendicular + cos(turn) start, normalised (FUN_00403420 with ECX = animal,
+// FUN_00553290(10))
+void turnTowards(int dir[3], const int target[3], uint32_t nowMs, uint32_t startMs, const int start[3]) {
+  if (eq3(dir, target)) return;
+  int cosineToTarget = fx::div1024(target[0] * start[0] + target[1] * start[1] + target[2] * start[2]);
+  if (std::abs(cosineToTarget) > 0x400) cosineToTarget = cosineToTarget >= 0 ? 0x400 : -0x400;
+  const uint32_t turnedUnits = (nowMs * 100u - startMs * 100u) / 1000u;
+  if (uint32_t(fx::acos1024(cosineToTarget)) <= turnedUnits) {
+    for (int k = 0; k < 3; ++k) dir[k] = target[k];
+    return;
+  }
+  int awayFromTarget[3] = {-target[0], -target[1], -target[2]}, axis[3] = {0, 0, 0}, perpendicular[3];
+  if (eq3(dir, awayFromTarget)) {
+    axis[0] = dir[2];
+    axis[1] = 0;
+    axis[2] = -dir[0];
+  } else {
+    fx::cross1024(start, target, axis);
+  }
+  if ((axis[0] == 0 && axis[1] == 0 && axis[2] == 0) || !fx::cross1024(axis, start, perpendicular)) {
+    for (int k = 0; k < 3; ++k) dir[k] = target[k];
+    return;
+  }
+  const int turnAngle = int(turnedUnits & 0x3FF), sinTurn = fx::sin1024(turnAngle), cosTurn = fx::cos1024(turnAngle);
+  for (int k = 0; k < 3; ++k) dir[k] = sinTurn * perpendicular[k] + cosTurn * start[k];
+  fx::norm1024(dir);
 }
 }  // namespace
 
@@ -435,14 +425,16 @@ void World::endAttack(Animal& an, uint32_t t) {
   // vtable +0x4C = FUN_00404810: +0x96 = t, +0x7E = return point - position; zero -> 3 (turn to the path direction,
   // +0x8A = direction); else FUN_00553290(10), +0x72 = position, +0x8A = direction, state 5. Online the end of an
   // attack on the own player goes to the server (0x14 FUN_004ac1a0, +0xA6 == 0; the receivers call it with 0)
-  if (netRefineries_ && an.target == 0 && an.state == 1 && !animalEndQuiet_)  // value = 1: the collision
-    animalNet_.push_back({3, int(&an - animals_.animals().data()), animalEndCollision_ ? 1 : 0, 0, {}, {}, {}, false});
+  if (netRefineries_ && an.target == 0 && an.state == 1 && !animalEndQuiet_) {  // value = 1: the collision
+    const int animal = int(&an - animals_.animals().data());
+    animalNet_.push_back({AnimalNetKind::AttackEnded, animal, animalEndCollision_ ? 1 : 0, 0, {}, {}, {}, false});
+  }
   an.target = 0;
   an.t96 = t;
   for (int k = 0; k < 3; ++k) an.back[k] = an.ret[k] - an.pos[k];
   for (int k = 0; k < 3; ++k) an.turnFrom[k] = an.dir[k];
   if (an.back[0] == 0 && an.back[1] == 0 && an.back[2] == 0) { an.state = 3; return; }
-  norm3a(an.back);
+  fx::norm1024(an.back);
   for (int k = 0; k < 3; ++k) an.from[k] = an.pos[k];
   an.state = 5;
 }
@@ -459,7 +451,7 @@ void World::updateAnimals() {
   const bool online = netRefineries_;
   if (online)  // FUN_004b9230: the player's square changed -> 0x37 with its first animal (FUN_00483290)
     if (const int first = animalGrid_.askFor(sub_.pos.x, sub_.pos.z); first >= 0)
-      animalNet_.push_back({8, first, 0, 0, {}, {}, {}, false});
+      animalNet_.push_back({AnimalNetKind::SquareAsk, first, 0, 0, {}, {}, {}, false});
   for (int ddx = -1; ddx <= 1; ++ddx)
     for (int ddz = -1; ddz <= 1; ++ddz) {
       const int x = sx + ddx, z = sz + ddz;
@@ -498,7 +490,7 @@ void World::updateAnimals() {
               // after a change of the square much older
               int q[3], qd[3] = {an.dir[0], an.dir[1], an.dir[2]};
               animals_.pathPose(an, animals_.pathTime(an, t), ground, q, qd);
-              animalNet_.push_back({0, i, 0, 0, {float(q[0]), float(q[1]), float(q[2])},
+              animalNet_.push_back({AnimalNetKind::AttackAsk, i, 0, 0, {float(q[0]), float(q[1]), float(q[2])},
                                     {float(qd[0]), float(qd[1]), float(qd[2])}, {}, false});
               an.state = 6;
             }
@@ -526,7 +518,8 @@ void World::updateAnimals() {
                        !nearRefineryOrOutpost()) {
               startAttack(i, t, an.t52);  // FUN_00404740(+0x52, 0, clock)
               if (online && an.state == 1)  // 0x95 FUN_004ada90 with +0x52 (and the animal's pose)
-                animalNet_.push_back({4, i, 0, int(t - an.t52), {float(an.pos[0]), float(an.pos[1]), float(an.pos[2])},
+                animalNet_.push_back({AnimalNetKind::AttackSecondary, i, 0, int(t - an.t52),
+                                      {float(an.pos[0]), float(an.pos[1]), float(an.pos[2])},
                                       {float(an.dir[0]), float(an.dir[1]), float(an.dir[2])}, {}, false});
             }
             break;
@@ -548,7 +541,7 @@ void World::updateAnimals() {
         } else if (an.state == 2) {  // straight back at 400 cm/s from +0x72, y >= ground + 100
           if (t < an.t9a) {
             const int e = int(t - an.t96);
-            for (int k = 0; k < 3; ++k) an.pos[k] = an.from[k] + div1024a(((an.dir[k] * e) / 1000) * 400);
+            for (int k = 0; k < 3; ++k) an.pos[k] = an.from[k] + fx::div1024(((an.dir[k] * e) / 1000) * 400);
             const int g = int(groundHeight(float(an.pos[0]), float(an.pos[2])));
             if (an.pos[1] < g + 100) an.pos[1] = g + 100;
           } else {
@@ -597,7 +590,8 @@ void World::startBleed(int animal, int delayMs, const Vec3& at) {
     const int best = bleedPoint(ap.dir, at - ap.pos, pts);
     // FUN_0047fc40(id, delay, 900000, object, point): +0x10 = clock + delay, +0x14 = clock + 900000
     bleeds_.push_back(startBleedAt(animal, uint32_t(clockMs_), delayMs, best));
-    if (netRefineries_ && best >= 0) animalNet_.push_back({6, animal, best, 0, {}, {}, {}, false});  // 0x35 FUN_004acb80
+    if (netRefineries_ && best >= 0)  // 0x35 FUN_004acb80
+      animalNet_.push_back({AnimalNetKind::Bleed, animal, best, 0, {}, {}, {}, false});
     return;
   }
 }
@@ -661,17 +655,18 @@ void World::hitAnimal(int index, int amount, const Vec3& at) {
       (an.state == 0 || (an.state == 8 && uint32_t(clockMs_) - an.t46 > 100000u))) {  // 8 ends after 100 s (FUN_004030a0)
     an.state = 8;
     an.t46 = uint32_t(clockMs_);
-    if (netRefineries_) animalNet_.push_back({7, index, 0, 0, {}, {}, {}, false});  // 0xBB FUN_004ae600
+    if (netRefineries_)  // 0xBB FUN_004ae600
+      animalNet_.push_back({AnimalNetKind::Flee, index, 0, 0, {}, {}, {}, false});
   }
   if (!died) return;
   const AnimalType& ty = animals_.types()[size_t(an.type)];
   if (netRefineries_) {  // 0x13 FUN_004ac1d0 (asm 0x4028c0..): the drawn object's position and rows, shredded (+0x70)
-    AnimalNet k{5, index, 0, 0, at, {0, 0, 1}, {0, 1, 0}, an.shredded};
-    Vec3 p;
-    if (animalPos(index, p)) k.pos = p;
-    for (const AnimalPos& ap : animalsNear(k.pos, 100))
-      if (ap.index == index) { k.dir = ap.dir; k.up = ap.up(); }
-    animalNet_.push_back(k);
+    AnimalNet killed{AnimalNetKind::Killed, index, 0, 0, at, {0, 0, 1}, {0, 1, 0}, an.shredded};
+    Vec3 drawnPos;
+    if (animalPos(index, drawnPos)) killed.pos = drawnPos;
+    for (const AnimalPos& ap : animalsNear(killed.pos, 100))
+      if (ap.index == index) { killed.dir = ap.dir; killed.up = ap.up(); }
+    animalNet_.push_back(killed);
   }
   // FUN_00402870: points AnimalKill[TrupIndex - 60] (the range check 0x40291a is always true, A126); online the server
   // answers event 0x1F with 0 (the original server ends at 0x1E, A264)
@@ -679,10 +674,11 @@ void World::hitAnimal(int index, int amount, const Vec3& at) {
   if (an.shredded) {  // asm 0x481123: FUN_0052ba40(pos, 200 ms, light 1, size radius / 2, op 0, sound 1)
     // vtable 0x5957fc: draw = ret -> an invisible expl.bi that only lights (FUN_0052b5c0) for its 21 frames
     const Model* am = size_t(an.type) < animalModels_.size() ? animalModels_[size_t(an.type)] : nullptr;
-    if (Effect* e = spawnEffect("OBJECT\\EXPL\\EXPL.BI", at, 200, am ? am->ob.radius / 2 : 0, true)) {
-      e->op = 0;
-      e->visible = false;
-      e->emit = Effect::Emit::Bleed;
+    if (Effect* effect = spawnEffect("OBJECT\\EXPL\\EXPL.BI", at,
+                                     {.frameMs = 200, .sizeCm = am ? am->ob.radius / 2 : 0, .fixedFile = true})) {
+      effect->op = 0;
+      effect->visible = false;
+      effect->emit = Effect::Emit::Bleed;
     }
   }
   if (an.shredded || ty.trupIndex <= 0) return;
@@ -700,7 +696,8 @@ void World::areaDamageAnimals(const Vec3& at, int damage, int exclude) {
   }
 }
 
-void World::explode(const Vec3& at, int damage, bool skipSub, const Vec3* projDir, bool byPlayer, int skipRemote, int type) {
+void World::explode(const Vec3& at, int damage, bool skipSub, const Vec3* projDir, bool byPlayer, int skipRemote,
+                    DamageKind kind) {
   if (mixer_) playAt(Sfx::Blow, at, 1.0f);
   // FUN_00542d20: OBJECT\EXPL\EXPL.BI (graphics option DAT_0060f29e = 1; 0 = LOWEXPL.BI), 100 ms per frame
   spawnEffect("OBJECT\\EXPL\\EXPL.BI", at);
@@ -712,7 +709,7 @@ void World::explode(const Vec3& at, int damage, bool skipSub, const Vec3* projDi
   int dmg = blast_rules::share(damage, blast_rules::band(dist));
   if (skipSub) dmg = 0;  // the direct target is excluded (FUN_00533320)
   if (dmg > 0 && ship_ && !destroyed())
-    damageShip(dmg, projDir ? sub_.hitFace(at, *projDir, int(subRadius())) : 0, type);  // Player vtable +0x48
+    damageShip(dmg, projDir ? sub_.hitFace(at, *projDir, int(subRadius())) : 0, kind);  // Player vtable +0x48
   // foreign SARACs (proxy objects) get the same bands; forwarded only for the player's own projectiles (A211)
   if (byPlayer)
     for (size_t i = 0; i < remote_.size(); ++i) {
@@ -722,7 +719,7 @@ void World::explode(const Vec3& at, int damage, bool skipSub, const Vec3* projDi
       const Vec3 d = remote_[i].pos - at;
       const int dd = fx::length3(int(std::lround(d.x)), int(std::lround(d.y)), int(std::lround(d.z))) - r;
       const int rd = blast_rules::share(damage, blast_rules::band(dd));
-      if (rd > 0) hitRemote(i, rd, type, 1, projDir ? remoteFace(i, at, *projDir) : 0);
+      if (rd > 0) hitRemote(i, rd, kind, 1, projDir ? remoteFace(i, at, *projDir) : 0);
     }
 }
 

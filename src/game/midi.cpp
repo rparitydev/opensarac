@@ -2,11 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include "core/math_constants.h"
 
 namespace sarac {
 namespace {
-
-constexpr double kPi = 3.14159265358979323846;
 
 struct Reader {
   const std::vector<uint8_t>& d;

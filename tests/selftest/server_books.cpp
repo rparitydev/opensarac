@@ -90,12 +90,13 @@ void runServerBooks() {
         std::vector<Hits> v;
         for (size_t i = from; i < inbox.size(); ++i)
           if (peekType(inbox[i]) == MsgType::HitsTaken)
-            if (auto h = decodeHits(inbox[i], true); h && h->station == 0 && !h->entries.empty() && h->entries[0].kind == 0xC)
+            if (auto h = decodeHits(inbox[i], true);
+                h && h->station == 0 && !h->entries.empty() && h->entries[0].kind == DamageKind::Animal)
               v.push_back(*h);
         return v;
       };
       // the animal 30 m beside the SARAC, heading for it
-      auto msg = [&](uint8_t kind, int animal, int dx, uint8_t reason = 0) {
+      auto msg = [&](AnimalAttackKind kind, int animal, int dx, uint8_t reason = 0) {
         AnimalAttack m{kind, uint16_t(animal), sa, now};
         m.pos[0] = st.pos[0] + dx;
         m.pos[1] = st.pos[1];
@@ -106,7 +107,7 @@ void runServerBooks() {
       };
       auto granted = [&](size_t from, int animal) {
         for (const AnimalAttack& m : attacks(from))
-          if (m.animal == animal && m.kind == 1) return true;
+          if (m.animal == animal && m.kind == AnimalAttackKind::Granted) return true;
         return false;
       };
       if (up) {
@@ -114,36 +115,37 @@ void runServerBooks() {
         const int dmg0 = an->types()[size_t(an->animals()[size_t(att[0])].type)].damagePts;
         // 1. quiet: asked, granted, started - and never a word of the collision: the server's hit and the end
         size_t m0 = inbox.size();
-        A->send(msg(0, att[0], 3000), Delivery::Reliable);
+        A->send(msg(AnimalAttackKind::Ask, att[0], 3000), Delivery::Reliable);
         const bool g0 = pump([&] { return granted(m0, att[0]); }, 3000);
-        A->send(msg(5, att[0], 3000), Delivery::Reliable);
+        A->send(msg(AnimalAttackKind::ChaseStarted, att[0], 3000), Delivery::Reliable);
         m0 = inbox.size();
         quiet = CK(g0) && CK(pump([&] { return srv->forcedAnimalHits() == 1; }, 2000, 20)) &&
                 CK(pump([&] { return !animalHits(m0).empty() && !attacks(m0).empty(); }, 3000)) &&
-                CK(animalHits(m0)[0].entries[0].amount == dmg0) && CK(attacks(m0)[0].kind == 3) &&
+                CK(animalHits(m0)[0].entries[0].amount == dmg0) && CK(attacks(m0)[0].kind == AnimalAttackKind::Ended) &&
                 CK(attacks(m0)[0].station == sa) && CK(srv->animals().at(att[0]).station == 0) &&
                 CK(srv->animalHits() == 1) && CK(srv->refusedAnimals() == r0);
         // 2. an end without a reason (no shot, near, early) is refused: no end for the others, the board keeps it
         m0 = inbox.size();
-        A->send(msg(0, att[1], -3000), Delivery::Reliable);
+        A->send(msg(AnimalAttackKind::Ask, att[1], -3000), Delivery::Reliable);
         const bool g1 = pump([&] { return granted(m0, att[1]); }, 3000);
         m0 = inbox.size();
-        A->send(msg(3, att[1], 0), Delivery::Reliable);
+        A->send(msg(AnimalAttackKind::Ended, att[1], 0), Delivery::Reliable);
         earlyEnd = CK(g1) && CK(pump([&] { return srv->refusedAnimalEnds() == 1; }, 3000)) && CK(attacks(m0).empty()) &&
                    CK(srv->animals().at(att[1]).station == sa);
         // 3. a restart far from the asked pose is refused; then the claimed collision: booked at once, not forced
-        A->send(msg(5, att[1], -3000 - 20000), Delivery::Reliable);
+        A->send(msg(AnimalAttackKind::ChaseStarted, att[1], -3000 - 20000), Delivery::Reliable);
         farStart = CK(pump([&] { return srv->refusedAnimals() == r0 + 1; }, 3000));
         m0 = inbox.size();
-        A->send(msg(3, att[1], 0, 1), Delivery::Reliable);
+        A->send(msg(AnimalAttackKind::Ended, att[1], 0, 1), Delivery::Reliable);
         claim = CK(pump([&] { return srv->animalHits() == 2; }, 3000)) &&
                 CK(pump([&] { return !animalHits(m0).empty() && !attacks(m0).empty(); }, 3000)) &&
                 CK(srv->forcedAnimalHits() == 1) && CK(srv->animals().at(att[1]).station == 0);
         // 4. an ask with the animal far from the asker: refused (0x22)
         m0 = inbox.size();
-        A->send(msg(0, att[2], 60000), Delivery::Reliable);
-        farAsk = CK(pump([&] { return !attacks(m0).empty(); }, 3000)) && CK(attacks(m0)[0].kind == 2) &&
-                 CK(srv->refusedAnimals() == r0 + 2) && CK(srv->animals().at(att[2]).station == 0);
+        A->send(msg(AnimalAttackKind::Ask, att[2], 60000), Delivery::Reliable);
+        farAsk = CK(pump([&] { return !attacks(m0).empty(); }, 3000)) &&
+                 CK(attacks(m0)[0].kind == AnimalAttackKind::Refused) && CK(srv->refusedAnimals() == r0 + 2) &&
+                 CK(srv->animals().at(att[2]).station == 0);
         clean = CK(srv->refusedAnimalEnds() == 1);
       }
       if (A && up) {
@@ -623,21 +625,21 @@ void runServerBooks() {
       };
       FrontEnd fe(*vfs);
       fe.newPlayer();
-      World w(*vfs);
-      w.setCargo(&fe.player.cargo);
-      w.setPlayer(&fe.player);
-      w.setShip(&fe.player.ship);
-      w.setShipClass(fe.player.shipClass);
+      TestWorld world(*vfs);
+      world.setCargo(&fe.player.cargo);
+      world.setPlayer(&fe.player);
+      world.setShip(&fe.player.ship);
+      world.setShipClass(fe.player.shipClass);
       // (the server restarts below: its game data is read through srv, never kept)
       int cx = 0, cz = 0, cw = 0, cd = 0;
       up = up && srv->gameData().cityArea(1, cx, cz, cw, cd);
       float x0 = float(cx + cw / 2) + 40000.0f, z0 = float(cz + cd / 2);
       for (int k = 0; up && k < 50 && srv->gameData().insideObject(x0, srv->gameData().groundHeight(x0, z0) + 3000, z0); ++k) x0 += 2000.0f;
-      w.setSubWorldPose(x0, srv->gameData().groundHeight(x0, z0) + 6000, z0, 0);
+      world.setSubWorldPose(x0, srv->gameData().groundHeight(x0, z0) + 6000, z0, 0);
       bool first = true;
       perStep = [&]() {
-        w.update(0.02f);
-        SubState s = toSubState(w.ownReport());
+        world.update(0.02f);
+        SubState s = toSubState(world.ownReport());
         if (first) s.flags |= SubState::Teleported;
         A.setOwnState(s);
       };
@@ -657,26 +659,27 @@ void runServerBooks() {
           }
         };
         const int c0 = srv->correctedNoise(), s0 = srv->correctedStates();
-        w.subAction(SubAction::ThrottleUp, true);
+        world.subAction(SubAction::ThrottleUp, true);
         hold(150);
-        w.subAction(SubAction::ThrottleUp, false);
+        world.subAction(SubAction::ThrottleUp, false);
         hold(150);
-        w.subAction(SubAction::ThrottleDown, true);
+        world.subAction(SubAction::ThrottleDown, true);
         hold(60);
-        w.subAction(SubAction::ThrottleDown, false);
+        world.subAction(SubAction::ThrottleDown, false);
         hold(100);
-        for (int k = 0; k < 4 && !w.reliefActive(); ++k) w.cycleSonarView();  // FUN_004bef00: every second press
+        for (int k = 0; k < 4 && !world.reliefActive(); ++k)
+          world.cycleSonarView();  // FUN_004bef00: every second press
         hold(150);
-        const bool relief = w.reliefActive();
-        w.silentKey();
+        const bool relief = world.reliefActive();
+        world.silentKey();
         hold(300);
-        const bool silent = w.silentRunning();
-        w.silentKey();  // ends after 5000 ms
+        const bool silent = world.silentRunning();
+        world.silentKey();  // ends after 5000 ms
         hold(400);
         kinds = int(seen.size());
         std::printf("noiseCheck: honest - %d noise values, relief %d silent %d, corrected noise %d states %d\n", kinds,
                     relief, silent, srv->correctedNoise() - c0, srv->correctedStates() - s0);
-        honest = CK(relief) && CK(silent) && CK(!w.silentRunning()) && CK(kinds >= 3) &&
+        honest = CK(relief) && CK(silent) && CK(!world.silentRunning()) && CK(kinds >= 3) &&
                  CK(srv->correctedNoise() == c0) && CK(srv->correctedStates() == s0);
         // forged reports (the World stops; a jump puts the SARAC where it is)
         perStep = nullptr;
@@ -949,7 +952,7 @@ void runServerBooks() {
         // 1. honest: Ada books Bob's hit with the shared damage function and confirms it - accepted as reported
         {
           Player p = copyOf(0);
-          const auto h = hit(1, 0, {{1, 1, 1, 60}});
+          const auto h = hit(1, 0, {{DamageKind::LightTorpedo, 1, 1, 60}});
           if (h) for (const HitEntry& e : h->entries) inv::applyDamage(p, cat, e.amount, e.value, e.kind);
           if (h) reportOf(0, p, h->seq);
           honest = CK(h && h->seq == 1) &&
@@ -960,7 +963,7 @@ void runServerBooks() {
         // 2. godmode: Ada confirms the next hit but reports her old state - refused, the server's copy goes back
         {
           const Player p = copyOf(0);
-          const auto h = hit(1, 0, {{1, 1, 1, 60}});
+          const auto h = hit(1, 0, {{DamageKind::LightTorpedo, 1, 1, 60}});
           const size_t c0 = count(0, MsgType::CargoState);
           if (h) reportOf(0, p, h->seq);
           godmode = CK(h && h->seq == 2) && CK(pump([&] { return srv->refusedDamage() == 1; }, 3000)) &&
@@ -975,7 +978,7 @@ void runServerBooks() {
         {
           const long long before = hull(srv->station(st[0])->ship);
           const size_t c0 = count(0, MsgType::CargoState);
-          const auto h = hit(1, 0, {{1, 1, 1, 60}});
+          const auto h = hit(1, 0, {{DamageKind::LightTorpedo, 1, 1, 60}});
           noAck = CK(h.has_value()) && CK(!srv->station(st[0])->pendingHits.empty()) &&
                   CK(pump([&] { return srv->refusedHitAcks() == 1; }, 200, 20)) &&
                   CK(pump([&] { return count(0, MsgType::CargoState) > c0; }, 3000)) &&
@@ -1017,8 +1020,8 @@ void runServerBooks() {
           Player p = copyOf(0);
           std::vector<HitEntry> lethal;
           while (!p.ship.destroyed() && lethal.size() < kMaxHitEntries) {
-            lethal.push_back({1, 1, 1, 255});
-            inv::applyDamage(p, cat, 255, 1, 1, cfg.hitKlpPad);
+            lethal.push_back({DamageKind::LightTorpedo, 1, 1, 255});
+            inv::applyDamage(p, cat, 255, 1, DamageKind::LightTorpedo, cfg.hitKlpPad);
           }
           const long long kills0 = srv->station(st[1])->player.kills;
           const auto h = hit(1, 0, lethal);
@@ -1039,7 +1042,7 @@ void runServerBooks() {
         // 6. leaving with an unconfirmed hit: booked before the cargo is saved
         if (restarted) {
           const long long before = hull(srv->station(st[2])->ship);
-          const auto h = hit(1, 2, {{1, 1, 1, 60}});
+          const auto h = hit(1, 2, {{DamageKind::LightTorpedo, 1, 1, 60}});
           cs[2]->leave();
           pump([&] { return srv->onlineCount() == 2; }, 3000);
           PlayerStore ps(*db);
@@ -1255,8 +1258,8 @@ void runServerBooks() {
         bool fromServer = false;
         for (auto& m : inbox)
           if (peekType(m) == MsgType::HitsTaken)
-            if (auto h = decodeHits(m, true); h && h->station == 0 && h->entries.size() && h->entries[0].kind == 10 &&
-                                                h->entries[0].amount == 6)
+            if (auto h = decodeHits(m, true); h && h->station == 0 && h->entries.size() &&
+                                              h->entries[0].kind == DamageKind::Collision && h->entries[0].amount == 6)
               fromServer = true;
         pressure = CK(srv->depthHits() >= d0 + 2) && CK(fromServer);
         A.leave();

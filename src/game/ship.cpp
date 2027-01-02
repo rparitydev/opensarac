@@ -90,10 +90,10 @@ double ShipSystems::efficiency(int slot) const {  // FUN_00430020
 
 int ShipSystems::hullPercent() const { return damagePercent(kHullSlot); }
 
-void ShipSystems::takeDamage(int amount, int zone, int type, std::vector<KlpRef>* extra) {
+void ShipSystems::takeDamage(int amount, int zone, DamageKind kind, std::vector<KlpRef>* extra) {
   if (zone == 0) {  // spread over all zones (FUN_00410f60 recursion)
     amount = (amount + 3) / 6;
-    for (int z : {1, 2, 5, 6, 3}) takeDamage(amount, z, type, extra);
+    for (int z : {1, 2, 5, 6, 3}) takeDamage(amount, z, kind, extra);
     zone = 4;
   }
   const double scaled = double(amount) * 10000.0;
@@ -110,7 +110,7 @@ void ShipSystems::takeDamage(int amount, int zone, int type, std::vector<KlpRef>
     if (before / 10000 != a.damage / 10000) a.changed = true;
     remaining = full - absorbed;
   }
-  if (type != 0xe && type != 0xf) {
+  if (!isNetDamage(kind)) {
     // FUN_00410f60 first loop: the rest is shared by all KLP objects with durability (vtable +0x100: armor plates,
     // tanks, cargo devices, launchers); each takes share * zone factor (FUN_0042fed0: zones 0/1/4 0.1, 2 0.15,
     // 3 0.05, 5/6 0.075), capped at its maximum
@@ -135,7 +135,7 @@ void ShipSystems::takeDamage(int amount, int zone, int type, std::vector<KlpRef>
     if (!devices_[s]) continue;
     Device& d = *devices_[s];
     if (def(d).durability == 0) continue;                            // vtable +0x1B0(10000) == 0
-    if ((type == 0xe || type == 0xf) && !def(d).essential) continue;  // vtable +0x104
+    if (isNetDamage(kind) && !def(d).essential) continue;  // vtable +0x104
     const int a = (slots_[s].flags & 0x40) ? remaining : full;
     const int max = maxDamage(d);
     if (d.damage >= max) { d.damage = max; continue; }

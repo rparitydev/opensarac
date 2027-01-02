@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "game/damage_kind.h"
 
 namespace sarac {
 class Vfs;
@@ -110,7 +111,7 @@ class Animals {
   std::vector<Animal>& animals() { return animals_; }
   // FUN_00402870 / FUN_00402e50: damage types 0xE / 0xF / 10 are ignored; MaxDamageLevel 0 = invulnerable;
   // returns true when the animal died
-  bool damage(Animal& a, int amount, int type = 0) const;
+  bool damage(Animal& a, int amount, DamageKind kind = DamageKind::Silent) const;
   const std::vector<Animal>& animals() const { return animals_; }
 
  private:

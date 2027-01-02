@@ -35,75 +35,77 @@ namespace sarac::server {
 
 using namespace sarac::net;
 
-int64_t Server::outpostDistance(int i, int k, const int32_t pos[3]) const {
-  const OutpostPart& p = outposts_.layout(i).platforms[size_t(k)];
-  return std::abs(int64_t{wrapDelta(wrapWorld(float(p.x)), pos[0])}) +
-         std::abs(int64_t{wrapDelta(wrapWorld(float(p.z)), pos[2])});
+int64_t Server::outpostDistance(int outpost, int platform, const int32_t pos[3]) const {
+  const OutpostPart& part = outposts_.layout(outpost).platforms[size_t(platform)];
+  return std::abs(int64_t{wrapDelta(wrapWorld(float(part.x)), pos[0])}) +
+         std::abs(int64_t{wrapDelta(wrapWorld(float(part.z)), pos[2])});
 }
 
-bool Server::nearOutpost(const Session& s, int i) const {
-  if (!s.hasState) return false;
-  const Outpost& o = outposts_.layout(i);
-  const int64_t r = outpostRules_.tradeReach;
+bool Server::nearOutpost(const Session& session, int outpost) const {
+  if (!session.hasState) return false;
+  const Outpost& layout = outposts_.layout(outpost);
+  const int64_t reach = outpostRules_.tradeReach;
   // the rectangle (FUN_0051ca80) grown by TradeReach, wrapping like the positions
-  const int64_t dx = wrapDelta(wrapWorld(float(o.x + o.sizeX / 2)), s.state.pos[0]);
-  const int64_t dz = wrapDelta(wrapWorld(float(o.z + o.sizeZ / 2)), s.state.pos[2]);
-  return std::abs(dx) <= o.sizeX / 2 + r && std::abs(dz) <= o.sizeZ / 2 + r;
+  const int64_t dx = wrapDelta(wrapWorld(float(layout.x + layout.sizeX / 2)), session.state.pos[0]);
+  const int64_t dz = wrapDelta(wrapWorld(float(layout.z + layout.sizeZ / 2)), session.state.pos[2]);
+  return std::abs(dx) <= layout.sizeX / 2 + reach && std::abs(dz) <= layout.sizeZ / 2 + reach;
 }
 
-void Server::saveOutpost(int i) {
+void Server::saveOutpost(int outpost) {
   try {
-    saveOutposts(db_, outposts_, i);
+    saveOutposts(db_, outposts_, outpost);
   } catch (const db::Error&) {
     // kept in memory, written with the next change
   }
 }
 
-bool Server::setWar(int a, int b, bool war) {
-  if (a < 1 || a > 4 || b < 1 || b > 4 || a == b || !economy_.loaded()) return false;
-  economy_.city(a).war[size_t(b - 1)] = war;
-  economy_.city(b).war[size_t(a - 1)] = war;
+bool Server::setWar(int cityA, int cityB, bool war) {
+  if (cityA < 1 || cityA > 4 || cityB < 1 || cityB > 4 || cityA == cityB || !economy_.loaded()) return false;
+  economy_.city(cityA).war[size_t(cityB - 1)] = war;
+  economy_.city(cityB).war[size_t(cityA - 1)] = war;
   economy_.changed();
   saveEconomy();
   sendToAll(encode(warFlags()));  // 0x26 (0x27 bytes) to all
   return true;
 }
 
-net::OutpostInfo Server::outpostInfo(int i) const {
-  const OutpostState& st = outposts_.state(i);
-  OutpostInfo m;
-  m.outpost = uint8_t(i);
-  m.owner = uint8_t(std::clamp(st.owner, 0, 6));
-  m.home = uint8_t(std::clamp(st.home, 0, 6));
-  for (const OutpostSlot& k : st.slots) {
-    if (m.platforms.size() >= kOutpostPlatforms) break;
-    m.platforms.push_back({uint8_t(std::clamp(k.box, 0, 6)), uint8_t(std::clamp(k.damage, 0, 255)),
-                           uint8_t(std::clamp(k.playerCity, 0, 6)), uint8_t(std::clamp(k.rank, 0, 255)), k.name});
+net::OutpostInfo Server::outpostInfo(int outpost) const {
+  const OutpostState& st = outposts_.state(outpost);
+  OutpostInfo info;
+  info.outpost = uint8_t(outpost);
+  info.owner = uint8_t(std::clamp(st.owner, 0, 6));
+  info.home = uint8_t(std::clamp(st.home, 0, 6));
+  for (const OutpostSlot& slot : st.slots) {
+    if (info.platforms.size() >= kOutpostPlatforms) break;
+    info.platforms.push_back({uint8_t(std::clamp(slot.box, 0, 6)), uint8_t(std::clamp(slot.damage, 0, 255)),
+                              uint8_t(std::clamp(slot.playerCity, 0, 6)), uint8_t(std::clamp(slot.rank, 0, 255)),
+                              slot.name});
   }
-  return m;
+  return info;
 }
 
-void Server::sendOutposts(Session& s) {
-  for (int i = 0; i < outposts_.count(); ++i) t_.send(s.conn, encode(outpostInfo(i)), Delivery::Reliable);
-  sendOutpostMissions(s);
+void Server::sendOutposts(Session& session) {
+  for (int i = 0; i < outposts_.count(); ++i) t_.send(session.conn, encode(outpostInfo(i)), Delivery::Reliable);
+  sendOutpostMissions(session);
 }
 
 // the original server: every running recapture and conquest mission as 0x73
-void Server::sendOutpostMissions(Session& s) {
+void Server::sendOutpostMissions(Session& session) {
   if (cfg_.combat()) return;
   for (int i = 0; i < outposts_.count(); ++i)
-    for (int c : {outposts_.state(i).recapture, outposts_.state(i).conquest})
-      if (c >= 1 && c <= 4) t_.send(s.conn, encode(OutpostMission{uint8_t(i), uint8_t(c), true}), Delivery::Reliable);
+    for (int city : {outposts_.state(i).recapture, outposts_.state(i).conquest})
+      if (city >= 1 && city <= 4)
+        t_.send(session.conn, encode(OutpostMission{uint8_t(i), uint8_t(city), true}), Delivery::Reliable);
 }
 
 // the original server: 0x41 of that outpost to the asker (the original client never asks)
-void Server::onOutpostInfo(Session& s, const std::vector<uint8_t>& data) {
-  auto m = decodeOutpostInfo(data);
-  if (!m || !m->request || cfg_.combat() || m->outpost >= outposts_.count()) {
+void Server::onOutpostInfo(Session& sender, const std::vector<uint8_t>& data) {
+  auto msg = decodeOutpostInfo(data);
+  if (!msg || !msg->request || cfg_.combat() || msg->outpost >= outposts_.count()) {
     ++refusedOutposts_;
     return;
   }
-  t_.send(s.conn, encode(outpostInfo(m->outpost)), Delivery::Reliable);
+  t_.send(sender.conn, encode(outpostInfo(msg->outpost)), Delivery::Reliable);
 }
 
 // 0x42: a free platform -> the launch to all (the launcher's client fires, the others
@@ -112,124 +114,128 @@ void Server::onOutpostInfo(Session& s, const std::vector<uint8_t>& data) {
 // -> AddRSBox with the setter's index, station, city, rank and name, 0x44 to all; owner != home -> war between them;
 // missions; saved. Else 0x45 (the box is lost, like the original client). Own: only a box this player launched to this
 // platform within BoxFlightSeconds, its damage from the server's device; the points of FUN_004a5ea0 from the server.
-void Server::onOutpostBox(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {
-  auto m = decodeOutpostBox(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed outpost box");
+void Server::onOutpostBox(Session& sender, const std::vector<uint8_t>& data, int64_t nowMs) {
+  auto msg = decodeOutpostBox(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed outpost box");
   auto refuse = [&] {
     ++refusedOutposts_;
-    OutpostBox a = *m;
-    a.refused = true;
-    a.station = s.station;
-    t_.send(s.conn, encode(a), Delivery::Reliable);
+    OutpostBox answer = *msg;
+    answer.refused = true;
+    answer.station = sender.station;
+    t_.send(sender.conn, encode(answer), Delivery::Reliable);
   };
-  const int i = m->outpost, k = m->platform, city = m->city;
-  if (cfg_.combat() || !s.started || !s.hasState || m->refused || i >= outposts_.count() ||
-      k >= int(outposts_.state(i).slots.size()))
+  const int outpost = msg->outpost, platform = msg->platform, city = msg->city;
+  if (cfg_.combat() || !sender.started || !sender.hasState || msg->refused || outpost >= outposts_.count() ||
+      platform >= int(outposts_.state(outpost).slots.size()))
     return refuse();
   const int64_t flightMs = int64_t{outpostRules_.boxFlightSeconds} * 1000;
-  std::erase_if(s.outpostFlights, [&](const Session::OutpostFlight& f) { return nowMs - f.ms > flightMs; });
-  OutpostSlot& slot = outposts_.state(i).slots[size_t(k)];
-  if (m->stage == 0) {
-    if (slot.box != 0 || outpostDistance(i, k, s.state.pos) > outpostRules_.boxReach) return refuse();
+  std::erase_if(sender.outpostFlights,
+                [&](const Session::OutpostFlight& flight) { return nowMs - flight.ms > flightMs; });
+  OutpostSlot& slot = outposts_.state(outpost).slots[size_t(platform)];
+  if (msg->stage == 0) {
+    if (slot.box != 0 || outpostDistance(outpost, platform, sender.state.pos) > outpostRules_.boxReach) return refuse();
     const std::string key = "CITY_" + std::to_string(city) + "_CONTROL_BOX";
-    auto it = std::find_if(s.items.begin(), s.items.end(), [&](const inv::Item& e) {
-      const CatalogItem* c = game_.catalog().find(e.id);
-      return c && c->keyword == key;
+    auto it = std::find_if(sender.items.begin(), sender.items.end(), [&](const inv::Item& item) {
+      const CatalogItem* catalogItem = game_.catalog().find(item.id);
+      return catalogItem && catalogItem->keyword == key;
     });
-    if (it == s.items.end()) return refuse();
-    s.outpostFlights.push_back({i, k, city, std::clamp(it->damage / 10000, 0, 255), nowMs});  //
-    s.items.erase(it);
-    saveCargo(s);
-    OutpostBox a = *m;
-    a.station = s.station;
-    a.damage = uint8_t(s.outpostFlights.back().damage);
-    a.name.clear();
-    sendToAll(encode(a));  // the original server: the launcher too
+    if (it == sender.items.end()) return refuse();
+    sender.outpostFlights.push_back({outpost, platform, city, std::clamp(it->damage / 10000, 0, 255), nowMs});  //
+    sender.items.erase(it);
+    saveCargo(sender);
+    OutpostBox answer = *msg;
+    answer.station = sender.station;
+    answer.damage = uint8_t(sender.outpostFlights.back().damage);
+    answer.name.clear();
+    sendToAll(encode(answer));  // the original server: the launcher too
     return;
   }
-  auto f = std::find_if(s.outpostFlights.begin(), s.outpostFlights.end(), [&](const Session::OutpostFlight& b) {
-    return b.outpost == i && b.platform == k && b.city == city;
-  });
-  if (f == s.outpostFlights.end()) return refuse();
-  const int damage = f->damage;
-  s.outpostFlights.erase(f);
+  auto flight = std::find_if(sender.outpostFlights.begin(), sender.outpostFlights.end(),
+                             [&](const Session::OutpostFlight& entry) {
+                               return entry.outpost == outpost && entry.platform == platform && entry.city == city;
+                             });
+  if (flight == sender.outpostFlights.end()) return refuse();
+  const int damage = flight->damage;
+  sender.outpostFlights.erase(flight);
   if (slot.box != 0) return refuse();  // 0x45: the box is lost
-  OutpostState& st = outposts_.state(i);
+  OutpostState& st = outposts_.state(outpost);
   // FUN_004a5ea0 at the setter: own city's box -> 0x12 / 0x19 at the home, 0x10 / 0x18 elsewhere (missions before)
-  const int ev = outpostPlacePoints(s.player.city, city, st.home, st.recapture != 0, st.conquest != 0);
-  outposts_.addBox(i, k, city, damage, s.player.index, s.station, s.player.city, s.player.rank, s.player.name);
+  const int ev = outpostPlacePoints(sender.player.city, city, st.home, st.recapture != 0, st.conquest != 0);
+  outposts_.addBox(outpost, platform, city, damage, sender.player.index, sender.station, sender.player.city,
+                   sender.player.rank, sender.player.name);
   if (st.owner && st.home && st.owner != st.home) setWar(st.home, st.owner, true);
-  OutpostBox a = *m;
-  a.station = s.station;
-  a.damage = uint8_t(damage);
-  a.playerCity = uint8_t(std::clamp(s.player.city, 0, 6));
-  a.rank = uint8_t(std::clamp(s.player.rank, 0, 255));
-  a.name = s.player.name.substr(0, 32);
-  sendToAll(encode(a));
-  if (ev >= 0) addScore(s, ev, 0, false);
-  outpostMissions(i);
-  saveOutpost(i);
+  OutpostBox answer = *msg;
+  answer.station = sender.station;
+  answer.damage = uint8_t(damage);
+  answer.playerCity = uint8_t(std::clamp(sender.player.city, 0, 6));
+  answer.rank = uint8_t(std::clamp(sender.player.rank, 0, 255));
+  answer.name = sender.player.name.substr(0, 32);
+  sendToAll(encode(answer));
+  if (ev >= 0) addScore(sender, ev, 0, false);
+  outpostMissions(outpost);
+  saveOutpost(outpost);
 }
 
 // 0x46 (GetDamage <= 0x82). Own (A262): a box on the platform, an own shot not
 // long ago, the platform within HitReach, at most HitsPerShot reports per shot.
-void Server::onOutpostDamage(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {
-  auto m = decodeOutpostDamage(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed outpost damage");
-  const int i = m->outpost, k = m->platform;
-  bool ok = !cfg_.combat() && s.started && s.hasState && !m->destroyed && m->damage > 0 &&
-            m->damage <= outpostRules_.maxHitDamage && i < outposts_.count() &&
-            k < int(outposts_.state(i).slots.size());
-  ok = ok && outposts_.state(i).slots[size_t(k)].box != 0 &&
-       nowMs - s.lastShotMs <= int64_t{outpostRules_.hitAfterShotSeconds} * 1000 &&
-       outpostDistance(i, k, s.state.pos) <= outpostRules_.hitReach;
-  if (ok && s.outpostHitShotMs != s.lastShotMs) {
-    s.outpostHitShotMs = s.lastShotMs;
-    s.outpostHitsOnShot = 0;
+void Server::onOutpostDamage(Session& sender, const std::vector<uint8_t>& data, int64_t nowMs) {
+  auto msg = decodeOutpostDamage(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed outpost damage");
+  const int outpost = msg->outpost, platform = msg->platform;
+  bool ok = !cfg_.combat() && sender.started && sender.hasState && !msg->destroyed && msg->damage > 0 &&
+            msg->damage <= outpostRules_.maxHitDamage && outpost < outposts_.count() &&
+            platform < int(outposts_.state(outpost).slots.size());
+  ok = ok && outposts_.state(outpost).slots[size_t(platform)].box != 0 &&
+       nowMs - sender.lastShotMs <= int64_t{outpostRules_.hitAfterShotSeconds} * 1000 &&
+       outpostDistance(outpost, platform, sender.state.pos) <= outpostRules_.hitReach;
+  if (ok && sender.outpostHitShotMs != sender.lastShotMs) {
+    sender.outpostHitShotMs = sender.lastShotMs;
+    sender.outpostHitsOnShot = 0;
   }
-  if (!ok || ++s.outpostHitsOnShot > outpostRules_.hitsPerShot) {
+  if (!ok || ++sender.outpostHitsOnShot > outpostRules_.hitsPerShot) {
     ++refusedOutposts_;
     return;
   }
   // FUN_0051bcfd: the hit platform's city flags the shooter for its guns (A272)
-  if (const int c = outposts_.state(i).slots[size_t(k)].box; c >= 1 && c <= 4) s.outpostAttacked |= 1 << (c - 1);
-  applyOutpostDamage(i, k, m->damage, &s, nowMs);
+  if (const int boxCity = outposts_.state(outpost).slots[size_t(platform)].box; boxCity >= 1 && boxCity <= 4)
+    sender.outpostAttacked |= 1 << (boxCity - 1);
+  applyOutpostDamage(outpost, platform, msg->damage, &sender, nowMs);
 }
 
 // FUN_004c39f0 (Player_OutpostGunFlags) for the server: in the gun zone of an outpost (FUN_0051d0d0 on the reported
 // position, wrapping like the positions) and not in the capsule, the cities 1..4 at war with his home (economy) or that
 // banned him (cityFlags) without their beacon in his inventory, plus the cities whose boxes he hit (outpostAttacked);
 // otherwise none, and the attack flags are cleared - also by an accepted jump (FUN_00521e70). Bit c - 1 = city c.
-int Server::outpostGunBits(Session& s, const SubState& m) {
+int Server::outpostGunBits(Session& session, const SubState& state) {
   bool zone = false;
-  if (!(m.flags & SubState::Capsule))
+  if (!(state.flags & SubState::Capsule))
     for (int i = 0; i < outposts_.count() && !zone; ++i) {
-      const Outpost& o = outposts_.layout(i);
-      const int64_t cx = o.x + o.sizeX / 2, cz = o.z + o.sizeZ / 2;
-      zone = sarac::inOutpostGunZone(o, double(cx + wrapDelta(wrapWorld(float(cx)), m.pos[0])),
-                                     double(cz + wrapDelta(wrapWorld(float(cz)), m.pos[2])));
+      const Outpost& layout = outposts_.layout(i);
+      const int64_t cx = layout.x + layout.sizeX / 2, cz = layout.z + layout.sizeZ / 2;
+      zone = sarac::inOutpostGunZone(layout, double(cx + wrapDelta(wrapWorld(float(cx)), state.pos[0])),
+                                     double(cz + wrapDelta(wrapWorld(float(cz)), state.pos[2])));
     }
-  if (!zone || (m.flags & SubState::Teleported)) s.outpostAttacked = 0;
+  if (!zone || (state.flags & SubState::Teleported)) session.outpostAttacked = 0;
   if (!zone) return 0;
   int war = 0;
-  const int home = s.player.city;
+  const int home = session.player.city;
   if (home >= 1 && home <= 6 && economy_.loaded())
     for (int c = 1; c <= 4; ++c)
       if (c != home && economy_.city(home).war[size_t(c - 1)]) war |= 1 << (c - 1);
-  const int banned = s.player.cityFlags & 0xF;
+  const int banned = session.player.cityFlags & 0xF;
   int beacons = 0;
   if (war | banned) {  // Player_CarriesBeaconOf FUN_004bfc60 from the server's inventory
-    Player p = game_.emptyPlayer(s.player.saracType);
-    if (inv::apply(p, game_.catalog(), s.items)) beacons = cargo::beaconCityMask(p, game_.catalog());
+    Player player = game_.emptyPlayer(session.player.saracType);
+    if (inv::apply(player, game_.catalog(), session.items)) beacons = cargo::beaconCityMask(player, game_.catalog());
   }
-  return sarac::outpostGunCities(war, banned, beacons) | (s.outpostAttacked & 0xF);
+  return sarac::outpostGunCities(war, banned, beacons) | (session.outpostAttacked & 0xF);
 }
 
-void Server::applyOutpostDamage(int i, int k, int damage, Session* shooter, int64_t nowMs) {
-  OutpostState& st = outposts_.state(i);
+void Server::applyOutpostDamage(int outpost, int platform, int damage, Session* shooter, int64_t nowMs) {
+  OutpostState& st = outposts_.state(outpost);
   const int owner0 = st.owner;
   OutpostSlot lost;
-  const bool gone = outposts_.addDamage(i, k, damage, outpostRules_.maxBoxDamage, &lost);
+  const bool gone = outposts_.addDamage(outpost, platform, damage, outpostRules_.maxBoxDamage, &lost);
   if (gone) {
     // the setter's income: offline (station 0) to his account in the database; online it is lost like the original
     if (!lost.station && lost.player && lost.income > 0) {
@@ -243,39 +249,41 @@ void Server::applyOutpostDamage(int i, int k, int damage, Session* shooter, int6
   // 0x8F at most every AlarmSeconds while the outpost has an owner
   if (st.owner && nowMs - st.alarmMs > int64_t{outpostRules_.alarmSeconds} * 1000) {
     st.alarmMs = nowMs;
-    sendToAll(encode(OutpostAlarm{uint8_t(i)}));
+    sendToAll(encode(OutpostAlarm{uint8_t(outpost)}));
   }
-  const int dmg = std::clamp(st.slots[size_t(k)].damage, 0, 255);
-  sendToAll(encode(OutpostDamage{uint8_t(i), uint8_t(k), uint8_t(gone ? 0 : dmg), gone,
+  const int dmg = std::clamp(st.slots[size_t(platform)].damage, 0, 255);
+  sendToAll(encode(OutpostDamage{uint8_t(outpost), uint8_t(platform), uint8_t(gone ? 0 : dmg), gone,
                                  uint16_t(gone && shooter ? shooter->station : 0)}));
   if (gone && shooter) {  // FUN_004c3e40 at the destroyer
     bool expel = false;
     const int ev = outpostDestroyPoints(shooter->player.city, lost.box, st.home, &expel);
     addScore(*shooter, ev, 0, expel);
   }
-  if (gone) outpostMissions(i);
-  saveOutpost(i);
+  if (gone) outpostMissions(outpost);
+  saveOutpost(outpost);
 }
 
-void Server::outpostMissions(int i) {
-  OutpostState& st = outposts_.state(i);
-  for (const OutpostMissionEvent& e : checkOutpostMissions(outposts_.boxes(i), st.home, st.recapture, st.conquest))
-    if (e.city >= 1 && e.city <= 4) sendToAll(encode(OutpostMission{uint8_t(i), uint8_t(e.city), e.start}));
+void Server::outpostMissions(int outpost) {
+  OutpostState& st = outposts_.state(outpost);
+  for (const OutpostMissionEvent& event :
+       checkOutpostMissions(outposts_.boxes(outpost), st.home, st.recapture, st.conquest))
+    if (event.city >= 1 && event.city <= 4)
+      sendToAll(encode(OutpostMission{uint8_t(outpost), uint8_t(event.city), event.start}));
   outposts_.changed();
 }
 
-void Server::outpostPlayerChanged(Session& s) {
+void Server::outpostPlayerChanged(Session& session) {
   if (cfg_.combat()) return;
   for (int i = 0; i < outposts_.count(); ++i) {
     bool changed = false;
     for (int k = 0; k < int(outposts_.state(i).slots.size()); ++k) {
       OutpostSlot& slot = outposts_.state(i).slots[size_t(k)];
-      if (!slot.box || slot.player != s.player.index) continue;
-      slot.playerCity = s.player.city;
-      slot.rank = s.player.rank;
+      if (!slot.box || slot.player != session.player.index) continue;
+      slot.playerCity = session.player.city;
+      slot.rank = session.player.rank;
       changed = true;
-      sendToAll(encode(OutpostPlayer{uint8_t(i), uint8_t(k), uint8_t(std::clamp(s.player.city, 0, 6)),
-                                     uint8_t(std::clamp(s.player.rank, 0, 255))}));
+      sendToAll(encode(OutpostPlayer{uint8_t(i), uint8_t(k), uint8_t(std::clamp(session.player.city, 0, 6)),
+                                     uint8_t(std::clamp(session.player.rank, 0, 255))}));
     }
     if (changed) saveOutpost(i);
   }
@@ -284,11 +292,12 @@ void Server::outpostPlayerChanged(Session& s) {
 // ---- A263: police boats ----
 
 bool Server::policeNear(const int32_t pos[3], int city) const {
-  int x = 0, z = 0, w = 0, d = 0;
-  if (!game_.cityArea(city, x, z, w, d)) return false;
-  const int64_t dx = wrapDelta(wrapWorld(float(x + w / 2)), pos[0]), dz = wrapDelta(wrapWorld(float(z + d / 2)), pos[2]);
-  const int64_t r = policeRules_.reach;
-  return std::abs(dx) <= w / 2 + r && std::abs(dz) <= d / 2 + r;
+  int x = 0, z = 0, width = 0, depth = 0;
+  if (!game_.cityArea(city, x, z, width, depth)) return false;
+  const int64_t dx = wrapDelta(wrapWorld(float(x + width / 2)), pos[0]),
+                dz = wrapDelta(wrapWorld(float(z + depth / 2)), pos[2]);
+  const int64_t reach = policeRules_.reach;
+  return std::abs(dx) <= width / 2 + reach && std::abs(dz) <= depth / 2 + reach;
 }
 
 void Server::savePoliceBoats() {
@@ -300,39 +309,39 @@ void Server::savePoliceBoats() {
 }
 
 net::PoliceBoatState Server::policeState(int city, int boat, uint8_t kind) const {
-  const PoliceRecord& r = police_.at(city, boat);
-  PoliceBoatState m;
-  m.kind = kind;
-  m.city = uint8_t(city);
-  m.boat = uint8_t(boat);
-  m.state = uint8_t(std::clamp(r.state, 0, 4));
-  m.target = r.target;
+  const PoliceRecord& record = police_.at(city, boat);
+  PoliceBoatState boatState;
+  boatState.kind = kind;
+  boatState.city = uint8_t(city);
+  boatState.boat = uint8_t(boat);
+  boatState.state = uint8_t(std::clamp(record.state, 0, 4));
+  boatState.target = record.target;
   for (int i = 0; i < 3; ++i) {
-    m.pos[i] = r.pos[i];
-    m.dir[i] = r.dir[i];
+    boatState.pos[i] = record.pos[i];
+    boatState.dir[i] = record.dir[i];
   }
-  m.time = r.time;
-  return m;
+  boatState.time = record.time;
+  return boatState;
 }
 
 void Server::sendStateOf(Session& to, uint16_t st, int64_t nowMs) {
-  const Session* o = st && st != to.station ? station(st) : nullptr;
-  if (!o || !o->hasState) return;
-  if (auto it = to.sent.find(st); it != to.sent.end() && it->second.version == o->stateVersion) return;
+  const Session* subject = st && st != to.station ? station(st) : nullptr;
+  if (!subject || !subject->hasState) return;
+  if (auto it = to.sent.find(st); it != to.sent.end() && it->second.version == subject->stateVersion) return;
   Sightings out;
-  out.subs.push_back({st, o->state});
-  to.sent[st] = {o->stateVersion, nowMs};
+  out.subs.push_back({st, subject->state});
+  to.sent[st] = {subject->stateVersion, nowMs};
   t_.send(to.conn, encode(out), Delivery::Reliable);
 }
 
 void Server::sendToObservers(int city, int boat, const std::vector<uint8_t>& msg, const Session* sender, bool withSender) {
   const uint32_t bit = 1u << ((city - 1) * 8 + boat);
   const uint16_t target = police_.at(city, boat).target;
-  for (auto& [c, o] : sessions_) {
-    if (!o.loggedIn || !(o.policeObserved & bit)) continue;
-    if (!withSender && sender && o.station == sender->station) continue;
-    sendStateOf(o, target, lastNowMs_);
-    t_.send(o.conn, msg, Delivery::Reliable);
+  for (auto& [conn, observer] : sessions_) {
+    if (!observer.loggedIn || !(observer.policeObserved & bit)) continue;
+    if (!withSender && sender && observer.station == sender->station) continue;
+    sendStateOf(observer, target, lastNowMs_);
+    t_.send(observer.conn, msg, Delivery::Reliable);
   }
   if (withSender && sender && !(sender->policeObserved & bit))  // the attacker hears his own report like the original
     t_.send(sender->conn, msg, Delivery::Reliable);
@@ -340,17 +349,17 @@ void Server::sendToObservers(int city, int boat, const std::vector<uint8_t>& msg
 
 // 0x27 / 0x9A: the stored state of each boat (with the attacked player's state
 // first) and the asker observes them (the original: one city per station; OpenSARAC every city)
-void Server::onPoliceRequest(Session& s, const std::vector<uint8_t>& data) {
-  auto m = decodePoliceRequest(data);
-  if (!m || cfg_.combat()) {
+void Server::onPoliceRequest(Session& sender, const std::vector<uint8_t>& data) {
+  auto msg = decodePoliceRequest(data);
+  if (!msg || cfg_.combat()) {
     ++refusedPolice_;
     return;
   }
   for (int b = 0; b < 8; ++b) {
-    if (!(m->mask >> b & 1)) continue;
-    s.policeObserved |= 1u << ((m->city - 1) * 8 + b);
-    sendStateOf(s, police_.at(m->city, b).target, lastNowMs_);
-    t_.send(s.conn, encode(policeState(m->city, b, 0)), Delivery::Reliable);
+    if (!(msg->mask >> b & 1)) continue;
+    sender.policeObserved |= 1u << ((msg->city - 1) * 8 + b);
+    sendStateOf(sender, police_.at(msg->city, b).target, lastNowMs_);
+    t_.send(sender.conn, encode(policeState(msg->city, b, 0)), Delivery::Reliable);
   }
 }
 
@@ -358,44 +367,44 @@ void Server::onPoliceRequest(Session& s, const std::vector<uint8_t>& data) {
 // the original server (state 3, target 0). Own (A263): the attacked player is the sender (the original client only
 // reports its own player), the boat within Reach of its city and of the sender, not just destroyed (immunity), the
 // time within TimeSlack of the server's; an end only from the player the boat attacks
-void Server::onPoliceState(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {
-  auto m = decodePoliceBoatState(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed police state");
-  PoliceRecord& r = police_.at(m->city, m->boat);
-  const bool ok = !cfg_.combat() && s.hasState && !s.destroyed && m->kind != 0 && policeNear(m->pos, m->city) &&
-                  sumDistance(m->pos, s.state.pos) <= policeRules_.reach &&
-                  (m->kind == 1 ? !(r.state == 4 && nowMs - r.destroyedMs < policeRules_.immuneMs)
-                                : r.target == s.station);
+void Server::onPoliceState(Session& sender, const std::vector<uint8_t>& data, int64_t nowMs) {
+  auto msg = decodePoliceBoatState(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed police state");
+  PoliceRecord& record = police_.at(msg->city, msg->boat);
+  const bool ok = !cfg_.combat() && sender.hasState && !sender.destroyed && msg->kind != 0 &&
+                  policeNear(msg->pos, msg->city) && sumDistance(msg->pos, sender.state.pos) <= policeRules_.reach &&
+                  (msg->kind == 1 ? !(record.state == 4 && nowMs - record.destroyedMs < policeRules_.immuneMs)
+                                  : record.target == sender.station);
   if (!ok) {
     ++refusedPolice_;
     return;
   }
-  const int bi = (m->city - 1) * 8 + m->boat;
-  if (m->kind == 2 && cfg_.runPolice && policeAggroSure(s, bi)) {
+  const int bi = (msg->city - 1) * 8 + msg->boat;
+  if (msg->kind == 2 && cfg_.runPolice && policeAggroSure(sender, bi)) {
     // A293: the client's attack rule surely holds (enemy, in the sector by the margin, low enough) - the
     // stop is refused, the boat goes on (state 2 to him again)
     ++policeStopsRefused_;
     ++refusedPolice_;
-    t_.send(s.conn, encode(policeState(m->city, m->boat, 0)), Delivery::Reliable);
+    t_.send(sender.conn, encode(policeState(msg->city, msg->boat, 0)), Delivery::Reliable);
     return;
   }
-  if (m->kind == 1 && cfg_.runPolice) startChase(s, bi, m->pos, m->dir);
-  r.state = m->kind == 1 ? 2 : 3;
-  r.target = m->kind == 1 ? s.station : 0;
+  if (msg->kind == 1 && cfg_.runPolice) startChase(sender, bi, msg->pos, msg->dir);
+  record.state = msg->kind == 1 ? 2 : 3;
+  record.target = msg->kind == 1 ? sender.station : 0;
   for (int i = 0; i < 3; ++i) {
-    r.pos[i] = m->pos[i];
-    r.dir[i] = m->dir[i];
+    record.pos[i] = msg->pos[i];
+    record.dir[i] = msg->dir[i];
   }
-  r.time = nowMs;  // the server's clock (the client's time is not taken)
+  record.time = nowMs;  // the server's clock (the client's time is not taken)
   police_.changed();
-  sendToObservers(m->city, m->boat, encode(policeState(m->city, m->boat, m->kind)), &s, true);
+  sendToObservers(msg->city, msg->boat, encode(policeState(msg->city, msg->boat, msg->kind)), &sender, true);
 }
 
 // 0x2B
-void Server::onPoliceLeave(Session& s, const std::vector<uint8_t>& data) {
-  auto m = decodePoliceLeave(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed police leave");
-  s.policeObserved &= ~(1u << ((m->city - 1) * 8 + m->boat));
+void Server::onPoliceLeave(Session& sender, const std::vector<uint8_t>& data) {
+  auto msg = decodePoliceLeave(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed police leave");
+  sender.policeObserved &= ~(1u << ((msg->city - 1) * 8 + msg->boat));
 }
 
 // 0x39 (<= 0x82) / 0x98 (<= 0x2D, each mine once per boat): the damage adds up
@@ -403,44 +412,44 @@ void Server::onPoliceLeave(Session& s, const std::vector<uint8_t>& data) {
 // long ago (HitsPerShot per shot) and the shooter near the boat's city; a mine report names a blast of the server's
 // mines of the last BlastSeconds within BlastReach of the reporter, the damage is the server's (band of the blast);
 // the points of FUN_004c3a80 come from the server (the original shooter's client: only for direct hits)
-void Server::onPoliceDamage(Session& s, const std::vector<uint8_t>& data, int64_t nowMs) {
-  auto m = decodePoliceDamage(data);
-  if (!m) return reject(s, static_cast<int>(RejectReason::BadMessage), "malformed police damage");
+void Server::onPoliceDamage(Session& sender, const std::vector<uint8_t>& data, int64_t nowMs) {
+  auto msg = decodePoliceDamage(data);
+  if (!msg) return reject(sender, static_cast<int>(RejectReason::BadMessage), "malformed police damage");
   auto refuse = [&] { ++refusedPolice_; };
-  if (cfg_.combat() || !s.hasState || !policeNear(s.state.pos, m->city)) return refuse();
-  PoliceRecord& r = police_.at(m->city, m->boat);
+  if (cfg_.combat() || !sender.hasState || !policeNear(sender.state.pos, msg->city)) return refuse();
+  PoliceRecord& record = police_.at(msg->city, msg->boat);
   int damage = 0;
-  if (!m->mine) {
-    if (m->damage == 0 || m->damage > policeRules_.maxHitDamage ||
-        nowMs - s.lastShotMs > int64_t{policeRules_.hitAfterShotSeconds} * 1000)
+  if (!msg->mine) {
+    if (msg->damage == 0 || msg->damage > policeRules_.maxHitDamage ||
+        nowMs - sender.lastShotMs > int64_t{policeRules_.hitAfterShotSeconds} * 1000)
       return refuse();
-    if (s.policeHitShotMs != s.lastShotMs) {
-      s.policeHitShotMs = s.lastShotMs;
-      s.policeHitsOnShot = 0;
+    if (sender.policeHitShotMs != sender.lastShotMs) {
+      sender.policeHitShotMs = sender.lastShotMs;
+      sender.policeHitsOnShot = 0;
     }
-    if (++s.policeHitsOnShot > policeRules_.hitsPerShot) return refuse();
-    damage = m->damage;
-    s.policeAttacker |= uint8_t(1u << (m->city - 1));  // FUN_004c39a0(city, 1) - hits other than mines
+    if (++sender.policeHitsOnShot > policeRules_.hitsPerShot) return refuse();
+    damage = msg->damage;
+    sender.policeAttacker |= uint8_t(1u << (msg->city - 1));  // FUN_004c39a0(city, 1) - hits other than mines
   } else {
-    auto b = std::find_if(blasts_.begin(), blasts_.end(), [&](const Blast& x) { return x.id == m->mineId; });
-    if (b == blasts_.end() || sumDistance(b->pos, s.state.pos) > policeRules_.blastReach ||
-        std::find(r.mines.begin(), r.mines.end(), m->mineId) != r.mines.end())
+    auto blast = std::find_if(blasts_.begin(), blasts_.end(), [&](const Blast& x) { return x.id == msg->mineId; });
+    if (blast == blasts_.end() || sumDistance(blast->pos, sender.state.pos) > policeRules_.blastReach ||
+        std::find(record.mines.begin(), record.mines.end(), msg->mineId) != record.mines.end())
       return refuse();
-    r.mines.push_back(m->mineId);
+    record.mines.push_back(msg->mineId);
     // the band is 0..2 (decodePoliceDamage): the shared bands of a blast (game/blast_rules.h)
-    damage = std::min(blast_rules::share(b->damage, m->band), policeRules_.maxMineDamage);
+    damage = std::min(blast_rules::share(blast->damage, msg->band), policeRules_.maxMineDamage);
     if (damage <= 0) return;
   }
-  if (police_.addDamage(m->city, m->boat, damage, policeRules_.maxDamage, policeRules_.immuneMs, nowMs)) {
+  if (police_.addDamage(msg->city, msg->boat, damage, policeRules_.maxDamage, policeRules_.immuneMs, nowMs)) {
     ++policeKills_;
-    sendToAll(encode(PoliceDestroyed{m->city, m->boat, m->mine, s.station, nowMs}));
-    if (!m->mine) {  // FUN_004a5030 -> FUN_004c3a80 at the shooter
-      const int home = s.player.city;
-      const bool banned = (s.player.cityFlags >> (m->city - 1)) & 1;
-      const bool war = home >= 1 && home <= 4 && economy_.loaded() && economy_.city(home).war[size_t(m->city - 1)];
+    sendToAll(encode(PoliceDestroyed{msg->city, msg->boat, msg->mine, sender.station, nowMs}));
+    if (!msg->mine) {  // FUN_004a5030 -> FUN_004c3a80 at the shooter
+      const int home = sender.player.city;
+      const bool banned = (sender.player.cityFlags >> (msg->city - 1)) & 1;
+      const bool war = home >= 1 && home <= 4 && economy_.loaded() && economy_.city(home).war[size_t(msg->city - 1)];
       bool expel = false;
-      const int ev = sarac::policeKillPoints(home, m->city, banned, war, &expel);
-      addScore(s, ev, 0, expel);
+      const int ev = sarac::policeKillPoints(home, msg->city, {.atWar = war, .banned = banned}, &expel);
+      addScore(sender, ev, 0, expel);
     }
   }
   savePoliceBoats();
@@ -448,42 +457,43 @@ void Server::onPoliceDamage(Session& s, const std::vector<uint8_t>& data, int64_
 
 // the original server (destroyed / left): the boats attacking him return (state 3) from where his last escort
 // entry had them, to their observers as 0x2A
-void Server::freePolice(Session& s, int64_t nowMs) {
-  if (cfg_.combat() || !s.station) return;
+void Server::freePolice(Session& session, int64_t nowMs) {
+  if (cfg_.combat() || !session.station) return;
   for (int city = 1; city <= 4; ++city)
     for (int b = 0; b < 8; ++b) {
-      PoliceRecord& r = police_.at(city, b);
-      if (r.target != s.station) continue;
-      r.target = 0;
-      r.state = 3;
-      r.time = nowMs;
+      PoliceRecord& record = police_.at(city, b);
+      if (record.target != session.station) continue;
+      record.target = 0;
+      record.state = 3;
+      record.time = nowMs;
       police_.changed();
-      sendToObservers(city, b, encode(policeState(city, b, 2)), &s, false);
+      sendToObservers(city, b, encode(policeState(city, b, 2)), &session, false);
     }
 }
 
 // own (A263): stepInfo 0x40 only for boats the server knows attack the reporter; they move the record
-void Server::filterEscorts(Session& s, SubState& m, int64_t nowMs) {
-  const size_t n0 = m.escorts.size();
-  std::erase_if(m.escorts, [&](const PoliceEscort& e) {
-    const PoliceRecord& r = police_.at(e.city, e.boat);
-    return cfg_.combat() || r.state != 2 || r.target != s.station || !policeNear(e.pos, e.city);
+void Server::filterEscorts(Session& session, SubState& state, int64_t nowMs) {
+  const size_t n0 = state.escorts.size();
+  std::erase_if(state.escorts, [&](const PoliceEscort& escort) {
+    const PoliceRecord& record = police_.at(escort.city, escort.boat);
+    return cfg_.combat() || record.state != 2 || record.target != session.station ||
+           !policeNear(escort.pos, escort.city);
   });
-  if (m.escorts.size() != n0) ++correctedEscorts_;
-  for (PoliceEscort& e : m.escorts) {
-    PoliceRecord& r = police_.at(e.city, e.boat);
+  if (state.escorts.size() != n0) ++correctedEscorts_;
+  for (PoliceEscort& escort : state.escorts) {
+    PoliceRecord& record = police_.at(escort.city, escort.boat);
     // A289: the path within the client's attack movement since the boat's last place (the attack start
     // 0x29 or the last escort entry), on the server's clock
     if (cfg_.checkEscorts &&
-        escortBound(r.pos, nowMs - r.time, e.pos,
+        escortBound(record.pos, nowMs - record.time, escort.pos,
                     EscortTolerance{cfg_.escortTolerancePercent, cfg_.escortSlackCm, cfg_.escortLiftCm}))
       ++correctedEscortPaths_;
     for (int i = 0; i < 3; ++i) {
-      r.pos[i] = e.pos[i];
-      r.dir[i] = e.dir[i];
+      record.pos[i] = escort.pos[i];
+      record.dir[i] = escort.dir[i];
     }
-    r.time = nowMs;
-    e.time = nowMs;
+    record.time = nowMs;
+    escort.time = nowMs;
   }
 }
 

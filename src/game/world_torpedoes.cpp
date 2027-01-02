@@ -1,4 +1,5 @@
 // World (game/world.h), torpedoes, schools, pieces and syncing.
+#include "game/tick.h"
 #include "game/world.h"
 #include "game/world_internal.h"
 #include "game/blast_rules.h"
@@ -34,327 +35,387 @@
 namespace sarac {
 using namespace world_detail;
 
-void World::updateTorpedoes(float dt) {
-  torpTickAcc_ += dt;
-  while (torpTickAcc_ >= 0.02f) {
-    torpTickAcc_ -= 0.02f;
-    updateMines();
-    updateWeaponCopies();
-    updateSalvage();
-    updatePieces();
-    if (player_ && (!mines_.empty() || !player_->mines.empty())) syncMines();
-    updateNet();
-    netSchools();
-    kingpinTick();
-    updateAnimals();
-    updateGunFlags();
-    updateOutpostGuns();
-    updatePolice();
-    updateDebris();
-    updateArtifacts();
-    updateTowerFlights(0.02f);
-    updateUnitFlights(0.02f);
-    updateSellQuestion();
-    updateCatch();
-    updateBoxFlights(0.02f);
-    updateTargeting();
-    updateTransports(0.02f);
-    updateGates();  // FUN_00534aa0
-    updateRefineryLifts();
-    if (player_ && (!transports_.ships.empty() || !player_->transports.empty())) syncTransports();
-    // FUN_0041f3e0 (from the player update FUN_004b66a0): a running jammer costs 2 energy units every 10000 ms; without
-    // them it switches off (DAT_00603b60 = 0, DAT_00603b64 = 0 unless jammed by others DAT_00603b6c)
-    if (jamming_ && clockMs_ - jamStart_ > 9999) {
-      jamStart_ = clockMs_;
-      if (!ship_ || !ship_->usePower(2)) jamming_ = false;
+// the game's fixed 20 ms step (the original runs its movers and timers in 20 ms ticks): every system that runs on
+// it, in the original's order; dt of the frame is collected until a whole tick is due
+void World::fixedStep(float dt) {
+  fixedStepAcc_ += dt;
+  while (fixedStepAcc_ >= kTickSeconds) {
+    fixedStepAcc_ -= kTickSeconds;
+    fixedTick();
+  }
+}
+
+// one 20 ms tick of every system
+void World::fixedTick() {
+  updateMines();
+  updateWeaponCopies();
+  updateSalvage();
+  updatePieces();
+  if (player_ && (!mines_.empty() || !player_->mines.empty())) syncMines();
+  updateNet();
+  netSchools();
+  kingpinTick();
+  updateAnimals();
+  updateGunFlags();
+  updateOutpostGuns();
+  updatePolice();
+  updateDebris();
+  updateArtifacts();
+  updateTowerFlights(kTickSeconds);
+  updateUnitFlights(kTickSeconds);
+  updateSellQuestion();
+  updateCatch();
+  updateBoxFlights(kTickSeconds);
+  updateTargeting();
+  updateTransports(kTickSeconds);
+  updateGates();  // FUN_00534aa0
+  updateRefineryLifts();
+  if (player_ && (!transports_.ships.empty() || !player_->transports.empty())) syncTransports();
+  payJammer();
+  updateJammed();
+  updateOwnTrails();
+  updateEngineBubbles();
+  updateSmokers();
+  updateBleeds();  // FUN_004810a0 -> FUN_0047fc80
+  updateSpriteEffects();
+  updateTorpedoes();
+}
+
+// FUN_0041f3e0 (from the player update FUN_004b66a0): a running jammer costs 2 energy units every 10000 ms; without
+// them it switches off (DAT_00603b60 = 0, DAT_00603b64 = 0 unless jammed by others DAT_00603b6c)
+void World::payJammer() {
+  if (jamming_ && clockMs_ - jamStart_ > 9999) {
+    jamStart_ = clockMs_;
+    if (!ship_ || !ship_->usePower(2)) jamming_ = false;
+  }
+}
+
+// own SARAC: FUN_004bac10 in the cabin views (the camera object, views other than 3/10/11/12): at the camera +
+// forward * rand(500, 800) + the two other camera rows * rand(-300, 300) (>> 10); outside FUN_00521c60 (vtable
+// +0x70): at the SARAC + rand(-r/2, r/2) per axis (r = +0x18)
+Vec3 World::ownPuffPoint() {
+  const bool outside = view_ == View::External || view_ == View::Seraphim || view_ == View::Photo;
+  if (!outside) {
+    const Vec3 origin = rast_.toCamera(cam_.pos);
+    auto row = [&](Vec3 axis) { return rast_.toCamera(cam_.pos + axis); };
+    const Vec3 cx = row({1, 0, 0}) - origin, cy = row({0, 1, 0}) - origin, cz = row({0, 0, 1}) - origin;
+    const Vec3 fwd{cx.z, cy.z, cz.z}, up{cx.y, cy.y, cz.y}, side{cx.x, cy.x, cz.x};
+    const float upCm = float(debrisRng_.range(-300, 300)), sideCm = float(debrisRng_.range(-300, 300)),
+                forwardCm = float(debrisRng_.range(500, 800));
+    return cam_.pos + up * upCm + side * sideCm + fwd * forwardCm;
+  }
+  const int halfRadius = int(subRadius()) / 2;
+  return sub_.pos + Vec3{float(debrisRng_.range(-halfRadius, halfRadius)),
+                         float(debrisRng_.range(-halfRadius, halfRadius)),
+                         float(debrisRng_.range(-halfRadius, halfRadius))};
+}
+
+// the own SARAC's smoke and sparks when it is damaged
+void World::updateOwnTrails() {
+  if (trails_.smoke.tick()) {  // next after rand(30, 60) ms
+    // FUN_0052c060(cloud.bi, .., 250, 0, 2500, 300, 0, ..)
+    spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", ownPuffPoint(), {.frameMs = 250, .sizeCm = 300});
+    trails_.smoke.next = debrisRng_.range(30, 60);
+  }
+  if (trails_.sparks.tick()) {  // the same places (asm 0x4baeca.. / 0x521d50..), next after rand(20, 30) ms
+    // FUN_0052c060(blexpl.bi, .., 50 ms, light 1, rise 0, size 100, op 1), then FUN_004c5800: +0xB0 = SARAC speed
+    // (+0x154), +0xB4..BC = its forward row (+0x80) - the spark drifts with the SARAC
+    if (Effect* effect =
+            spawnEffect("OBJECT\\EXPL\\BLEXPL.BI", ownPuffPoint(), {.frameMs = 50, .sizeCm = 100, .fixedFile = true})) {
+      effect->emit = Effect::Emit::None;
+      effect->cloudClass = true;
+      const float cp = std::cos(sub_.pitch);
+      const Vec3 forward{std::sin(sub_.yaw) * cp, std::sin(sub_.pitch), std::cos(sub_.yaw) * cp};
+      effect->drift = forward * float(perTick(int(sub_.speed)));
     }
-    updateJammed();
-    // own SARAC: FUN_004bac10 in the cabin views (the camera object, views other than 3/10/11/12): at the camera +
-    // forward * rand(500, 800) + the two other camera rows * rand(-300, 300) (>> 10); outside FUN_00521c60 (vtable
-    // +0x70): at the SARAC + rand(-r/2, r/2) per axis (r = +0x18)
-    auto ownPuff = [&]() {
-      const bool outside = view_ == View::External || view_ == View::Seraphim || view_ == View::Photo;
-      if (!outside) {
-        const Vec3 o = rast_.toCamera(cam_.pos);
-        auto row = [&](Vec3 e) { return rast_.toCamera(cam_.pos + e); };
-        const Vec3 cx = row({1, 0, 0}) - o, cy = row({0, 1, 0}) - o, cz = row({0, 0, 1}) - o;
-        const Vec3 fwd{cx.z, cy.z, cz.z}, up{cx.y, cy.y, cz.y}, side{cx.x, cy.x, cz.x};
-        const float a = float(debrisRng_.range(-300, 300)), b = float(debrisRng_.range(-300, 300)),
-                    f = float(debrisRng_.range(500, 800));
-        return cam_.pos + up * a + side * b + fwd * f;
-      }
-      const int h = int(subRadius()) / 2;
-      return sub_.pos + Vec3{float(debrisRng_.range(-h, h)), float(debrisRng_.range(-h, h)), float(debrisRng_.range(-h, h))};
-    };
-    if (trails_.smoke.tick()) {  // next after rand(30, 60) ms
-      spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", ownPuff(), 250, 300);  // FUN_0052c060(cloud.bi, .., 250, 0, 2500, 300, 0, ..)
-      trails_.smoke.next = debrisRng_.range(30, 60);
+    trails_.sparks.next = debrisRng_.range(20, 30);
+  }
+}
+
+// engine bubbles: own SARAC (FUN_004b66a0, +0x19C = engines on; class 0x4E22: EnginesBackward while the throttle
+// +0x15C < 0, z - speed / 20) and the MAAT boats (FUN_0046d6d0: +0x19C = 1, (+-423, -102, -40), z - 500 / 10,
+// speed +0x154 stays 0 -> every 200 ms); transport ships never set +0x19C
+void World::updateEngineBubbles() {
+  const ShipClass& sc = sub_.shipClass();
+  int sd[3], up[3], fw[3];
+  sub_.axes(sd, up, fw);
+  const int speed = sub_.speedInt();
+  engineBubbles(bubbleT_, bubbleD_, sub_.engines && !destroyed(), speed, sub_.pos, sd, up, fw,
+                sub_.throttlePercent() < 0 ? sc.enginesBackward : sc.enginesForward, speed / 20);
+  static const std::array<std::array<int, 3>, 2> kMaat{{{423, -102, -40}, {-423, -102, -40}}};
+  for (PoliceBoat& boat : police_.boats()) {
+    if (!boat.active) continue;
+    const int forwardRow[3] = {int(std::lround(boat.dir.x * 1024)), int(std::lround(boat.dir.y * 1024)),
+                               int(std::lround(boat.dir.z * 1024))};
+    // DAT_005b753c = 500
+    engineBubbles(boat.bubbleT, boat.bubbleD, true, 0, boat.pos, boat.side, boat.up, forwardRow, kMaat, 500 / 10);
+  }
+}
+
+// the smoke of other damaged objects (animals, police boats, transport ships)
+void World::updateSmokers() {
+  for (size_t i = 0; i < trails_.smokers.size();) {  // other objects: FUN_00521c60
+    Smoker& sm = trails_.smokers[i];
+    const bool due = sm.clock.tick();
+    Vec3 smokePos;
+    int radius = 0;
+    bool ok = false;
+    if (sm.animal >= 0 && animalPos(sm.animal, smokePos)) {
+      const Model* am = animalModels_[size_t(animals_.animals()[size_t(sm.animal)].type)];
+      radius = am ? am->ob.radius : 0;
+      ok = !animals_.animals()[size_t(sm.animal)].dead;
+    } else if (sm.boat >= 0 && sm.boat < int(police_.boats().size()) && police_.boats()[size_t(sm.boat)].active) {
+      smokePos = police_.boats()[size_t(sm.boat)].pos;
+      radius = int(policeRadius_);
+      ok = true;
+    } else if (sm.transport > 0) {
+      for (const Transport& tr : transports_.ships)
+        if (tr.id == sm.transport) {
+          smokePos = tr.pos;
+          radius = transports_.model ? transports_.model->ob.radius : 0;
+          ok = true;
+        }
     }
-    if (trails_.sparks.tick()) {  // the same places (asm 0x4baeca.. / 0x521d50..), next after rand(20, 30) ms
-      // FUN_0052c060(blexpl.bi, .., 50 ms, light 1, rise 0, size 100, op 1), then FUN_004c5800: +0xB0 = SARAC speed
-      // (+0x154), +0xB4..BC = its forward row (+0x80) - the spark drifts with the SARAC
-      if (Effect* e = spawnEffect("OBJECT\\EXPL\\BLEXPL.BI", ownPuff(), 50, 100, true)) {
-        e->emit = Effect::Emit::None;
-        e->cloudClass = true;
-        const float cp = std::cos(sub_.pitch);
-        const Vec3 f{std::sin(sub_.yaw) * cp, std::sin(sub_.pitch), std::cos(sub_.yaw) * cp};
-        e->drift = f * float(int(sub_.speed) * 20 / 1000);
-      }
-      trails_.sparks.next = debrisRng_.range(20, 30);
+    if (ok && due) {
+      const int halfRadius = radius / 2;
+      // asm 0x521d16: (cloud.bi, .., 250 ms, light 0, rise 2500, size 300, op 0); the offsets drawn x, y, z in order
+      const Vec3 jitter{float(debrisRng_.range(-halfRadius, halfRadius)),
+                        float(debrisRng_.range(-halfRadius, halfRadius)),
+                        float(debrisRng_.range(-halfRadius, halfRadius))};
+      spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", smokePos + jitter, {.frameMs = 250, .sizeCm = 300});
+      sm.clock.next = debrisRng_.range(30, 60);
     }
-    {  // engine bubbles: own SARAC (FUN_004b66a0, +0x19C = engines on; class 0x4E22: EnginesBackward while the throttle
-       // +0x15C < 0, z - speed / 20) and the MAAT boats (FUN_0046d6d0: +0x19C = 1, (+-423, -102, -40), z - 500 / 10,
-       // speed +0x154 stays 0 -> every 200 ms); transport ships never set +0x19C
-      const ShipClass& sc = sub_.shipClass();
-      int sd[3], up[3], fw[3];
-      sub_.axes(sd, up, fw);
-      const int v = sub_.speedInt();
-      engineBubbles(bubbleT_, bubbleD_, sub_.engines && !destroyed(), v, sub_.pos, sd, up, fw,
-                    sub_.throttlePercent() < 0 ? sc.enginesBackward : sc.enginesForward, v / 20);
-      static const std::array<std::array<int, 3>, 2> kMaat{{{423, -102, -40}, {-423, -102, -40}}};
-      for (PoliceBoat& b : police_.boats()) {
-        if (!b.active) continue;
-        const int f[3] = {int(std::lround(b.dir.x * 1024)), int(std::lround(b.dir.y * 1024)), int(std::lround(b.dir.z * 1024))};
-        engineBubbles(b.bubbleT, b.bubbleD, true, 0, b.pos, b.side, b.up, f, kMaat, 500 / 10);  // DAT_005b753c = 500
+    if (!ok || sm.over()) trails_.smokers.erase(trails_.smokers.begin() + long(i));
+    else ++i;
+  }
+}
+
+// the sprite effects, and the fixed mines their chain points set off
+void World::updateSpriteEffects() {
+  std::vector<Vec3> chainAt;
+  sprites_.tick(debrisRng_, chainAt, [this](SpriteEffect& sprite, bool end) {
+    // FUN_0052c590: the burst object follows its sprite and ends on hitting an object
+    for (Burst& bu : bursts_)
+      if (bu.id == sprite.burst) {
+        bu.pos = sprite.pos;
+        if (insideObject(bu.pos, burstModel_ ? burstModel_->ob.radius : 0) || insideAnimal(bu.pos)) end = true;
+      }
+    if (end) endBurst(sprite.burst);
+    return end;
+  });
+  // FUN_00549210: no friend check; each blast as in FUN_005494d0 (explodeMine)
+  for (const Vec3& chainPoint : chainAt)
+    for (size_t k = mines_.size(); k-- > 0;) {
+      if (k >= mines_.size() || !mines_[k].fixed) continue;
+      const Vec3 offset = mines_[k].pos - chainPoint;
+      if (fx::length3(int(offset.x), int(offset.y), int(offset.z)) < kMineChainCm) explodeMine(k);
+    }
+}
+
+// the flying torpedoes and harpoons
+void World::updateTorpedoes() {
+  for (size_t i = 0; i < torpedoes_.size();) {
+    Torpedo& torpedo = torpedoes_[i];
+    // FUN_005244d0: speed +10 per tick up to the maximum (mean of old/new), step = v * 20 / 1000
+    const PoliceBoat* launcher = torpedo.police >= 0 && torpedo.police < int(police_.boats().size())
+                                     ? &police_.boats()[size_t(torpedo.police)]
+                                     : nullptr;
+    if (torpedoHold(torpedo, launcher, frontPoint())) {  // FUN_00525340: held at the launching ship
+      ++i;
+      continue;
+    }
+    const bool guided = torpedoGuided(torpedo);
+    // A215: the harpoon's tick FUN_005231f0 - speed +40 (0x28) while below +0x158, step = speed * 20 / 1000, no
+    // bubble trail; the guided one (upgrade 4, FUN_00524860 -> vtable 0x594F64) is a guided torpedo with the
+    // harpoon model and type 3
+    const bool harpoon = torpedoHarpoon(torpedo);
+    Vec3 tp;
+    bool hasTarget = false;
+    if (guided) {
+      // +0x224: a decoy (own one: police / tower torpedoes, foreign one: own torpedoes), 0 after
+      // its end (FUN_005330f0, burst -2), else the own SARAC or the chosen target
+      const bool atOwn = torpedo.towerGuided || torpedo.police >= 0;
+      hasTarget = torpedo.burst >= 0    ? burstAlive(torpedo.burst, &tp)
+                  : torpedo.burst == -2 ? false
+                  : atOwn               ? (tp = sub_.pos, !destroyed() && !inCapsule())
+                                        : torpedo.target >= 0 && targetPos(torpedo.target, tp);
+      if (hasTarget) {
+        // GuidedTorpedo_Move FUN_00524960 asm 0x5249d8..0x524a57: aim +0x230 == 0 and the target a foreign SARAC
+        // proxy (0x4E22) with its chaff bit (+0x28C, status 0x0A Chaff) or the own SARAC with the docking device /
+        // the chaff artefact (+0x41C): once a random aim mode +0x230 = FUN_0047b1f0(0, 100) (jump table 0x525124):
+        // < 20 -> 1 (exact), < 40 -> 2 (+ up), < 60 -> 3 (- up), < 80 -> 4 (+ side), else 5 (- side) of the
+        // torpedo's own rows (1024 cm). +0x28C is the proxy's chaff flag (FUN_004a2580 stores status bit
+        // 0x400 there), the proxy's docking device is +0x274 and plays no part here
+        bool foreignChaff = false;
+        // +0x224 still the SARAC
+        if (torpedo.burst == -1 && torpedo.target >= kSaracTarget && torpedo.target < kTransportTarget)
+          for (const RemoteSubs::View& view : remote_)
+            if (kSaracTarget + view.station == torpedo.target) foreignChaff = view.chaff;
+        if (torpedo.aim == 0 &&
+            ((atOwn && torpedo.burst == -1 && (dockDevice_ || artFlags_.chaff)) || foreignChaff)) {
+          torpedo.aim = chaffAimMode(debrisRng_.range(0, 100));
+        }
       }
     }
-    for (size_t i = 0; i < trails_.smokers.size();) {  // other objects: FUN_00521c60
-      Smoker& sm = trails_.smokers[i];
-      const bool due = sm.clock.tick();
-      Vec3 p;
-      int r = 0;
-      bool ok = false;
-      if (sm.animal >= 0 && animalPos(sm.animal, p)) {
-        const Model* am = animalModels_[size_t(animals_.animals()[size_t(sm.animal)].type)];
-        r = am ? am->ob.radius : 0;
-        ok = !animals_.animals()[size_t(sm.animal)].dead;
-      } else if (sm.boat >= 0 && sm.boat < int(police_.boats().size()) && police_.boats()[size_t(sm.boat)].active) {
-        p = police_.boats()[size_t(sm.boat)].pos;
-        r = int(policeRadius_);
-        ok = true;
-      } else if (sm.transport > 0) {
-        for (const Transport& tr : transports_.ships)
-          if (tr.id == sm.transport) {
-            p = tr.pos;
-            r = transports_.model ? transports_.model->ob.radius : 0;
-            ok = true;
-          }
+    // the shared flight step (game/torpedo_sim.h)
+    torpedo_sim::step(torpedo, guided, harpoon, hasTarget ? &tp : nullptr);
+    // bubble trail: a cloud.bi via FUN_0052c120(.., 200 ms, light 0, rise 500, size 70, op 0)
+    if (!harpoon && torpedoBubbleDue(torpedo))
+      if (Effect* effect =
+              spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", torpedoBubblePoint(torpedo), {.frameMs = 200, .sizeCm = 70})) {
+        effect->maxSpeed = 500;
+        effect->inc = (500 * 20) / std::max(1, int(effect->anim->frames.size()) * 200);
       }
-      if (ok && due) {
-        const int h = r / 2;
-        spawnEffect("OBJECT\\CLOUD\\CLOUD.BI",
-                    p + Vec3{float(debrisRng_.range(-h, h)), float(debrisRng_.range(-h, h)), float(debrisRng_.range(-h, h))}, 250,
-                    300);  // asm 0x521d16: (cloud.bi, .., 250 ms, light 0, rise 2500, size 300, op 0)
-        sm.clock.next = debrisRng_.range(30, 60);
-      }
-      if (!ok || sm.over()) trails_.smokers.erase(trails_.smokers.begin() + long(i));
-      else ++i;
+    bool end = false;
+    const float groundY = groundHeight(torpedo.pos.x, torpedo.pos.z);
+    if (torpedo.pos.y <= groundY) {  // terrain +0x6C: on the ground -> explodes
+      torpedo.pos.y = groundY + 1;
+      end = true;
     }
-    updateBleeds();  // FUN_004810a0 -> FUN_0047fc80
-    std::vector<Vec3> chainAt;
-    sprites_.tick(debrisRng_, chainAt, [this](SpriteEffect& e, bool end) {
-      // FUN_0052c590: the burst object follows its sprite and ends on hitting an object
-      for (Burst& bu : bursts_)
-        if (bu.id == e.burst) {
-          bu.pos = e.pos;
-          if (insideObject(bu.pos, burstModel_ ? burstModel_->ob.radius : 0) || insideAnimal(bu.pos)) end = true;
-        }
-      if (end) endBurst(e.burst);
-      return end;
-    });
-    for (const Vec3& c : chainAt)  // FUN_00549210: no friend check; each blast as in FUN_005494d0 (explodeMine)
-      for (size_t k = mines_.size(); k-- > 0;) {
-        if (k >= mines_.size() || !mines_[k].fixed) continue;
-        const Vec3 d = mines_[k].pos - c;
-        if (fx::length3(int(d.x), int(d.y), int(d.z)) < kMineChainCm) explodeMine(k);
-      }
-    for (size_t i = 0; i < torpedoes_.size();) {
-      Torpedo& t = torpedoes_[i];
-      // FUN_005244d0: speed +10 per tick up to the maximum (mean of old/new), step = v * 20 / 1000
-      const PoliceBoat* launcher =
-          t.police >= 0 && t.police < int(police_.boats().size()) ? &police_.boats()[size_t(t.police)] : nullptr;
-      if (torpedoHold(t, launcher, frontPoint())) {  // FUN_00525340: held at the launching ship
-        ++i;
-        continue;
-      }
-      const bool guided = torpedoGuided(t);
-      // A215: the harpoon's tick FUN_005231f0 - speed +40 (0x28) while below +0x158, step = speed * 20 / 1000, no
-      // bubble trail; the guided one (upgrade 4, FUN_00524860 -> vtable 0x594F64) is a guided torpedo with the
-      // harpoon model and type 3
-      const bool harpoon = torpedoHarpoon(t);
-      Vec3 tp;
-      bool hasTarget = false;
-      if (guided) {
-        // +0x224: a decoy (own one: police / tower torpedoes, foreign one: own torpedoes), 0 after
-        // its end (FUN_005330f0, burst -2), else the own SARAC or the chosen target
-        const bool atOwn = t.towerGuided || t.police >= 0;
-        hasTarget = t.burst >= 0    ? burstAlive(t.burst, &tp)
-                    : t.burst == -2 ? false
-                    : atOwn         ? (tp = sub_.pos, !destroyed() && !inCapsule())
-                                    : t.target >= 0 && targetPos(t.target, tp);
-        if (hasTarget) {
-          // GuidedTorpedo_Move FUN_00524960 asm 0x5249d8..0x524a57: aim +0x230 == 0 and the target a foreign SARAC
-          // proxy (0x4E22) with its chaff bit (+0x28C, status 0x0A Chaff) or the own SARAC with the docking device /
-          // the chaff artefact (+0x41C): once a random aim mode +0x230 = FUN_0047b1f0(0, 100) (jump table 0x525124):
-          // < 20 -> 1 (exact), < 40 -> 2 (+ up), < 60 -> 3 (- up), < 80 -> 4 (+ side), else 5 (- side) of the
-          // torpedo's own rows (1024 cm). +0x28C is the proxy's chaff flag (FUN_004a2580 stores status bit
-          // 0x400 there), the proxy's docking device is +0x274 and plays no part here
-          bool foreignChaff = false;
-          if (t.burst == -1 && t.target >= kSaracTarget && t.target < kTransportTarget)  // +0x224 still the SARAC
-            for (const RemoteSubs::View& v : remote_)
-              if (kSaracTarget + v.station == t.target) foreignChaff = v.chaff;
-          if (t.aim == 0 && ((atOwn && t.burst == -1 && (dockDevice_ || artFlags_.chaff)) || foreignChaff)) {
-            t.aim = chaffAimMode(debrisRng_.range(0, 100));
-          }
-        }
-      }
-      // the shared flight step (game/torpedo_sim.h)
-      torpedo_sim::step(t, guided, harpoon, hasTarget ? &tp : nullptr);
-      // bubble trail: a cloud.bi via FUN_0052c120(.., 200 ms, light 0, rise 500, size 70, op 0)
-      if (!harpoon && torpedoBubbleDue(t))
-        if (Effect* e = spawnEffect("OBJECT\\CLOUD\\CLOUD.BI", torpedoBubblePoint(t), 200, 70)) {
-          e->maxSpeed = 500;
-          e->inc = (500 * 20) / std::max(1, int(e->anim->frames.size()) * 200);
-        }
-      bool end = false;
-      const float g = groundHeight(t.pos.x, t.pos.z);
-      if (t.pos.y <= g) {  // terrain +0x6C: on the ground -> explodes
-        t.pos.y = g + 1;
-        end = true;
-      }
-      // FUN_0054a240: a projectile is a mover of type 4 (vtable +0xC = FUN_00403240), so its ten box points P0..P9 are
-      // tested in turn, each against the objects of its cell; the first point that touches decides (A215)
-      Vec3 pts[10];
-      int npts;
-      {
-        Vec3 sd, up;
-        if (t.rows) {
-          sd = Vec3{float(t.sI[0]), float(t.sI[1]), float(t.sI[2])} * (1.0f / 1024);
-          up = Vec3{float(t.uI[0]), float(t.uI[1]), float(t.uI[2])} * (1.0f / 1024);
-        } else {
-          rowsFromRoll(t.dir, 0, sd, up);
-        }
-        npts = moverBoxPoints(t.model, t.pos, t.dir, sd, up, pts);
-      }
-      int hitInst = -1;  // FUN_0054a240: the static object hit -> FUN_00533500 (outpost part / refinery place)
-      int direct = -1;
-      PoliceBoat* directBoat = nullptr;  // moving police boats (radius of maat.ob)
-      int directRemote = -1, directTransport = -1;
-      bool directSub = false;  // a police torpedo hits the SARAC (FUN_0054a240: moving object -> +0x48 full damage)
-      for (int k = 0; k < npts; ++k) {
-        const Vec3& p = pts[k];
-        bool touched = false;
-        if (insideObject(p, t.model ? t.model->ob.radius : 0, t.police, &hitInst)) touched = true;
-        for (const AnimalPos& ap : animalsNear(p, 3000)) {  // moving objects: direct hit -> +0x48 full damage
-          const float r = animalGrid_.radius[size_t(animals_.animals()[size_t(ap.index)].type)];
-          for (const Vec3& mp : animalMembers(ap.index)) {  // schools: every member (FUN_00407230)
-            const Vec3 d = mp - p;
-            if (d.x * d.x + d.y * d.y + d.z * d.z < r * r) { direct = ap.index; break; }
-          }
-          if (direct >= 0) break;
-        }
-        if (direct >= 0) touched = true;
-        for (PoliceBoat& b : police_.boats()) {
-          if (!b.active || (t.police >= 0 && &b == &police_.boats()[size_t(t.police)])) continue;
-          const Vec3 d = b.pos - p;
-          if (d.x * d.x + d.y * d.y + d.z * d.z < policeRadius_ * policeRadius_) { directBoat = &b; break; }
-        }
-        if (directBoat) touched = true;
-        // a foreign SARAC (proxy object in the moving-object list): own torpedoes only, the owner applies the damage
-        directRemote = directBoat || touched || end || t.police >= 0 || t.tower >= 0 ? -1 : remoteHitBy(p, 0);
-        if (directRemote >= 0) touched = true;
-        // the flying transport ship (in the moving-object list DAT_006439b8 and the cell lists in every phase)
-        directTransport = directBoat || touched || end ? -1 : transportHitBy(p, t.model ? t.model->ob.radius : 0);
-        if (directTransport >= 0) touched = true;
-        if ((t.police >= 0 || t.tower >= 0) && !destroyed() && sub_.insideBox(p)) { directSub = true; touched = true; }  // box test +0x1C
-        // FUN_005231f0: the harpoon passes the SARAC the player tows (Player +0x394 = DAT_00642d94[0xE5])
-        if (harpoon && touched && directRemote >= 0 && tow_.towing && remote_[size_t(directRemote)].station == tow_.towing &&
-            hitInst < 0 && direct < 0 && !directBoat) {
-          directRemote = -1;
-          break;
-        }
-        if (touched) {
-          end = true;
-          break;
-        }
-      }
-      if (t.travelled >= t.range) end = true;
-      if (end && harpoon) {
-        // FUN_005231f0: only a listed mover of type 0x2719 (an animal) takes the hit - vtable +0x6C(0, position) (the
-        // bleeding at once), then +0x48(station, 3, +0x210, face); anything else (ground, objects, SARACs, police,
-        // transports) just ends it: no explosion, no area damage, no mine; the destructor reports 0x0F (FUN_00523190)
-        const Vec3 at = t.pos;
-        const int dmg = t.damage;
-        if (t.netId) weaponsGone_.push_back({0, t.netType, t.netId, at});
-        torpedoes_.erase(torpedoes_.begin() + long(i));
-        ++harpoonEnds_;
-        if (direct >= 0) {
-          Vec3 ap;
-          animalPos(direct, ap);
-          startBleed(direct, 0, at);
-          hitAnimal(direct, dmg, ap);
-        }
-        continue;
-      }
-      if (end) {
-        const Vec3 at = t.pos;
-        const int dmg = t.damage;
-        const bool byPlayer = t.police < 0 && t.tower < 0;
-        const int fromTower = t.tower, fromPolice = t.police;
-        const Vec3 tdir = t.dir;
-        const bool guidedTorp = t.target >= 0;  // locked guided torpedo (upgrade 4)
-        // damage type (EDX of +0x48 / FUN_00533320, asm 0x5245ee / 0x524d86): 0x11 when +0x21C is set, else the
-        // torpedo's +0x20C. A214: +0x21C is the projectile constructor's owner argument (FUN_00522ff0 param
-        // 11, via FUN_00524470 arg 12 / FUN_005251f0 arg 15) - only the refinery towers pass their platform
-        // (FUN_00515a70); the police boat passes itself as +0x228 only (asm 0x4700b3: 0, 0, 0, boat), so its torpedo
-        // hits with 2 (heavy.ob). Player launch functions: light 1, shock 0x13 (drains energy, FUN_004bf7b0), heavy 2,
-        // guided harpoon 3 (FUN_00524860(.., 3, ..)); exit code and scoring of 2 / 3 / 0x13 as 1 (FUN_004ab7e0)
-        const int dtype = blast_rules::torpedoDamageType(t.tower >= 0, t.netType);
-        // FUN_00523190 (projectile destructor): type number +0x20C != 0 -> 0x0F with the position and +0x146
-        if (t.netId) weaponsGone_.push_back({0, t.netType, t.netId, at});
-        torpedoes_.erase(torpedoes_.begin() + long(i));
-        if (directBoat) hitPolice(*directBoat, dmg, byPlayer);
-        // origin: 0x40 torpedo, 0x80 guided torpedo (Torpedo_Tick / GuidedTorpedo_Move set DAT_00643979)
-        const int origin = guidedTorp ? 2 : 1;
-        if (directRemote >= 0) hitRemote(size_t(directRemote), dmg, dtype, origin, remoteFace(size_t(directRemote), at, tdir));
-        if (directSub) towerHit_ = fromTower;  // Player +0x3F0 (police: none)
-        if (directSub) {
-          const int face = sub_.hitFace(at, tdir, int(subRadius()));
-          // online the direct tower hit goes to the server's damage book (EnvHit; it flies the tower
-          // torpedoes itself and delivers a hit it is sure of that nobody reported)
-          if (netDepth_ && fromTower >= 0 && !destroyed() && !inCapsule() && !invulnerable_)
-            envHits_.push_back({1, fromTower, dtype, face, dmg});
-          // likewise a police torpedo (the server runs the boats and flies their torpedoes)
-          if (netDepth_ && fromPolice >= 0 && !destroyed() && !inCapsule() && !invulnerable_)
-            envHits_.push_back({5, fromPolice, dtype, face, dmg});
-          damageShip(dmg, face, dtype);  // +0x48(.., vtable +0x44(torpedo))
-        }
-        areaDamagePolice(at, dmg, directBoat);
-        // FUN_00533320 visits the movers in list order: the direct hit (+0x48 full) and the area damage of the others
-        areaDamageTransports(at, dmg, directTransport);
-        if (directTransport >= 0) damageTransport(size_t(directTransport), dmg);
-        if (direct >= 0) {
-          Vec3 ap;
-          animalPos(direct, ap);
-          // FUN_005244d0 / FUN_00524960: vtable +0x6c(2000, torpedo position) before +0x48 (school member: the
-          // display object of the school, at the school's place)
-          startBleed(direct, 2000, at);
-          hitAnimal(direct, dmg, ap);
-        }
-        if (hitInst >= 0) {
-          hitOutposts(at, dmg, hitInst, false);
-          hitRefineryTowers(at, dmg, hitInst, false, byPlayer);
-        }
-        explode(at, dmg, directSub, &tdir, byPlayer, directRemote, dtype);
-        areaDamageAnimals(at, dmg, direct);
-        for (size_t k = 0; k < mines_.size();) {  // FUN_00549140(.., 500): a mine at the impact goes off too
-          const Vec3 dm = mines_[k].pos - at;
-          if (dm.x * dm.x + dm.y * dm.y + dm.z * dm.z < 500.0f * 500.0f) explodeMine(k);
-          else ++k;
-        }
+    // FUN_0054a240: a projectile is a mover of type 4 (vtable +0xC = FUN_00403240), so its ten box points P0..P9 are
+    // tested in turn, each against the objects of its cell; the first point that touches decides (A215)
+    Vec3 pts[10];
+    int npts;
+    {
+      Vec3 sd, up;
+      if (torpedo.rows) {
+        sd = Vec3{float(torpedo.sI[0]), float(torpedo.sI[1]), float(torpedo.sI[2])} * (1.0f / 1024);
+        up = Vec3{float(torpedo.uI[0]), float(torpedo.uI[1]), float(torpedo.uI[2])} * (1.0f / 1024);
       } else {
-        ++i;
+        rowsFromRoll(torpedo.dir, 0, sd, up);
       }
+      npts = moverBoxPoints(torpedo.model, torpedo.pos, torpedo.dir, sd, up, pts);
+    }
+    int hitInst = -1;  // FUN_0054a240: the static object hit -> FUN_00533500 (outpost part / refinery place)
+    int direct = -1;
+    PoliceBoat* directBoat = nullptr;  // moving police boats (radius of maat.ob)
+    int directRemote = -1, directTransport = -1;
+    bool directSub = false;  // a police torpedo hits the SARAC (FUN_0054a240: moving object -> +0x48 full damage)
+    for (int k = 0; k < npts; ++k) {
+      const Vec3& point = pts[k];
+      bool touched = false;
+      if (insideObject(point, torpedo.model ? torpedo.model->ob.radius : 0, torpedo.police, &hitInst)) touched = true;
+      for (const AnimalPos& ap : animalsNear(point, 3000)) {  // moving objects: direct hit -> +0x48 full damage
+        const float radius = animalGrid_.radius[size_t(animals_.animals()[size_t(ap.index)].type)];
+        for (const Vec3& mp : animalMembers(ap.index)) {  // schools: every member (FUN_00407230)
+          const Vec3 offset = mp - point;
+          if (offset.x * offset.x + offset.y * offset.y + offset.z * offset.z < radius * radius) {
+            direct = ap.index;
+            break;
+          }
+        }
+        if (direct >= 0) break;
+      }
+      if (direct >= 0) touched = true;
+      for (PoliceBoat& boat : police_.boats()) {
+        if (!boat.active || (torpedo.police >= 0 && &boat == &police_.boats()[size_t(torpedo.police)])) continue;
+        const Vec3 offset = boat.pos - point;
+        if (offset.x * offset.x + offset.y * offset.y + offset.z * offset.z < policeRadius_ * policeRadius_) {
+          directBoat = &boat;
+          break;
+        }
+      }
+      if (directBoat) touched = true;
+      // a foreign SARAC (proxy object in the moving-object list): own torpedoes only, the owner applies the damage
+      directRemote =
+          directBoat || touched || end || torpedo.police >= 0 || torpedo.tower >= 0 ? -1 : remoteHitBy(point, 0);
+      if (directRemote >= 0) touched = true;
+      // the flying transport ship (in the moving-object list DAT_006439b8 and the cell lists in every phase)
+      directTransport =
+          directBoat || touched || end ? -1 : transportHitBy(point, torpedo.model ? torpedo.model->ob.radius : 0);
+      if (directTransport >= 0) touched = true;
+      // box test +0x1C
+      if ((torpedo.police >= 0 || torpedo.tower >= 0) && !destroyed() && sub_.insideBox(point)) {
+        directSub = true;
+        touched = true;
+      }
+      // FUN_005231f0: the harpoon passes the SARAC the player tows (Player +0x394 = DAT_00642d94[0xE5])
+      if (harpoon && touched && directRemote >= 0 && tow_.towing && remote_[size_t(directRemote)].station == tow_.towing &&
+          hitInst < 0 && direct < 0 && !directBoat) {
+        directRemote = -1;
+        break;
+      }
+      if (touched) {
+        end = true;
+        break;
+      }
+    }
+    if (torpedo.travelled >= torpedo.range) end = true;
+    if (end && harpoon) {
+      // FUN_005231f0: only a listed mover of type 0x2719 (an animal) takes the hit - vtable +0x6C(0, position) (the
+      // bleeding at once), then +0x48(station, 3, +0x210, face); anything else (ground, objects, SARACs, police,
+      // transports) just ends it: no explosion, no area damage, no mine; the destructor reports 0x0F (FUN_00523190)
+      const Vec3 at = torpedo.pos;
+      const int dmg = torpedo.damage;
+      if (torpedo.netId) weaponsGone_.push_back({0, torpedo.netType, torpedo.netId, at});
+      torpedoes_.erase(torpedoes_.begin() + long(i));
+      ++harpoonEnds_;
+      if (direct >= 0) {
+        Vec3 ap;
+        animalPos(direct, ap);
+        startBleed(direct, 0, at);
+        hitAnimal(direct, dmg, ap);
+      }
+      continue;
+    }
+    if (end) {
+      const Vec3 at = torpedo.pos;
+      const int dmg = torpedo.damage;
+      const bool byPlayer = torpedo.police < 0 && torpedo.tower < 0;
+      const int fromTower = torpedo.tower, fromPolice = torpedo.police;
+      const Vec3 tdir = torpedo.dir;
+      const bool guidedTorp = torpedo.target >= 0;  // locked guided torpedo (upgrade 4)
+      // damage type (EDX of +0x48 / FUN_00533320, asm 0x5245ee / 0x524d86): 0x11 when +0x21C is set, else the
+      // torpedo's +0x20C. A214: +0x21C is the projectile constructor's owner argument (FUN_00522ff0 param
+      // 11, via FUN_00524470 arg 12 / FUN_005251f0 arg 15) - only the refinery towers pass their platform
+      // (FUN_00515a70); the police boat passes itself as +0x228 only (asm 0x4700b3: 0, 0, 0, boat), so its torpedo
+      // hits with 2 (heavy.ob). Player launch functions: light 1, shock 0x13 (drains energy, FUN_004bf7b0), heavy 2,
+      // guided harpoon 3 (FUN_00524860(.., 3, ..)); exit code and scoring of 2 / 3 / 0x13 as 1 (FUN_004ab7e0)
+      const DamageKind dtype = blast_rules::torpedoDamageType(torpedo.tower >= 0, torpedo.netType);
+      // FUN_00523190 (projectile destructor): type number +0x20C != 0 -> 0x0F with the position and +0x146
+      if (torpedo.netId) weaponsGone_.push_back({0, torpedo.netType, torpedo.netId, at});
+      torpedoes_.erase(torpedoes_.begin() + long(i));
+      if (directBoat) hitPolice(*directBoat, dmg, byPlayer);
+      // origin: 0x40 torpedo, 0x80 guided torpedo (Torpedo_Tick / GuidedTorpedo_Move set DAT_00643979)
+      const int origin = guidedTorp ? 2 : 1;
+      if (directRemote >= 0) hitRemote(size_t(directRemote), dmg, dtype, origin, remoteFace(size_t(directRemote), at, tdir));
+      if (directSub) towerHit_ = fromTower;  // Player +0x3F0 (police: none)
+      if (directSub) {
+        const int face = sub_.hitFace(at, tdir, int(subRadius()));
+        // online the direct tower hit goes to the server's damage book (EnvHit; it flies the tower
+        // torpedoes itself and delivers a hit it is sure of that nobody reported)
+        if (netDepth_ && fromTower >= 0 && !destroyed() && !inCapsule() && !invulnerable_)
+          envHits_.push_back({1, fromTower, dtype, face, dmg});
+        // likewise a police torpedo (the server runs the boats and flies their torpedoes)
+        if (netDepth_ && fromPolice >= 0 && !destroyed() && !inCapsule() && !invulnerable_)
+          envHits_.push_back({5, fromPolice, dtype, face, dmg});
+        damageShip(dmg, face, dtype);  // +0x48(.., vtable +0x44(torpedo))
+      }
+      areaDamagePolice(at, dmg, directBoat);
+      // FUN_00533320 visits the movers in list order: the direct hit (+0x48 full) and the area damage of the others
+      areaDamageTransports(at, dmg, directTransport);
+      if (directTransport >= 0) damageTransport(size_t(directTransport), dmg);
+      if (direct >= 0) {
+        Vec3 ap;
+        animalPos(direct, ap);
+        // FUN_005244d0 / FUN_00524960: vtable +0x6c(2000, torpedo position) before +0x48 (school member: the
+        // display object of the school, at the school's place)
+        startBleed(direct, 2000, at);
+        hitAnimal(direct, dmg, ap);
+      }
+      if (hitInst >= 0) {
+        hitOutposts(at, dmg, hitInst, false);
+        hitRefineryTowers(at, dmg, hitInst, false, byPlayer);
+      }
+      explode(at, dmg, directSub, &tdir, byPlayer, directRemote, dtype);
+      areaDamageAnimals(at, dmg, direct);
+      for (size_t k = 0; k < mines_.size();) {  // FUN_00549140(.., 500): a mine at the impact goes off too
+        const Vec3 dm = mines_[k].pos - at;
+        if (dm.x * dm.x + dm.y * dm.y + dm.z * dm.z < 500.0f * 500.0f) explodeMine(k);
+        else ++k;
+      }
+    } else {
+      ++i;
     }
   }
 }
@@ -468,7 +529,7 @@ void World::updatePieces() {
   for (size_t i = 0; i < pieces_.size();) {
     Piece& p = pieces_[i];
     if (p.landed) {
-      p.timer -= 20;
+      p.timer -= kTickMs;
       if (p.timer < 0) {
         // FUN_0054d470 (change record +1) + FUN_0054c7b0 (cell object at its place); FUN_00548fc0: cell not visible ->
         // no record, the piece is deleted. The record and the object go when the cell leaves the visible list
@@ -529,7 +590,8 @@ void World::syncMines() {
 void World::syncTransports() {
   if (!player_) return;
   player_->transports.clear();
-  for (const Transport& t : transports_.ships) player_->transports.push_back({t.refinery, int(t.t), t.damage, t.city, t.goods});
+  for (const Transport& t : transports_.ships)
+    player_->transports.push_back({t.refinery, int(t.elapsedMs), t.damage, t.city, t.goods});
 }
 
 }  // namespace sarac

@@ -44,8 +44,9 @@ struct OutpostState {
   int owner = 0, home = 0, recapture = 0, conquest = 0;
   int64_t alarmMs = -1000000000;  // not stored
   std::vector<OutpostSlot> slots;
-  bool operator==(const OutpostState& o) const {
-    return owner == o.owner && home == o.home && recapture == o.recapture && conquest == o.conquest && slots == o.slots;
+  bool operator==(const OutpostState& other) const {
+    return owner == other.owner && home == other.home && recapture == other.recapture && conquest == other.conquest &&
+           slots == other.slots;
   }
 };
 
@@ -54,16 +55,16 @@ class OutpostBoard {
   // the start state (the original server ctor): owner = home, every platform with the home's box
   void init(const std::vector<Outpost>& layout, const OutpostRules& rules);
   int count() const { return int(states_.size()); }
-  const OutpostState& state(int i) const { return states_[size_t(i)]; }
-  OutpostState& state(int i) { return states_[size_t(i)]; }
-  const Outpost& layout(int i) const { return layout_[size_t(i)]; }
+  const OutpostState& state(int outpost) const { return states_[size_t(outpost)]; }
+  OutpostState& state(int outpost) { return states_[size_t(outpost)]; }
+  const Outpost& layout(int outpost) const { return layout_[size_t(outpost)]; }
   // the original server: the slot taken; owner = the city when all boxes are its (never cleared here)
-  void addBox(int i, int k, int city, int damage, uint32_t player, uint16_t station, int playerCity, int rank,
-              const std::string& name);
+  void addBox(int outpost, int slotIndex, int city, int damage, uint32_t player, uint16_t station, int playerCity,
+              int rank, const std::string& name);
   // the original server: below the maximum the damage grows (false), else the box is gone (true; the
   // slot cleared, owner 0; *lost = the slot before)
-  bool addDamage(int i, int k, int damage, int maxDamage, OutpostSlot* lost = nullptr);
-  std::vector<int> boxes(int i) const;
+  bool addDamage(int outpost, int slotIndex, int damage, int maxDamage, OutpostSlot* lost = nullptr);
+  std::vector<int> boxes(int outpost) const;
   // the original server: the station on his slots
   void playerEnter(uint32_t player, uint16_t station);
   void playerExit(uint16_t station);
@@ -80,7 +81,7 @@ class OutpostBoard {
 
 // tables Outposts (OutpostIndex, Owner, Home, Recapture, Conquest) and OutpostPlatforms (OutpostIndex, Platform, Box,
 // Damage, Income, PlayerIndex, PlayerCity, Rank, Name); false = nothing stored yet
-bool loadOutposts(db::Connection& c, OutpostBoard& board);
-void saveOutposts(db::Connection& c, const OutpostBoard& board, int only = -1);
+bool loadOutposts(db::Connection& conn, OutpostBoard& board);
+void saveOutposts(db::Connection& conn, const OutpostBoard& board, int only = -1);
 
 }  // namespace sarac::server
